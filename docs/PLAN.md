@@ -16,7 +16,7 @@ everything on the right is missing, borrowed, or a lie if I say it too loudly.
 | Bevy runtime (2D), HTML runtime, Godot runtime, LÖVE runtime | no model import, no textures, no animation |
 | `.KiwiCat` container, `pack` / `unpack` | no scene hierarchy (things are a flat list) |
 | native export (`--os`), verified Mach-O on macOS | no audio, no UI, no save/load, no gamepad |
-| editor with real backend (read/write/build/drag) | editor is a page in a browser, not a window |
+| editor with real backend (read/write/build/drag) | **done** — a real window via `--features desktop` |
 | lexer + parser for the new Rust-subset language (77 tests) | no name resolution: a misspelled field writes 0 in silence |
 | all five backends read the v3 tree | no skybox, no fog, no shadows, no post-processing |
 | graphs and timelines compile to rules, and to one rule each | the v1 parser and keyword table are still in the tree, unused |
@@ -165,9 +165,12 @@ finished, no matter how good the parser is.
 | Godot | `godot --headless --check-only`, then 300 frames with no error |
 | JSON | parsed back, and every bracket balanced in a test |
 
-What is *not* claimed: the desktop window was not opened, and Godot's behaviour
-was checked by "runs clean", not by watching the player. Those are the two gaps
-left in this table, and they are gaps, not passes.
+What is *not* claimed: Godot's behaviour was checked by "runs clean", not by
+watching the player — that gap is still a gap. The desktop window is no longer
+one: `kiwi editor --window` was opened on this machine, screenshotted, and its
+canvas read back pixel by pixel (`KIWI_PROBE=1` → `canvas star 1032x695
+painted=43941`), which is what found the black Play panel and the text running
+under the port circle.
 
 ### 2.4 The rejected v2 plan, for the record
 
@@ -284,14 +287,22 @@ disk** and opens your browser. Move the repo away and the editor is gone.
 | Option | What it gives | Cost | Offline today |
 |---|---|---|---|
 | **A. Embed the page** (`include_str!`) + in-process server | single binary, no repo needed, browser window | small | ✅ |
-| **B. A + native window** via `wry`/`tao` (WebView2/WKWebView/WebKitGTK) | a real app window, no browser chrome | medium, per-OS | ❌ crates not cached |
+| **B. A + native window** via `wry`/`tao` (WebView2/WKWebView/WebKitGTK) | a real app window, no browser chrome | medium, per-OS | ✅ **done** — `kiwi editor --window` |
 | **C. Native window via `objc2` + WKWebView** (macOS only) | real window on this machine | medium, macOS-only | ✅ (objc2 cached) |
 | **D. Rebuild the UI in Bevy UI** | one process, one renderer | very large; Bevy has no text editor widget | ✅ but not sane |
 | **E. `eframe`/`egui` rewrite** | native, cross-platform | large rewrite + egui not cached | ❌ |
 
-**Recommendation**: A now, thin B later behind a `--window` flag (or C on macOS
-first if the user wants a window this week). D and E are traps: writing a text
-editor is a project, and the page already has the UI people liked.
+**Taken**: B, as the thin version — `wry` + `tao` behind `--window`, fifty lines,
+sharing the browser mode's accept loop. Not Tauri: Tauri is this plus a build
+script, a frontend build step, a capabilities file and a bundler, and this project
+has nothing to put in any of them. D and E are still traps: writing a text editor
+is a project, and the page already has the UI people liked.
+
+What the window cost, measured rather than guessed: `cargo build --features
+desktop` pulls the WebView crates (the crates *were* cached here, contrary to the
+column above), the feature is off by default because Linux needs libwebkit2gtk,
+and the macOS CI job now builds it so it cannot rot. What it bought: a Dock icon,
+⌘W, no address bar, and port 0 — a second editor is no longer a bind error.
 
 Also in A, for free:
 

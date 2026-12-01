@@ -139,6 +139,7 @@ kiwi export [name] --os OS            standalone crate + native executable
 kiwi run   [name]                     compile, then run
 kiwi list                             list games
 kiwi editor                           serve the editor and its API
+kiwi editor --window                  the same page in a real window
 kiwi doctor                           check the environment
 ```
 
@@ -298,11 +299,39 @@ frame and nothing in the file would explain why.
 ## The editor
 
 ```bash
-kiwi editor      # http://127.0.0.1:4270
+kiwi editor              # http://127.0.0.1:4270, in your browser
+kiwi editor --window     # the same page in a real window
 ```
 
 A real front end talking to a real back end, because a page cannot write to disk
 and an editor that cannot save is a drawing.
+
+`--window` is a feature, because it links a system WebView and on Linux that
+means libwebkit2gtk:
+
+```bash
+cargo build -p kiwi-cli --features desktop
+kiwi editor --window
+```
+
+It is not Tauri. Tauri is `wry` — the WebView it uses — plus a build script, a
+frontend build step, a capabilities file, an IPC allow-list and a bundler, for a
+page that is already one HTML file and a server that already exists. `wry` plus
+`tao` is fifty lines in `crates/kiwi-cli/src/window.rs`, they share the same
+`accept` loop as browser mode, and the port is asked from the OS (`:0`) so a
+second editor is not "address already in use". The window buys a Dock icon, ⌘W,
+no address bar, and no tab you can close by accident. What it does not buy: a
+native toolkit. The editor is 1,500 lines of canvas and textarea JavaScript that
+works; rewriting it in egui or gpui would be a month and every widget would start
+from zero.
+
+Two environment variables exist for the same reason — looking at it:
+
+| Variable | Does |
+|---|---|
+| `KIWI_START_VIEW=warp\|star\|preview` | open that view, on a file that can show it |
+| `KIWI_ALL_SPACES=1` | keep the window on every Space (screen recording) |
+| `KIWI_PROBE=1` | the page reports nodes, views, and canvas pixels to the terminal |
 
 | Endpoint | Does |
 |---|---|
@@ -318,7 +347,9 @@ and an editor that cannot save is a drawing.
 Four views, all 18px radii, VSCode-shaped: **Script** (highlighted, gutter
 markers, clickable problems that jump to the column), **KiwiWarp**, **KiwiStar**,
 **Play** (the HTML build runs in an iframe). Pick any of the five targets in the
-title bar; **Pack** writes a `.KiwiCat`.
+title bar; **Pack** writes a `.KiwiCat`. A view is addressable — `#star` opens
+the timeline on the first `.kiwistar` in the project — so a link can point at the
+thing you are asking about.
 
 The two canvases do not parse anything. They ask the server for
 `POST /api/structure` — which is the real parser — and draw that, so a node the

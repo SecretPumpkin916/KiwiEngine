@@ -15,6 +15,11 @@
     --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   }
   *{box-sizing:border-box}
+  /* `hidden` is what the view switch uses, and it loses to any `display:` rule:
+     `.preview{display:flex}` beat it, so the Play panel stayed on top of every
+     other view and painted a black rectangle over the code. One rule beats all
+     of them. */
+  [hidden]{display:none !important}
   html,body{height:100%}
   body{
     margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 var(--sans);
@@ -292,15 +297,29 @@ function boot() {
   }).then(function (t) {
     S.games = (t && t.games) || [];
     renderTree();
-    var first = null;
-    for (var i = 0; i < S.games.length; i++) {
-      if (S.games[i].files.length) { first = S.games[i].files[0]; break; }
-    }
+    // `#warp` / `#star` / `#preview` opens straight to that view, on a file that
+    // can actually show it — a link to the timeline should not land on a `.kiwi`
+    // and print "this file has no timeline".
+    var want = viewFromHash() || 'code';
+    var first = pickFile(want) || pickFile('code');
     if (first) openFile(first.path);
-    setView('code');
+    setView(want);
   }).catch(function () {
     $('st-server').textContent = 'server unreachable — run `kiwi editor`';
   });
+}
+
+var VIEW_EXT = { warp: 'kiwiwarp', star: 'kiwistar' };
+
+function pickFile(view) {
+  var ext = VIEW_EXT[view];
+  for (var i = 0; i < S.games.length; i++) {
+    var files = S.games[i].files;
+    for (var j = 0; j < files.length; j++) {
+      if (!ext || files[j].kind === ext) return files[j];
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- explorer
@@ -622,8 +641,18 @@ function log(kind, message) {
 }
 
 // ---------------------------------------------------------------- views
+var VIEWS = ['code', 'warp', 'star', 'preview'];
+
+function viewFromHash() {
+  var v = (location.hash || '').replace(/^#/, '');
+  return VIEWS.indexOf(v) >= 0 ? v : '';
+}
+
 function setView(v) {
   S.view = v;
+  // replaceState, not `location.hash =`: an editor that pushes a history entry
+  // per click makes the Back button useless for anything else.
+  if (window.history && history.replaceState) history.replaceState(null, '', '#' + v);
   $('view-code').hidden = v !== 'code';
   $('view-warp').hidden = v !== 'warp';
   $('view-star').hidden = v !== 'star';
@@ -848,6 +877,9 @@ function tabItems(names, current, pick) {
 // The file is the graph. A position lives in the file (`@ (x, y)`), a link is a
 // `link` line, so dragging edits text and Save writes text. No shadow model to
 // drift out of sync with the buffer.
+// Node size is a contract with the `@ (x, y)` in the file: the positions the
+// editor writes assume this width, so changing it makes existing graphs overlap.
+// The text is clipped instead, and a double-click opens the line.
 var NODE_W = 208, NODE_H = 66, PORT_R = 7;
 
 function warpGraph(f) {
@@ -976,7 +1008,9 @@ function drawWarp() {
     }
 
     var body = n.body.replace(/\s+/g, ' ').trim();
-    label(ctx, clipTo(ctx, body, r.w - 24), r.x + 12, r.y + 44, 11, '#55637a', '500');
+    // 36, not 24: the port sits on the right edge with a 7px radius, and text
+    // that runs under it reads as a stray dot after the sentence.
+    label(ctx, clipTo(ctx, body, r.w - 36), r.x + 12, r.y + 44, 11, '#55637a', '500');
 
     // Port: the thing you grab to draw a link.
     ctx.beginPath();

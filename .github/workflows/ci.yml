@@ -59,6 +59,13 @@ jobs:
           cargo run -q -p kiwi-cli -- pack first-game
           cargo check -p first-game
 
+      - name: The window mode compiles
+        # Off by default: on Linux it needs libwebkit2gtk, which this image does
+        # not carry. macOS has its WebView in the OS, so this is the runner that
+        # can prove the feature is not rotting.
+        if: runner.os == 'macOS'
+        run: cargo build -p kiwi-cli --features desktop
+
       - name: Exported Lua parses
         if: runner.os == 'Linux'
         run: luac5.4 -p games/first-game/dist/love/main.lua

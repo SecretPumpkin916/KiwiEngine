@@ -33,15 +33,31 @@ use kiwi_script::v3::{Item, NodeKind};
 
 use crate::{fail, games};
 
-pub fn serve(root: PathBuf, addr: &str) {
+/// Bind, and say where it landed.
+///
+/// Separate from [`serve`] because the window mode needs the port *before* it
+/// builds a WebView, and needs the accept loop to run somewhere other than the
+/// main thread. Passing `127.0.0.1:0` asks the OS for any free port, which is
+/// the answer to "4270 is already in use" — two editors, or a crashed one.
+pub fn bind(addr: &str) -> (TcpListener, std::net::SocketAddr) {
     let listener = match TcpListener::bind(addr) {
         Ok(l) => l,
         Err(e) => fail(&format!("cannot listen on {addr}: {e}")),
     };
-    println!("+ editor at http://{addr}");
+    let local = match listener.local_addr() {
+        Ok(a) => a,
+        Err(e) => fail(&format!("cannot read back the address of {addr}: {e}")),
+    };
+    (listener, local)
+}
+
+/// Serve until the process dies. This is the browser mode.
+pub fn serve(root: PathBuf, addr: &str) {
+    let (listener, local) = bind(addr);
+    let open = format!("http://{local}");
+    println!("+ editor at {open}");
     println!("  ctrl-c to stop");
 
-    let open = format!("http://{addr}");
     let _ = if cfg!(target_os = "macos") {
         std::process::Command::new("open").arg(&open).spawn()
     } else if cfg!(target_os = "windows") {
@@ -52,7 +68,14 @@ pub fn serve(root: PathBuf, addr: &str) {
         std::process::Command::new("xdg-open").arg(&open).spawn()
     };
 
-    let root = Arc::new(root);
+    accept(listener, Arc::new(root));
+}
+
+/// Take connections forever, one thread each.
+///
+/// Blocks, so the caller decides what thread it runs on: the main one in browser
+/// mode, a worker in window mode where the main thread belongs to the event loop.
+pub fn accept(listener: TcpListener, root: Arc<PathBuf>) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let root = Arc::clone(&root);

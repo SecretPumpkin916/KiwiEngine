@@ -15,6 +15,15 @@ path = "src/main.rs"
 kiwi-script = { path = "../kiwi-script" }
 kiwi-cat = { path = "../kiwi-cat" }
 serde_json = "1.0"
+# Off by default. A WebView means native system libraries — on Linux,
+# libwebkit2gtk, which a plain `cargo build` on a CI image will not have.
+# `cargo build -p kiwi-cli --features desktop` turns it on.
+wry = { version = "0.58", optional = true }
+tao = { version = "0.38", optional = true }
+
+[features]
+default = []
+desktop = ["dep:wry", "dep:tao"]
 
 [lints]
 workspace = true

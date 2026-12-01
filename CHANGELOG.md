@@ -8,6 +8,20 @@ All notable changes to this project. Format follows
 
 ### Added
 
+- **`kiwi editor --window`** — the editor in a real window, not a tab. It is not
+  Tauri: `wry` is the WebView Tauri uses, and Tauri on top of it is a build
+  script, a frontend build step, a capabilities file, an IPC allow-list and a
+  bundler that this project has nothing to put in. Fifty lines in
+  `crates/kiwi-cli/src/window.rs` share the browser mode's accept loop, and the
+  port comes from the OS (`127.0.0.1:0`), so a second editor is no longer
+  "address already in use". Gated behind `--features desktop` because the
+  WebView is a system library and on Linux that means libwebkit2gtk; the macOS
+  CI job now builds it so the feature cannot rot unnoticed.
+- Views are addressable: `#warp` / `#star` / `#preview` open that view on a file
+  that can show it (a link to the timeline lands on a `.kiwistar`, not on a
+  `.kiwi` that has none). `KIWI_PROBE=1` makes the page report its DOM, its
+  visible view and its canvas pixel counts to the terminal — which is how the
+  next two fixes were found.
 - **KiwiWarp and KiwiStar are real now.** `graph "Hop" for Player` names the part
   the nodes act on and binds `self`, so a graph can move a thing and not only ask
   about the world. A `do` node may hold a block (`do { self.vy = -600.0; }`), so a
@@ -33,6 +47,19 @@ All notable changes to this project. Format follows
   happened to be at head height — a test that passes for the wrong reason.
 
 ### Fixed
+
+- The Play panel was painted on top of every other view, as a black rectangle.
+  `hidden` was doing the switching, and `.preview{display:flex}` beats the
+  `[hidden]` default, so the attribute was silently ignored. One
+  `[hidden]{display:none !important}` rule, and the Play view is a view again.
+  Nothing outside a real browser could have caught this: the element was there,
+  the class was right, and the logic tests passed.
+- Node text ran under the port circle on the right edge of a `.kiwiwarp` box —
+  the clip width allowed 24px of margin where the circle occupies 14. Text is
+  clipped 36px from the edge now.
+- The node box is 208px wide and stays 208: it is a contract with the `@ (x, y)`
+  the editor writes, and widening it made every existing graph overlap. The
+  lesson is in the comment, because the next person will want to widen it too.
 
 - A graph played by a timeline used to emit **two** rules, one standing and one
   timed, so its body ran twice a frame. It is now one rule: the timed one.

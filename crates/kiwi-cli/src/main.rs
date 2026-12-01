@@ -12,7 +12,7 @@
 //! kiwi export [name] --os OS         standalone crate + native executable
 //! kiwi run   [name]                  build + run
 //! kiwi list                          what games exist
-//! kiwi editor                        open the editor
+//! kiwi editor [--window]             open the editor, in a tab or a window
 //! kiwi doctor                        is this machine ready
 //! ```
 //!
@@ -28,6 +28,8 @@ use std::{
 
 mod export;
 mod server;
+#[cfg(feature = "desktop")]
+mod window;
 
 const PORT: u16 = 4270;
 
@@ -42,6 +44,7 @@ fn main() {
     let mut os: Option<String> = None;
     let mut out: Option<String> = None;
     let mut dir: Option<String> = None;
+    let mut in_window = false;
     let mut positional: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -67,6 +70,11 @@ fn main() {
                     None => fail("--os needs a system: native, macos, linux, windows, freebsd, netbsd, openbsd"),
                 }
                 i += 2;
+                continue;
+            }
+            "--window" => {
+                in_window = true;
+                i += 1;
                 continue;
             }
             "--out" | "-o" => {
@@ -111,7 +119,7 @@ fn main() {
             out.as_deref(),
         ),
         "list" => list_games(&root),
-        "editor" => editor(&root),
+        "editor" => editor(&root, in_window),
         "structure" => structure(&root, rest.as_deref()),
         "doctor" => doctor(&root),
         "help" | "-h" | "--help" => help(),
@@ -140,6 +148,7 @@ fn help() {
     kiwi run   [name]                  compile, then run
     kiwi list                          list games
     kiwi editor                        serve the editor (VSCode-shaped, 18px radii)
+    kiwi editor --window               the same page in a real window (desktop feature)
     kiwi doctor                        check the environment
     kiwi help                          this message
 
@@ -630,9 +639,21 @@ fn list_games(root: &Path) {
 // kiwi editor
 // ============================================================
 
-fn editor(root: &Path) {
+fn editor(root: &Path, in_window: bool) {
     if !root.join("design/editor.html").exists() {
         fail("design/editor.html is missing");
+    }
+    if in_window {
+        // Three different messages, because "it did not open" has three
+        // different fixes and one of them is "rebuild with a flag".
+        #[cfg(feature = "desktop")]
+        window::open(root);
+        #[cfg(not(feature = "desktop"))]
+        fail(
+            "--window needs a build with the desktop feature, which pulls in a system WebView:\n  \
+             cargo run -p kiwi-cli --features desktop -- editor --window\n\
+             (without it, `kiwi editor` opens the same page in your browser)",
+        );
     }
     server::serve(root.to_path_buf(), &format!("127.0.0.1:{PORT}"));
 }
