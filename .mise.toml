@@ -61,3 +61,15 @@ run = "cargo clippy --workspace -- -D warnings"
 [tasks.doctor]
 description = "Check the environment"
 run = "cargo run -p kiwi-cli -- doctor"
+
+[tasks.pack]
+description = "Pack the example game into one .KiwiCat"
+run = "cargo run -q -p kiwi-cli -- pack first-game"
+
+[tasks.godot]
+description = "Export the example game as a Godot 4 project"
+run = "cargo run -q -p kiwi-cli -- build first-game --target godot"
+
+[tasks.exe]
+description = "Export the example game as an executable for this machine"
+run = "cargo run -q -p kiwi-cli -- export first-game --os native"

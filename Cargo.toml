@@ -4,6 +4,7 @@ members = [
     "crates/kiwi-core",
     "crates/kiwi-cli",
     "crates/kiwi-script",
+    "crates/kiwi-cat",
     "games/first-game",
 ]
 

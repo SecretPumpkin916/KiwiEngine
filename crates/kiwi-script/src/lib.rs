@@ -55,7 +55,7 @@ pub mod vocab;
 
 pub use ast::*;
 pub use diag::{Diagnostic, Severity};
-pub use gen::Target;
+pub use gen::{Artifact, Target};
 
 use vocab::{all_spellings, canon};
 
@@ -85,6 +85,10 @@ pub fn parse_file(path: &str, src: &str, project: &mut Project) -> Vec<Diagnosti
 #[derive(Debug, Clone)]
 pub struct Build {
     pub target: Target,
+    /// Every file this build produced, paths relative to the game directory.
+    pub files: Vec<gen::Artifact>,
+    /// The primary artifact's text. An HTML build has exactly one, and that is
+    /// what a preview needs; a Godot build has three and this is `project.godot`.
     pub code: String,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -114,9 +118,12 @@ pub fn compile(files: &[(String, String)], target: Target) -> Build {
     }
     diagnostics.extend(check(&project));
 
+    let files = gen::build(&project, target);
+    let code = files.first().map(|a| a.content.clone()).unwrap_or_default();
     Build {
         target,
-        code: gen::generate(&project, target),
+        files,
+        code,
         diagnostics,
     }
 }
@@ -511,6 +518,37 @@ rule "Fall"
         assert!(b.code.starts_with("<!doctype html>"));
         assert!(b.code.contains("requestAnimationFrame"));
         assert!(b.code.contains("\"name\":\"Player\""));
+    }
+
+    #[test]
+    fn each_engine_target_produces_a_whole_project() {
+        let files = vec![("scene.kiwi".to_string(), EN.to_string())];
+
+        let godot = compile(&files, Target::Godot);
+        assert!(godot.ok(), "{:?}", godot.diagnostics);
+        let paths: Vec<&str> = godot.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths.len(), 3);
+        assert!(paths.contains(&"dist/godot/project.godot"));
+        assert!(paths.contains(&"dist/godot/main.tscn"));
+        assert!(paths.contains(&"dist/godot/main.gd"));
+        let script = godot
+            .files
+            .iter()
+            .find(|f| f.path.ends_with("main.gd"))
+            .unwrap();
+        assert!(script.content.starts_with("extends Node2D"));
+        assert!(script.content.contains(r#""t": "hits""#));
+
+        let love = compile(&files, Target::Love);
+        assert!(love.ok(), "{:?}", love.diagnostics);
+        let main = love
+            .files
+            .iter()
+            .find(|f| f.path.ends_with("main.lua"))
+            .unwrap();
+        assert!(main.content.contains("function love.update"));
+        assert!(main.content.contains(r#"t = "hits""#));
+        assert!(love.files.iter().any(|f| f.path.ends_with("conf.lua")));
     }
 
     #[test]

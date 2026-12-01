@@ -25,6 +25,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Lua, for the LOVE export check
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y lua5.4
+
       # Bevy needs a few system libraries on Linux.
       - name: Linux build dependencies
         if: runner.os == 'Linux'
@@ -47,7 +51,19 @@ jobs:
           cargo run -q -p kiwi-cli -- build first-game --target bevy
           cargo run -q -p kiwi-cli -- build first-game --target html
           cargo run -q -p kiwi-cli -- build first-game --target json
+          cargo run -q -p kiwi-cli -- build first-game --target godot
+          cargo run -q -p kiwi-cli -- build first-game --target love
+          cargo run -q -p kiwi-cli -- pack first-game
           cargo check -p first-game
+
+      - name: Exported Lua parses
+        if: runner.os == 'Linux'
+        run: luac5.4 -p games/first-game/dist/love/main.lua
+
+      - name: A .KiwiCat round-trips
+        run: |
+          cargo run -q -p kiwi-cli -- unpack games/first-game/dist/first-game.KiwiCat -d /tmp/unpacked
+          diff -r games/first-game/scripts /tmp/unpacked/scripts
 
       - name: Generated page is valid JavaScript
         run: |

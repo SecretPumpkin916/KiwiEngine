@@ -4,8 +4,12 @@
 //!
 //! ```text
 //! kiwi new   <name> [--lang en|zh]   create a game
-//! kiwi build [name] [--target T]     compile to bevy | html | json
+//! kiwi build [name] [--target T]     compile to bevy | html | json | godot | love
 //! kiwi check [name]                  compile and print diagnostics only
+//! kiwi pack  [name] [-o FILE]        whole project as one .KiwiCat
+//! kiwi unpack FILE [-d DIR]          .KiwiCat back to scripts
+//! kiwi export [name] --to T          another engine's project format
+//! kiwi export [name] --os OS         standalone crate + native executable
 //! kiwi run   [name]                  build + run
 //! kiwi list                          what games exist
 //! kiwi editor                        open the editor
@@ -22,6 +26,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod export;
 mod server;
 
 const PORT: u16 = 4270;
@@ -34,6 +39,9 @@ fn main() {
     // `--lang` and `--target` may appear anywhere after the verb.
     let mut lang = "en";
     let mut target = kiwi_script::Target::Bevy;
+    let mut os: Option<String> = None;
+    let mut out: Option<String> = None;
+    let mut dir: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -45,11 +53,29 @@ fn main() {
                 i += 2;
                 continue;
             }
-            "--target" | "-t" => {
+            "--target" | "-t" | "--to" => {
                 match args.get(i + 1).and_then(|v| kiwi_script::Target::parse(v)) {
                     Some(t) => target = t,
-                    None => fail("--target must be bevy, html or json"),
+                    None => fail("--to must be bevy, html, json, godot or love"),
                 }
+                i += 2;
+                continue;
+            }
+            "--os" => {
+                match args.get(i + 1) {
+                    Some(v) => os = Some(v.clone()),
+                    None => fail("--os needs a system: native, macos, linux, windows, freebsd, netbsd, openbsd"),
+                }
+                i += 2;
+                continue;
+            }
+            "--out" | "-o" => {
+                out = args.get(i + 1).cloned();
+                i += 2;
+                continue;
+            }
+            "--dir" | "-d" => {
+                dir = args.get(i + 1).cloned();
                 i += 2;
                 continue;
             }
@@ -75,6 +101,15 @@ fn main() {
         "run" => run_game(&root, rest.as_deref()),
         "build" => build_game(&root, rest.as_deref(), target),
         "check" => check_game(&root, rest.as_deref()),
+        "pack" => pack_game(&root, rest.as_deref(), out.as_deref()),
+        "unpack" => unpack_cat(rest.as_deref(), dir.as_deref()),
+        "export" => export_game(
+            &root,
+            rest.as_deref(),
+            target,
+            os.as_deref(),
+            out.as_deref(),
+        ),
         "list" => list_games(&root),
         "editor" => editor(&root),
         "doctor" => doctor(&root),
@@ -95,8 +130,12 @@ fn help() {
 
   usage
     kiwi new   <name> [--lang en|zh]   create a game under games/
-    kiwi build [name] [--target T]     compile to bevy | html | json
+    kiwi build [name] [--target T]     compile to bevy | html | json | godot | love
     kiwi check [name]                  compile, print diagnostics, write nothing
+    kiwi pack  [name] [-o FILE]        the whole project as one .KiwiCat
+    kiwi unpack FILE [-d DIR]          a .KiwiCat back into scripts
+    kiwi export [name] --to T          project for another engine
+    kiwi export [name] --os OS         standalone crate + native executable
     kiwi run   [name]                  compile, then run
     kiwi list                          list games
     kiwi editor                        serve the editor (VSCode-shaped, 18px radii)
@@ -104,9 +143,16 @@ fn help() {
     kiwi help                          this message
 
   targets
-    bevy   Rust for kiwi-core (Bevy)      -> games/<name>/src/main.rs
-    html   one self-contained web page    -> games/<name>/dist/game.html
-    json   the syntax tree, for your own tools -> games/<name>/dist/game.json
+    bevy   Rust for kiwi-core (Bevy)        -> games/<name>/src/main.rs
+    html   one self-contained web page      -> games/<name>/dist/game.html
+    json   the syntax tree, for your tools  -> games/<name>/dist/game.json
+    godot  a Godot 4 project (GDScript)     -> games/<name>/dist/godot/
+    love   a LOVE project (Lua)             -> games/<name>/dist/love/
+
+  systems for --os
+    native macos linux windows freebsd netbsd openbsd
+    native builds on this machine and leaves the executable in the bundle;
+    the others need `rustup target add <triple>` and a linker for that system.
 
   scripts are English by default; --lang zh scaffolds Chinese keywords.
   both compile to exactly the same rules.
@@ -464,25 +510,106 @@ fn build_one(root: &Path, name: &str, target: kiwi_script::Target) -> BuildOutco
         return BuildOutcome::Failed;
     }
 
-    let out = dir.join(target.file_name());
-    if let Some(parent) = out.parent() {
-        let _ = fs::create_dir_all(parent);
+    for artifact in &build.files {
+        let out = dir.join(&artifact.path);
+        if let Some(parent) = out.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Err(e) = fs::write(&out, &artifact.content) {
+            eprintln!("x cannot write {}: {e}", out.display());
+            return BuildOutcome::Failed;
+        }
+        println!(
+            "+ {name} -> games/{name}/{} ({} lines, {})",
+            artifact.path,
+            artifact.content.lines().count(),
+            target.name()
+        );
     }
-    if let Err(e) = fs::write(&out, &build.code) {
-        eprintln!("x cannot write {}: {e}", out.display());
-        return BuildOutcome::Failed;
-    }
-
-    let rel = format!("games/{name}/{}", target.file_name());
-    println!(
-        "+ {name} -> {rel} ({} lines, {})",
-        build.code.lines().count(),
-        target.name()
-    );
     if warnings > 0 {
         BuildOutcome::Warnings
     } else {
         BuildOutcome::Ok
+    }
+}
+
+// ============================================================
+// pack / unpack / export
+// ============================================================
+
+fn pack_game(root: &Path, name: Option<&str>, out: Option<&str>) {
+    let Some(game) = pick_game(root, name) else {
+        return;
+    };
+    let path = out.map(PathBuf::from);
+    match export::pack(root, &game, path.as_deref()) {
+        Ok(p) => {
+            let size = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            println!("+ {game} -> {} ({})", p.display(), human(size));
+        }
+        Err(e) => fail(&e),
+    }
+}
+
+fn unpack_cat(file: Option<&str>, dir: Option<&str>) {
+    let Some(file) = file else {
+        fail("usage: kiwi unpack <file.KiwiCat> [-d DIR]");
+    };
+    let into = dir.map(PathBuf::from);
+    match export::unpack(Path::new(file), into.as_deref()) {
+        Ok(p) => println!("+ unpacked into {}", p.display()),
+        Err(e) => fail(&e),
+    }
+}
+
+fn export_game(
+    root: &Path,
+    name: Option<&str>,
+    target: kiwi_script::Target,
+    os: Option<&str>,
+    out: Option<&str>,
+) {
+    let Some(game) = pick_game(root, name) else {
+        return;
+    };
+
+    if let Some(os) = os {
+        if !export::OPERATING_SYSTEMS.contains(&os) {
+            fail(&format!(
+                "`{os}` is not a system I can export to. try: {}",
+                export::OPERATING_SYSTEMS.join(", ")
+            ));
+        }
+        match export::native(root, &game, os) {
+            Ok(path) => {
+                let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                println!("+ {game} for {os} -> {} ({})", path.display(), human(size));
+                if path.is_file() {
+                    println!("  that is an executable: run it directly");
+                }
+            }
+            Err(e) => fail(&e),
+        }
+        return;
+    }
+
+    // No --os: an engine export, which is a build with a different name.
+    if build_one(root, &game, target) == BuildOutcome::Failed {
+        std::process::exit(1);
+    }
+    if let Some(p) = out {
+        println!("  (--out is only used by `kiwi pack`; target files go under games/{game}/)");
+        let _ = p;
+    }
+}
+
+fn human(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     }
 }
 

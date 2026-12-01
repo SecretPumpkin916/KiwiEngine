@@ -31,6 +31,9 @@
   .grow{flex:1}
   .btn{border:1px solid var(--line-2);background:var(--panel);border-radius:var(--r-sm);
     padding:6px 12px;transition:.14s}
+  select{border:1px solid var(--line-2);background:var(--panel);border-radius:var(--r-sm);
+    padding:6px 10px;font:inherit;font-size:12.5px;color:var(--ink);transition:.14s}
+  select:hover{border-color:var(--green);background:var(--green-t)}
   .btn:hover{border-color:var(--green);background:var(--green-t)}
   .btn.primary{background:var(--green);border-color:var(--green);color:#fff;font-weight:600}
   .btn.primary:hover{background:var(--green-d);border-color:var(--green-d)}
@@ -152,11 +155,14 @@
   </div>
   <div class="grow"></div>
   <span class="dot" id="dirty" title="unsaved changes"></span>
-  <div class="seg" id="targets">
-    <button data-target="bevy" class="on">Bevy</button>
-    <button data-target="html">HTML</button>
-    <button data-target="json">JSON</button>
-  </div>
+  <select id="target" title="what to build">
+    <option value="bevy">Bevy (Rust)</option>
+    <option value="html">HTML (one file)</option>
+    <option value="json">JSON (syntax tree)</option>
+    <option value="godot">Godot 4</option>
+    <option value="love">LÖVE (Lua)</option>
+  </select>
+  <button class="btn" id="btn-pack" title="save the whole project as one .KiwiCat">Pack</button>
   <button class="btn" id="btn-build">Build</button>
   <button class="btn primary" id="btn-save">Save</button>
 </header>
@@ -256,6 +262,7 @@ var api = {
   file: function (p) { return get('/api/file?path=' + encodeURIComponent(p)); },
   save: function (p, c) { return send('PUT', '/api/file', { path: p, content: c }); },
   build: function (g, t) { return send('POST', '/api/build', { game: g, target: t }); },
+  pack: function (g) { return send('POST', '/api/pack', { game: g }); },
   health: function () { return get('/api/health'); }
 };
 
@@ -530,7 +537,10 @@ function build() {
         S.built = res.code;
         renderPreview();
       } else {
-        log('ok', 'built ' + game + ' → ' + res.target + ' (' + res.code.split('\n').length + ' lines)');
+        var made = (res.files || []).map(function (f) {
+          return f.path + ' (' + f.lines + ' lines)';
+        });
+        log('ok', 'built ' + game + ' → ' + (made.length ? made.join(', ') : res.target));
       }
     }
   }).catch(function (e) {
@@ -900,14 +910,21 @@ $('rail').addEventListener('click', function (e) {
   if (b) setView(b.dataset.view);
 });
 
-$('targets').addEventListener('click', function (e) {
-  var b = e.target.closest('button');
-  if (!b) return;
-  S.target = b.dataset.target;
-  var all = document.querySelectorAll('#targets button');
-  for (var i = 0; i < all.length; i++) all[i].classList.toggle('on', all[i] === b);
+$('target').addEventListener('change', function (e) {
+  S.target = e.target.value;
   $('st-target').textContent = S.target;
 });
+
+$('btn-pack').onclick = function () {
+  var f = activeEntry();
+  var game = gameOf(f ? f.path : '');
+  if (!game) { log('error', 'no game to pack'); return; }
+  api.pack(game).then(function (r) {
+    if (!r.ok) { log('error', r.error || 'pack failed'); return; }
+    var kb = Math.max(1, Math.round(r.bytes / 1024));
+    log('ok', 'packed ' + game + ' → ' + r.path + ' (' + kb + ' KB)');
+  });
+};
 
 $('btn-save').onclick = saveActive;
 $('btn-build').onclick = function () {

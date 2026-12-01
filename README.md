@@ -1,15 +1,17 @@
 # Kiwi
 
-**A small game engine that speaks plainly — and a compiler that does not stop at it.**
+**A game engine that speaks plainly, a compiler with five exits, and a project
+format you can hand someone.**
 
-Kiwi is two things that happen to fit together:
+Kiwi is three things that fit together:
 
 1. **A language.** Three file formats that describe a 2D game in words a person
-   already knows: things, parts, rules. Written in Rust, parsed by a real
-   lexer + parser, with diagnostics that point at a line, a column and a length.
-2. **An engine, and more.** The same tree compiles to Bevy Rust, to a single
-   playable HTML file, or to JSON for your own tools. The language is not a
-   wrapper around an engine; the engine is one of its backends.
+   already knows: things, parts, rules. A real lexer and parser, with diagnostics
+   that point at a line, a column and a length.
+2. **A compiler.** The same tree compiles to Bevy Rust, one playable HTML file,
+   a Godot 4 project, a LÖVE project, or JSON for your own tools.
+3. **A project format.** `.KiwiCat` holds a whole game — scripts, assets, name —
+   in one file. And `kiwi export --os …` turns it into an executable.
 
 ```text
 scene "First Level"
@@ -62,15 +64,7 @@ Install via [rustup](https://rustup.rs).
 ```bash
 git clone <this-repo> kiwi
 cd kiwi
-cargo build --release
-```
-
-The `kiwi` binary lives in `crates/kiwi-cli`:
-
-```bash
-cargo install --path crates/kiwi-cli
-# or, without installing:
-cargo run -q -p kiwi-cli -- <verb>
+cargo install --path crates/kiwi-cli     # puts `kiwi` on your PATH
 ```
 
 ## Quickstart
@@ -82,45 +76,111 @@ kiwi run hello          # compile to Bevy Rust, then launch the window
 
 `A`/`D` or the arrow keys to walk, `space` to jump, `R` to restart.
 
-### The seven verbs
+### Verbs
 
 ```text
 kiwi new   <name> [--lang en|zh]      create a game under games/
-kiwi build [name] [--target T]        compile to bevy | html | json
+kiwi build [name] [--target T]        compile to bevy | html | json | godot | love
 kiwi check [name]                     compile, print diagnostics, write nothing
+kiwi pack  [name] [-o FILE]           the whole project as one .KiwiCat
+kiwi unpack FILE [-d DIR]             a .KiwiCat back into scripts
+kiwi export [name] --to T             another engine's project format
+kiwi export [name] --os OS            standalone crate + native executable
 kiwi run   [name]                     compile, then run
 kiwi list                             list games
 kiwi editor                           serve the editor and its API
 kiwi doctor                           check the environment
 ```
 
-No `clap`, no argument-parsing framework: a CLI with seven verbs should not take
-twenty seconds to build. `serde_json` is the only dependency, and only because
-the editor speaks JSON.
+## Where the tree can go
 
-## Targets
-
-The tree is the product; the targets are exits.
+The tree is the product; the targets are exits. Every backend interprets the
+same rule table, so a rule means the same thing wherever it lands.
 
 | Target | Output | For |
 |---|---|---|
 | `bevy` (default) | `games/<g>/src/main.rs` | the native engine: Bevy 0.20 |
-| `html` | `games/<g>/dist/game.html` | one file, no toolchain, opens in any browser |
-| `json` | `games/<g>/dist/game.json` | editors, linters, your own code generators |
+| `html` | `games/<g>/dist/game.html` | one file, opens in any browser |
+| `godot` | `games/<g>/dist/godot/` | open the folder in Godot 4, press F5 |
+| `love` | `games/<g>/dist/love/` | `love games/<g>/dist/love` |
+| `json` | `games/<g>/dist/game.json` | editors, linters, your own generators |
 
 ```bash
-kiwi build first-game --target html   # then double-click dist/game.html
-kiwi build first-game -t json         # the syntax tree, documented in gen/json.rs
+kiwi build first-game --target godot
 ```
 
-The HTML backend is not a screenshot of the game; it is a small interpreter for
-the same rule table the Rust engine uses. Same conditions, same actions, same
-semantics — 1/120s fixed step, `AABB` collisions, key state, time windows.
+The Godot export writes `project.godot`, `main.tscn` and one `main.gd` that
+interprets the rules; the LÖVE export writes `conf.lua` and `main.lua`. Both are
+verified headlessly in CI-ish fashion: the Godot project is loaded by Godot and
+stepped through 600 physics ticks, the LÖVE project is run against a stubbed
+`love` table. Both walk right and jump.
+
+## Shipping
+
+### One file: `.KiwiCat`
+
+```bash
+kiwi pack first-game                 # -> games/first-game/dist/first-game.KiwiCat
+kiwi unpack first-game.KiwiCat -d ~/elsewhere/first-game
+```
+
+It is a real container, not a renamed zip:
+
+```text
+offset 0    b"KIWICAT1"
+offset 8    u32 version
+offset 12   u32 index_len
+offset 16   u32 entry_count
+offset 20   u32 reserved
+offset 24   index (JSON): { path, offset, size, stored, packed, crc32 }
+offset 24+index_len   payload: each entry deflate-compressed on its own
+```
+
+The index is in front so a reader can list a project without unpacking it; every
+entry carries its own CRC so a damaged file is *named* instead of failing the
+whole archive; paths are normalised and traversal is dropped. `kiwi-cat` is a
+small crate with tests for all of that, so other tools can read the format
+without going through the CLI.
+
+### An executable
+
+```bash
+kiwi export first-game --os native     # this machine
+kiwi export first-game --os windows    # or linux, macos, freebsd, netbsd, openbsd
+```
+
+This generates `games/first-game/dist/first-game-<os>/`: a complete Rust crate
+with the engine source copied in, so it builds on a machine that has never heard
+of this repository. `native` then builds it and leaves the binary in the folder.
+
+For another operating system the folder is still generated, and the build runs
+with `--target <triple>`:
+
+| `--os` | triple |
+|---|---|
+| `macos` | `aarch64-apple-darwin` |
+| `linux` | `x86_64-unknown-linux-gnu` |
+| `windows` | `x86_64-pc-windows-gnu` |
+| `freebsd` | `x86_64-unknown-freebsd` |
+| `netbsd` | `x86_64-unknown-netbsd` |
+| `openbsd` | `x86_64-unknown-openbsd` |
+
+If the target's std is not installed, Kiwi says exactly what to run
+(`rustup target add …`) and still leaves a working project behind.
+
+**What I can and cannot promise about the BSDs.** The Rust side of the story is
+fine: `x86_64-unknown-freebsd` and `x86_64-unknown-netbsd` are official targets,
+and Kiwi generates and attempts the build. Whether the *engine* renders there is
+Bevy's business, not ours — `wgpu` + `winit` mean FreeBSD (Vulkan or GLES through
+X11/Wayland) usually works and NetBSD usually does not. The compiler, the check
+pass, `.KiwiCat`, and the HTML/Godot/LÖVE exports are platform-neutral. I verified
+the native executable on macOS; I could not verify the BSD binaries here because
+that needs a cross toolchain this machine does not have.
 
 ## How the compiler is built
 
 ```text
-source  ->  lexer  ->  parser  ->  Project (AST)  ->  backend  ->  text
+source  ->  lexer  ->  parser  ->  Project (AST)  ->  backend  ->  files
              |          |
              +----------+--> Vec<Diagnostic>  (file, line, col, len, hint)
 ```
@@ -130,12 +190,13 @@ source  ->  lexer  ->  parser  ->  Project (AST)  ->  backend  ->  text
 - `parser.rs` — tokens into `Project`. **Collects every error instead of stopping
   at the first**, because a compiler that reports one problem per build wastes
   your afternoon.
-- `diag.rs` — diagnostics are data, with an edit-distance "did you mean" that
-  only speaks up when something is actually close.
-- `check()` in `lib.rs` — the whole-project pass: rules naming things that do not
-  exist, graphs with no gate, timelines pointing at missing graphs, segments
-  running past the axis.
-- `gen/bevy.rs`, `gen/html.rs`, `gen/json.rs` — three exits, one tree.
+- `diag.rs` — diagnostics are data, with an edit-distance "did you mean" that only
+  speaks up when something is actually close.
+- `check()` — the whole-project pass: rules naming things that do not exist,
+  graphs with no gate, timelines pointing at missing graphs, segments running
+  past the axis.
+- `gen/*.rs` — five exits, one tree. A backend returns files, not a string,
+  because "export to Godot" is a project.
 
 `kiwi-script` has **zero dependencies**. The parser is hand-written and the JSON
 is emitted by hand, because a language tool you can read in one sitting is worth
@@ -175,15 +236,15 @@ warp "Jumping"
 
 ### `.kiwistar` — the timeline
 
-A flow chart over a time axis. Each segment becomes "in this time window **and**
-the graph's own condition", so segments are real constraints, not decoration.
-
 ```text
 star "Level 1"
   axis 0 12
   segment 0 4 use "Jumping"
   segment 4 9 use "Steer"
 ```
+
+Each segment becomes "in this time window **and** the graph's own condition", so
+segments are real constraints, not decoration.
 
 ## Localization: English is canonical
 
@@ -197,14 +258,11 @@ that maps any language's spelling onto one canonical English key:
 ```
 
 A Chinese studio writes `场景 / 东西 / 规则`, an English studio writes
-`scene / thing / rule`, and **both compile to byte-identical output** — there is
-a test that asserts exactly that. Adding a language means adding a string to
+`scene / thing / rule`, and **both compile to byte-identical output** — there is a
+test that asserts exactly that. Adding a language means adding a string to
 `VOCAB`; the parser does not change.
 
 Shipped: English, 简体中文, 日本語, Español, Deutsch, Français.
-
-`kiwi new <name> --lang zh` scaffolds a Chinese script. Everything else —
-generated code, logs, errors, CLI output, the editor — is English.
 
 ## The editor
 
@@ -220,20 +278,16 @@ and an editor that cannot save is a drawing.
 | `GET /api/tree` | every game and the scripts inside it |
 | `GET /api/file?path=…` | read one file |
 | `PUT /api/file` | write one file |
-| `POST /api/build` | compile, return `{ok, code, diagnostics[]}` |
+| `POST /api/build` | compile, return `{ok, files[], code, diagnostics[]}` |
+| `POST /api/pack` | write `dist/<game>.KiwiCat` |
 | `POST /api/new` | scaffold a game |
 | `GET /api/health` | server version and root |
 
-Four views, all 18px radii, VSCode-shaped:
-
-- **Script** — highlighted text, gutter markers on lines with diagnostics, click
-  a problem in the panel to jump to the exact column.
-- **KiwiWarp** — the graph, drawn from the file. Drag a node, the `@ x y` in the
-  `.kiwiwarp` file changes, Save writes it. The file is the graph; there is no
-  shadow state to drift.
-- **KiwiStar** — segments on a ruler. Drag to move, drag the right edge to
-  stretch; times are written back into the `.kiwistar` file.
-- **Play** — pick `HTML`, press Build, and the compiled page runs in an iframe.
+Four views, all 18px radii, VSCode-shaped: **Script** (highlighted, gutter
+markers, clickable problems that jump to the column), **KiwiWarp** (drag a node,
+the `@ x y` in the file changes), **KiwiStar** (drag a segment, the times in the
+file change), **Play** (the HTML build runs in an iframe). Pick any of the five
+targets in the title bar; **Pack** writes a `.KiwiCat`.
 
 Paths are resolved and must stay inside the project; `../../etc/passwd` gets a
 403, and there are tests for it.
@@ -241,18 +295,14 @@ Paths are resolved and must stay inside the project; `../../etc/passwd` gets a
 ## Project layout
 
 ```text
-crates/kiwi-core      the engine: Bevy, renamed                (Rust)
-crates/kiwi-script    lexer, parser, diagnostics, 3 backends   (Rust, zero deps)
-crates/kiwi-cli       the `kiwi` command + the editor server   (Rust)
+crates/kiwi-core      the engine: Bevy, renamed                   (Rust)
+crates/kiwi-script    lexer, parser, diagnostics, 5 backends      (Rust, zero deps)
+crates/kiwi-cat       the .KiwiCat container                      (Rust)
+crates/kiwi-cli       the `kiwi` command, export, editor server   (Rust)
 games/first-game      example game, scripts only
-tools/kiwiwatch       file watcher that restarts your game     (Go)
+tools/kiwiwatch       file watcher that restarts your game        (Go)
 design/editor.html    the editor page (driven by the API)
 ```
-
-Why one Go tool in a Rust project: `kiwiwatch` sits still for hours watching the
-filesystem and must survive restarts of the game it supervises — an independent,
-long-lived, single-purpose process. Go gives that for 2.9 MB with no dependency
-graph. Everything else is Rust.
 
 ## Roadmap
 
@@ -260,9 +310,8 @@ graph. Everything else is Rust.
       `say "你好"` logs fine but draws boxes. Needs a bundled font.
 - [ ] `when` blocks with several lines, and `else`
 - [ ] Sprite sheets and animation parts
-- [ ] Language server (`kiwi check --json` already gives the data; it needs the
-      protocol on top)
-- [ ] A project manifest instead of editing the workspace `members` list
+- [ ] A language server (`kiwi check` already produces the diagnostics)
+- [ ] Verify the BSD binaries in CI instead of only generating them
 
 ## Contributing
 

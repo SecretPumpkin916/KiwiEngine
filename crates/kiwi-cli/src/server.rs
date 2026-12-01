@@ -14,6 +14,7 @@
 //! PUT  /api/file             {path, content} -> writes, returns ok
 //! POST /api/build            {game, target} -> {ok, code, diagnostics[]}
 //! POST /api/new              {name, lang}  -> scaffold a game
+//! POST /api/pack             {game}        -> write dist/<game>.KiwiCat
 //! GET  /api/health           {ok, version, root}
 //! ```
 //!
@@ -189,6 +190,10 @@ fn route(req: &Request, root: &Path) -> (&'static str, &'static str, Vec<u8>) {
             json_ok(json!({
                 "ok": build.ok(),
                 "target": target.name(),
+                "files": build.files.iter().map(|f| json!({
+                    "path": f.path,
+                    "lines": f.content.lines().count(),
+                })).collect::<Vec<_>>(),
                 "code": build.code,
                 "diagnostics": build.diagnostics.iter().map(|d| json!({
                     "file": d.file,
@@ -200,6 +205,24 @@ fn route(req: &Request, root: &Path) -> (&'static str, &'static str, Vec<u8>) {
                     "hint": d.hint,
                 })).collect::<Vec<_>>(),
             }))
+        }
+        ("POST", "/api/pack") => {
+            let v = req.json();
+            let game = v.get("game").and_then(Value::as_str).unwrap_or("");
+            if game.is_empty() || game.contains('/') || game.contains("..") {
+                return json_err(400, "bad game name");
+            }
+            match crate::export::pack(root, game, None) {
+                Ok(path) => {
+                    let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    json_ok(json!({
+                        "ok": true,
+                        "path": path.strip_prefix(root).unwrap_or(&path).display().to_string(),
+                        "bytes": bytes,
+                    }))
+                }
+                Err(e) => json_err(400, e.replace('\n', " ")),
+            }
         }
         ("POST", "/api/new") => {
             let v = req.json();

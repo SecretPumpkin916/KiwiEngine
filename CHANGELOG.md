@@ -6,6 +6,22 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`.KiwiCat`** — a whole project in one file. A real container (magic, version,
+  JSON index, per-entry CRC-32, per-entry deflate), not a renamed zip. `kiwi pack`,
+  `kiwi unpack`, and the `kiwi-cat` crate so other tools can read it.
+- **Native executables** — `kiwi export <game> --os native|macos|linux|windows|
+  freebsd|netbsd|openbsd` writes a self-contained Rust crate (engine source
+  copied in) and builds it. Verified on macOS: a 52 MB arm64 Mach-O binary.
+- **Two more backends** — `--target godot` (a Godot 4 project: `project.godot`,
+  `main.tscn`, one GDScript interpreter) and `--target love` (`conf.lua`,
+  `main.lua`).
+- Backends now return a list of files instead of one string, because exporting to
+  another engine is a project, not a blob.
+- The editor gained a five-way target picker and a **Pack** button, plus
+  `POST /api/pack`.
+
 ### Changed
 
 - **The compiler is a compiler.** `kiwi-script` was a line splitter; it is now a
