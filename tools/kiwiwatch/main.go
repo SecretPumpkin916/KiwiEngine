@@ -38,25 +38,25 @@ var skipDir = map[string]bool{
 }
 
 func main() {
-	root := flag.String("root", ".", "从哪个目录开始看")
-	every := flag.Duration("every", 400*time.Millisecond, "多久看一次")
-	quiet := flag.Bool("quiet", false, "别打印那么多")
+	root := flag.String("root", ".", "directory to watch")
+	every := flag.Duration("every", 400*time.Millisecond, "how often to look")
+	quiet := flag.Bool("quiet", false, "less chatter")
 	flag.Parse()
 
 	args := flag.Args()
 	if len(args) == 0 {
-		fmt.Println("用法：kiwiwatch --root ../.. -- cargo run -p first-game")
+		fmt.Println("usage: kiwiwatch --root ../.. -- cargo run -p first-game")
 		os.Exit(2)
 	}
 
 	abs, err := filepath.Abs(*root)
 	if err != nil {
-		fail("路径不对: %v", err)
+		fail("bad path: %v", err)
 	}
 
 	if !*quiet {
-		fmt.Printf("🐦 kiwiwatch 盯着 %s\n", abs)
-		fmt.Printf("   命令 %s\n", strings.Join(args, " "))
+		fmt.Printf("kiwiwatch watching %s\n", abs)
+		fmt.Printf("   command  %s\n", strings.Join(args, " "))
 	}
 
 	last := scan(abs)
@@ -70,11 +70,11 @@ func main() {
 		// 让它独占一个进程组，才能连孙子进程一起收掉
 		child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := child.Start(); err != nil {
-			fmt.Printf("✕ 起不来: %v\n", err)
+			fmt.Printf("x cannot start: %v\n", err)
 			return
 		}
 		if !*quiet {
-			fmt.Printf("▶ 起来了 (pid %d)\n", child.Process.Pid)
+			fmt.Printf("> started (pid %d)\n", child.Process.Pid)
 		}
 	}
 
@@ -101,7 +101,7 @@ func main() {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sig
-		fmt.Println("\n👋 收工")
+		fmt.Println("\nbye")
 		stop()
 		os.Exit(0)
 	}()
@@ -120,7 +120,7 @@ func main() {
 			continue
 		}
 		if !*quiet {
-			fmt.Printf("↻ 变了: %s\n", strings.Join(changed, ", "))
+			fmt.Printf("~ changed: %s\n", strings.Join(changed, ", "))
 		}
 		stop()
 		start()
@@ -159,10 +159,10 @@ func diff(before, after string) []string {
 	if before == after {
 		return nil
 	}
-	return []string{"(文件有变动)"}
+	return []string{"(files changed)"}
 }
 
 func fail(format string, a ...any) {
-	fmt.Printf("✕ "+format+"\n", a...)
+	fmt.Printf("x "+format+"\n", a...)
 	os.Exit(1)
 }

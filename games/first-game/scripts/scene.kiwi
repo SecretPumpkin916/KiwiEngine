@@ -1,0 +1,33 @@
+// scene.kiwi -- only things live here. Rules live in rules.kiwi.
+// `//` is a comment, `#` starts a colour.
+
+scene "First Level"
+  window 960 x 540
+  background #F2F5FB
+
+  thing Player at (120, 120)
+    moves 220
+    falls 900
+    square 32 x 32 #17A34A
+    player
+
+  thing Ground at (0, 470)
+    square 960 x 40 #D8DEF0
+    static
+
+  thing Ledge at (300, 360)
+    square 220 x 24 #C9D2E8
+    static
+
+  thing Coin at (520, 300)
+    square 18 x 18 #FFC93C
+    edible
+    spins
+
+  thing Coin2 at (660, 300)
+    square 18 x 18 #FFC93C
+    edible
+    spins
+
+  thing Label at (24, 24)
+    text "A / D move - space jumps"

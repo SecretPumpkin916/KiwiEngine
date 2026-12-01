@@ -10,8 +10,8 @@
 //! 你只需要说清两件事：**看谁**（筛选）和 **做什么**（动作）。
 //!
 //! ```text
-//! 当 按住 ←   →   玩家.速度 = -200
-//! ~~~~~~~看谁~~     ~~~~~~做什么~~~~~~
+//! when hold left  ->  Player.speed = -200
+//! ~~~~~~ who ~~~~~    ~~~~~ what ~~~~~~
 //! ```
 
 use bevy::prelude::*;
@@ -35,16 +35,16 @@ pub const JUMP_POWER: f32 = 520.0;
 // ============================================================
 
 /// ```text
-/// 规则 「左右移动」
-///   当 按住 ←   →   玩家.速度 = -200
-///   当 按住 →   →   玩家.速度 =  200
-///   当 松开     →   玩家.速度 =  0
+/// rule "Steer"
+///   when hold left  -> Player.speed = -200
+///   when hold right -> Player.speed =  200
+///   when release    -> Player.speed =    0
 /// ```
 pub struct LeftRight;
 
 impl Rule for LeftRight {
     fn name(&self) -> &'static str {
-        "左右移动"
+        "Steer"
     }
     fn install(&self, app: &mut App) {
         app.add_systems(Update, left_right);
@@ -76,14 +76,14 @@ fn left_right(
 // ============================================================
 
 /// ```text
-/// 规则 「跳跃」
-///   当 按下 空格 且 玩家.站在地上  →  玩家.往上跳 520
+/// rule "Jump"
+///   when press space and Player.grounded -> Player.jump 520
 /// ```
 pub struct Jump;
 
 impl Rule for Jump {
     fn name(&self) -> &'static str {
-        "跳跃"
+        "Jump"
     }
     fn install(&self, app: &mut App) {
         app.add_systems(Update, jump);
@@ -110,16 +110,14 @@ fn jump(
 // ============================================================
 
 /// ```text
-/// 规则 「吃金币」
-///   当 玩家 碰到 金币
-///     → 金币.消失
-///     → 分数 + 1
+/// rule "Eat coin"
+///   when Player hits coin -> coin.vanish, score += 1
 /// ```
 pub struct EatCoins;
 
 impl Rule for EatCoins {
     fn name(&self) -> &'static str {
-        "吃金币"
+        "Eat coin"
     }
     fn install(&self, app: &mut App) {
         app.add_systems(Update, (eat_coins, refresh_score).chain());
@@ -140,7 +138,7 @@ fn eat_coins(
         if overlap(pt.translation.truncate(), ps.size, ct.translation.truncate(), cs.size) {
             commands.entity(entity).despawn();
             **score += 1;
-            info!("叮！+1  →  现在 {} 分", score.0);
+            info!("+1  ->  score {}", score.0);
         }
     }
 }
@@ -166,14 +164,14 @@ pub fn overlap(a: Vec2, a_size: Vec2, b: Vec2, b_size: Vec2) -> bool {
 // ============================================================
 
 /// ```text
-/// 规则 「掉出世界」
-///   当 玩家.y < 屏幕底部  →  玩家.回到出生点
+/// rule "Fall out"
+///   when Player.offscreen -> Player.respawn (100, 100)
 /// ```
 pub struct FallOut;
 
 impl Rule for FallOut {
     fn name(&self) -> &'static str {
-        "掉出世界"
+        "Fall out"
     }
     fn install(&self, app: &mut App) {
         app.add_systems(Update, fall_out);
@@ -192,6 +190,6 @@ fn fall_out(
     if t.translation.y < bottom {
         t.translation = spawn.0;
         v.0 = Vec2::ZERO;
-        warn!("摔了，再来");
+        warn!("fell out, back to spawn");
     }
 }

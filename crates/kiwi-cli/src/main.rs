@@ -1,16 +1,18 @@
-//! # kiwi —— Kiwi 引擎的命令行
+//! # kiwi — the command line
 //!
-//! 只有四个词，够用了：
+//! Six verbs, that is all:
 //!
 //! ```text
-//! kiwi new  <名字>    新建一个游戏
-//! kiwi run  [名字]    跑起来
-//! kiwi list           看看有哪些游戏
-//! kiwi editor         打开编辑器
-//! kiwi doctor         我这台机器行不行
+//! kiwi new   <name> [--lang en|zh]   create a game
+//! kiwi build [name]                  compile .kiwi/.kiwiwarp/.kiwistar to Rust
+//! kiwi run   [name]                  build + run
+//! kiwi list                          what games exist
+//! kiwi editor                        open the editor
+//! kiwi doctor                        is this machine ready
 //! ```
 //!
-//! 故意不加 clap、不拉任何依赖 —— 一个命令行工具不该为了三个参数编译二十秒。
+//! No clap, no dependencies: a CLI for six arguments should not take twenty
+//! seconds to compile.
 
 use std::{
     env, fs,
@@ -27,18 +29,34 @@ fn main() {
     let cmd = args.first().map(String::as_str).unwrap_or("help");
     let rest = args.get(1).cloned();
 
+    // `--lang` can appear anywhere after the verb.
+    let mut lang = "en";
+    let mut positional: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--lang" {
+            if let Some(v) = args.get(i + 1) {
+                lang = Box::leak(v.clone().into_boxed_str());
+            }
+            i += 2;
+            continue;
+        }
+        positional.push(args[i].clone());
+        i += 1;
+    }
+    let rest = positional.get(1).cloned().or(rest);
+
     let root = match find_root() {
         Some(r) => r,
         None => {
-            eprintln!("✕ 找不到 Kiwi 项目根目录（往上找 Cargo.toml 没找到）");
-            std::process::exit(1);
+            fail("not inside a Kiwi project (no Cargo.toml with [workspace] above)");
         }
     };
 
     match cmd {
         "new" => match rest {
-            Some(name) => new_game(&root, &name),
-            None => eprintln!("用法：kiwi new <名字>"),
+            Some(name) => new_game(&root, &name, lang),
+            None => fail("usage: kiwi new <name> [--lang en|zh]"),
         },
         "run" => run_game(&root, rest.as_deref()),
         "build" => build_game(&root, rest.as_deref()),
@@ -46,32 +64,37 @@ fn main() {
         "editor" => editor(&root),
         "doctor" => doctor(&root),
         "help" | "-h" | "--help" => help(),
-        other => {
-            eprintln!("✕ 不认识「{other}」。试试 kiwi help");
-            std::process::exit(1);
-        }
+        other => fail(&format!("unknown command `{other}`. try `kiwi help`")),
     }
+}
+
+fn fail(message: &str) -> ! {
+    eprintln!("x {message}");
+    std::process::exit(1);
 }
 
 fn help() {
     println!(
         r#"
-  喵。我是 kiwi。
+  meow. kiwi here.
 
-  用法
-    kiwi new  <名字>     新建一个游戏（会帮你放进 games/）
-    kiwi run  [名字]     编译 + 跑起来
-    kiwi build [名字]    只把 .kiwi / .kiwiwarp / .kiwistar 编译成 Rust
-    kiwi list            看看有哪些游戏
-    kiwi editor          打开编辑器（像 VSCode，全 18px 圆角）
-    kiwi doctor          检查环境
-    kiwi help            这句话
+  usage
+    kiwi new   <name> [--lang en|zh]   create a game under games/
+    kiwi build [name]                  compile .kiwi / .kiwiwarp / .kiwistar to Rust
+    kiwi run   [name]                  compile, then run
+    kiwi list                          list games
+    kiwi editor                        open the editor (VSCode-shaped, 18px radii)
+    kiwi doctor                        check the environment
+    kiwi help                          this message
+
+  scripts are English by default; --lang zh scaffolds Chinese keywords.
+  both compile to exactly the same rules.
 "#
     );
 }
 
 // ============================================================
-// 找项目根
+// Find the project root
 // ============================================================
 
 fn find_root() -> Option<PathBuf> {
@@ -93,15 +116,13 @@ fn find_root() -> Option<PathBuf> {
 // kiwi new
 // ============================================================
 
-fn new_game(root: &Path, name: &str) {
+fn new_game(root: &Path, name: &str, lang: &str) {
     let dir = root.join("games").join(name);
     if dir.exists() {
-        eprintln!("✕ games/{name} 已经存在了");
-        std::process::exit(1);
+        fail(&format!("games/{name} already exists"));
     }
     if let Err(e) = fs::create_dir_all(dir.join("src")) {
-        eprintln!("✕ 建目录失败：{e}");
-        std::process::exit(1);
+        fail(&format!("cannot create directory: {e}"));
     }
 
     let manifest = format!(
@@ -115,17 +136,27 @@ license.workspace = true
 kiwi-core = {{ path = "../../crates/kiwi-core" }}
 "#
     );
-    fs::write(dir.join("Cargo.toml"), manifest).expect("写 Cargo.toml 失败");
+    fs::write(dir.join("Cargo.toml"), manifest).expect("write Cargo.toml");
 
     let _ = fs::create_dir_all(dir.join("scripts"));
+    let (scene_file, rules_file, scene_body, rules_body) = if lang == "zh" {
+        (
+            "场景.kiwi",
+            "规则.kiwi",
+            STARTER_SCENE_ZH,
+            STARTER_RULES_ZH,
+        )
+    } else {
+        ("scene.kiwi", "rules.kiwi", STARTER_SCENE_EN, STARTER_RULES_EN)
+    };
     fs::write(
-        dir.join("scripts/场景.kiwi"),
-        STARTER_SCENE.replace("{名字}", name),
+        dir.join("scripts").join(scene_file),
+        scene_body.replace("{name}", name),
     )
-    .expect("写 场景.kiwi 失败");
-    fs::write(dir.join("scripts/规则.kiwi"), STARTER_RULES).expect("写 规则.kiwi 失败");
+    .expect("write scene");
+    fs::write(dir.join("scripts").join(rules_file), rules_body).expect("write rules");
 
-    // 加进 workspace
+    // Add to the workspace members list.
     let ws = root.join("Cargo.toml");
     if let Ok(text) = fs::read_to_string(&ws) {
         let need = format!("\"games/{name}\"");
@@ -143,17 +174,46 @@ kiwi-core = {{ path = "../../crates/kiwi-core" }}
         }
     }
 
-    // 立刻编一次，让 src/main.rs 有个能看的样子
+    // Compile once so src/main.rs is there to read.
     build_one(root, name);
 
-    println!("✓ 建好了 games/{name}");
-    println!("  改 scripts/*.kiwi，然后 kiwi run {name}");
+    println!("+ created games/{name} ({lang})");
+    println!("  edit scripts/*.kiwi, then `kiwi run {name}`");
 }
 
-const STARTER_SCENE: &str = r#"// 场景.kiwi —— 这里只有「东西」
+const STARTER_SCENE_EN: &str = r#"// scene.kiwi -- only things live here
+// comments are //, # belongs to colours
+
+scene "{name}"
+  window 960 x 540
+  background #F2F5FB
+
+  thing Player at (100, 100)
+    moves 200
+    falls 900
+    square 32 x 32 #5B7CFA
+    player
+
+  thing Ground at (0, 460)
+    square 960 x 40 #D8DEF0
+    static
+"#;
+
+const STARTER_RULES_EN: &str = r#"// rules.kiwi -- when something holds, do something
+
+rule "Steer"
+  when hold left  -> Player.speed = -200
+  when hold right -> Player.speed = 200
+  when release    -> Player.speed = 0
+
+rule "Jump"
+  when press space and Player.grounded -> Player.jump 520
+"#;
+
+const STARTER_SCENE_ZH: &str = r#"// 场景.kiwi —— 这里只有「东西」
 // 注释用 //，# 留给颜色
 
-场景 「{名字}」
+场景 "{name}"
   窗口 960 × 540
   背景 #F2F5FB
 
@@ -168,7 +228,7 @@ const STARTER_SCENE: &str = r#"// 场景.kiwi —— 这里只有「东西」
     不会动
 "#;
 
-const STARTER_RULES: &str = r#"// 规则.kiwi —— 当什么成立 → 就做什么
+const STARTER_RULES_ZH: &str = r#"// 规则.kiwi —— 当什么成立 → 就做什么
 
 规则 「左右移动」
   当 按住 ← → 玩家.速度 = -200
@@ -176,7 +236,7 @@ const STARTER_RULES: &str = r#"// 规则.kiwi —— 当什么成立 → 就做�
   当 松开 ← → 玩家.速度 = 0
 
 规则 「跳跃」
-  当 按下 空格 → 玩家.往上跳 520
+  当 按下 空格 并且 玩家.站在地上 → 玩家.往上跳 520
 "#;
 
 // ============================================================
@@ -198,49 +258,66 @@ fn games(root: &Path) -> Vec<String> {
     out
 }
 
-fn run_game(root: &Path, name: Option<&str>) {
+fn pick_game(root: &Path, name: Option<&str>) -> Option<String> {
     let list = games(root);
-    let target = match name {
-        Some(n) => n.to_string(),
-        None => {
-            if list.is_empty() {
-                eprintln!("✕ 还没有游戏。先 kiwi new 我的游戏");
-                return;
-            }
-            list[0].clone()
-        }
-    };
-
-    if !list.iter().any(|g| g == &target) {
-        eprintln!("✕ 没有 games/{target}。现有：{}", list.join(", "));
-        std::process::exit(1);
+    if let Some(n) = name {
+        return Some(n.to_string());
     }
+    match list.len() {
+        0 => {
+            eprintln!("no games yet. try `kiwi new hello`");
+            None
+        }
+        1 => Some(list[0].clone()),
+        _ => {
+            println!("which one?");
+            for (i, g) in list.iter().enumerate() {
+                println!("  {}. {g}", i + 1);
+            }
+            print!("> ");
+            let _ = std::io::stdout().flush();
+            let mut line = String::new();
+            if std::io::stdin().read_line(&mut line).is_err() {
+                return None;
+            }
+            let n: usize = line.trim().parse().ok()?;
+            list.get(n.checked_sub(1)?).cloned()
+        }
+    }
+}
 
+fn run_game(root: &Path, name: Option<&str>) {
+    let Some(target) = pick_game(root, name) else {
+        return;
+    };
     if !build_one(root, &target) {
         return;
     }
 
-    println!("▶ 跑 games/{target} …");
+    println!("running games/{target} ...");
     let status = Command::new("cargo")
-        .args(["run", "-p", &target])
         .current_dir(root)
+        .args(["run", "-p", &target])
         .status();
 
     match status {
-        Ok(s) if !s.success() => eprintln!("✕ 退出码 {:?}", s.code()),
-        Err(e) => eprintln!("✕ 起不来：{e}"),
-        _ => {}
+        Ok(s) if s.success() => {}
+        Ok(s) => eprintln!("exited with {s}"),
+        Err(e) => eprintln!("cannot run cargo: {e}"),
     }
 }
 
+// ============================================================
+// kiwi build
+// ============================================================
+
 fn build_game(root: &Path, name: Option<&str>) {
-    let list = games(root);
     let targets: Vec<String> = match name {
         Some(n) => vec![n.to_string()],
-        None => list,
+        None => games(root),
     };
     if targets.is_empty() {
-        eprintln!("✕ 还没有游戏。先 kiwi new 我的游戏");
+        eprintln!("no games yet. try `kiwi new hello`");
         return;
     }
     for t in targets {
@@ -248,88 +325,93 @@ fn build_game(root: &Path, name: Option<&str>) {
     }
 }
 
-/// 把 games/<名字>/scripts 下的三种文件，编成 games/<名字>/src/main.rs。
+/// Compile everything under `games/<name>/scripts` into `games/<name>/src/main.rs`.
 fn build_one(root: &Path, name: &str) -> bool {
-    use kiwi_script::{读图形, 读星轨, 读脚本, 工程};
+    use kiwi_script::{read_script, read_star, read_warp, Project};
 
     let dir = root.join("games").join(name);
-    let 脚本目录 = dir.join("scripts");
-    if !脚本目录.exists() {
-        println!("· games/{name} 没有 scripts/，跳过编译");
+    let scripts = dir.join("scripts");
+    if !scripts.exists() {
+        println!("- games/{name} has no scripts/, skipping");
         return true;
     }
 
-    // 先 .kiwi（场景），再 .kiwiwarp（图形），最后 .kiwistar（时间轴引用 warp）
-    let 顺序 = ["kiwi", "kiwiwarp", "kiwistar"];
-    let mut 文件: Vec<PathBuf> = match fs::read_dir(&脚本目录) {
+    // .kiwi first (scene), then .kiwiwarp (graphs), then .kiwistar (timelines
+    // that reference those graphs).
+    let order = ["kiwi", "kiwiwarp", "kiwistar"];
+    let mut files: Vec<PathBuf> = match fs::read_dir(&scripts) {
         Ok(rd) => rd
             .flatten()
             .map(|e| e.path())
             .filter(|p| p.is_file())
             .collect(),
         Err(e) => {
-            eprintln!("✕ 读不了 scripts/：{e}");
+            eprintln!("x cannot read scripts/: {e}");
             return false;
         }
     };
-    文件.sort_by_key(|p| {
+    files.sort_by_key(|p| {
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
-        顺序.iter().position(|o| *o == ext).unwrap_or(99)
+        (
+            order.iter().position(|o| *o == ext).unwrap_or(99),
+            p.file_name().map(|n| n.to_owned()),
+        )
     });
 
-    if 文件.is_empty() {
-        println!("· games/{name}/scripts 是空的");
+    if files.is_empty() {
+        println!("- games/{name}/scripts is empty");
         return true;
     }
 
-    let mut 档 = 工程::default();
-    let mut 数 = (0, 0, 0);
+    let mut project = Project::default();
+    let mut counts = (0, 0, 0);
 
-    for f in & 文件 {
-        let 源 = match fs::read_to_string(f) {
+    for f in &files {
+        let source = match fs::read_to_string(f) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("✕ 读不了 {}：{e}", f.display());
+                eprintln!("x cannot read {}: {e}", f.display());
                 return false;
             }
         };
         let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("");
-        let r = match ext {
+        let parsed = match ext {
             "kiwi" => {
-                数.0 += 1;
-                读脚本(&源, &mut 档)
+                counts.0 += 1;
+                read_script(&source, &mut project)
             }
             "kiwiwarp" => {
-                数.1 += 1;
-                读图形(&源, &mut 档)
+                counts.1 += 1;
+                read_warp(&source, &mut project)
             }
             "kiwistar" => {
-                数.2 += 1;
-                读星轨(&源, &mut 档)
+                counts.2 += 1;
+                read_star(&source, &mut project)
             }
             _ => continue,
         };
-        if let Err(e) = r {
-            eprintln!("✕ {}\n  {}", f.file_name().and_then(|s| s.to_str()).unwrap_or("?"), e);
+        if let Err(e) = parsed {
+            let file = f.file_name().and_then(|s| s.to_str()).unwrap_or("?");
+            eprintln!("x {file}\n  {e}");
             return false;
         }
     }
 
-    let rust = 档.生成();
+    let rust = project.generate();
     let out = dir.join("src/main.rs");
     if let Some(parent) = out.parent() {
         let _ = fs::create_dir_all(parent);
     }
     if let Err(e) = fs::write(&out, &rust) {
-        eprintln!("✕ 写不进 {}：{e}", out.display());
+        eprintln!("x cannot write {}: {e}", out.display());
         return false;
     }
 
     println!(
-        "✓ {name} 编译完成 · {} 个脚本 / {} 个图形 / {} 条星轨 → src/main.rs（{} 行）",
-        数.0,
-        数.1,
-        数.2,
+        "+ {name}: {} scripts / {} graphs / {} timelines -> src/main.rs ({} lines)",
+        counts.0,
+        counts.1,
+        counts.2,
         rust.lines().count()
     );
     true
@@ -338,40 +420,36 @@ fn build_one(root: &Path, name: &str) -> bool {
 fn list_games(root: &Path) {
     let list = games(root);
     if list.is_empty() {
-        println!("还没有游戏。kiwi new 我的游戏");
+        println!("no games yet. try `kiwi new hello`");
         return;
     }
     println!("games/");
     for g in list {
-        println!("  · {g}");
+        println!("  - {g}");
     }
 }
 
 // ============================================================
-// kiwi editor —— 起一个只读本地服务，把设计稿当编辑器外壳
+// kiwi editor -- a tiny local server that hosts design/editor.html
 // ============================================================
 
 fn editor(root: &Path) {
     let page = root.join("design/editor.html");
     if !page.exists() {
-        eprintln!("✕ 找不到 design/editor.html");
-        std::process::exit(1);
+        fail("design/editor.html is missing");
     }
 
     let addr = format!("127.0.0.1:{PORT}");
     let listener = match TcpListener::bind(&addr) {
         Ok(l) => l,
-        Err(e) => {
-            eprintln!("✕ 端口 {PORT} 起不来：{e}");
-            std::process::exit(1);
-        }
+        Err(e) => fail(&format!("port {PORT} is busy: {e}")),
     };
 
     let url = format!("http://{addr}");
-    println!("✓ 编辑器在 {url}");
-    println!("  Ctrl-C 关掉");
+    println!("+ editor at {url}");
+    println!("  ctrl-c to stop");
 
-    // 打开浏览器（macOS / Linux / Windows 都试一下，失败就算了）
+    // Open a browser; every platform, ignore failures.
     let _ = if cfg!(target_os = "macos") {
         Command::new("open").arg(&url).spawn()
     } else if cfg!(target_os = "windows") {
@@ -388,7 +466,7 @@ fn editor(root: &Path) {
             Err(_) => continue,
         });
 
-        // 只读第一行，够判断了
+        // Only the request line matters.
         let mut first = String::new();
         if let Some(Ok(line)) = reader.lines().next() {
             first = line;
@@ -411,11 +489,10 @@ fn route(root: &Path, path: &str) -> (Vec<u8>, &'static str, &'static str) {
     let path = path.split('?').next().unwrap_or("/");
     let file = match path {
         "/" | "/index.html" => root.join("design/editor.html"),
-        // 允许取设计稿旁边的静态资源
         p if p.starts_with("/design/") => root.join(p.trim_start_matches('/')),
         _ => {
             return (
-                "404 —— 这里什么都没有".as_bytes().to_vec(),
+                b"404 -- nothing here".to_vec(),
                 "text/plain; charset=utf-8",
                 "404 Not Found",
             )
@@ -444,13 +521,21 @@ fn route(root: &Path, path: &str) -> (Vec<u8>, &'static str, &'static str) {
 // ============================================================
 
 fn doctor(root: &Path) {
-    println!("Kiwi 体检\n");
+    println!("Kiwi checkup\n");
 
-    println!("项目根  {}", root.display());
-    println!("版本    {}", env!("CARGO_PKG_VERSION"));
+    println!("root     {}", root.display());
+    println!("version  {}", env!("CARGO_PKG_VERSION"));
 
-    let games_list = games(root);
-    println!("游戏    {} 个{}", games_list.len(), if games_list.is_empty() { String::new() } else { format!("（{}）", games_list.join(", ")) });
+    let list = games(root);
+    println!(
+        "games    {}{}",
+        list.len(),
+        if list.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", list.join(", "))
+        }
+    );
 
     check("rustc", &["--version"]);
     check("cargo", &["--version"]);
@@ -458,11 +543,15 @@ fn doctor(root: &Path) {
 
     let editor_ok = root.join("design/editor.html").exists();
     println!(
-        "编辑器  {}",
-        if editor_ok { "✓ design/editor.html" } else { "✕ 缺文件" }
+        "editor   {}",
+        if editor_ok {
+            "ok design/editor.html"
+        } else {
+            "missing"
+        }
     );
 
-    println!("\n好了就 kiwi run");
+    println!("\nall good -> `kiwi run`");
 }
 
 fn check(bin: &str, args: &[&str]) {
@@ -475,8 +564,8 @@ fn check(bin: &str, args: &[&str]) {
         Ok(o) => {
             let s = String::from_utf8_lossy(&o.stdout);
             let first = s.lines().next().unwrap_or("").trim();
-            println!("{:<7} ✓ {}", bin, first);
+            println!("{:<7}  ok  {}", bin, first);
         }
-        Err(_) => println!("{:<7} ✕ 没装", bin),
+        Err(_) => println!("{:<7}  --  not installed", bin),
     }
 }

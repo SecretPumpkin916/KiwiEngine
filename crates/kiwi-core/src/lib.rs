@@ -1,43 +1,42 @@
-//! # Kiwi —— 人话引擎
+//! # Kiwi — a small game engine that speaks plainly
 //!
-//! 基于 Bevy 的一层「翻译」。核心信念只有一句：
+//! A thin translation layer over Bevy. One belief:
 //!
-//! > **Bevy 不是难，是它说的不是人话。**
+//! > **Bevy is not hard. It is just named for compilers, not for people.**
 //!
-//! 它要求你先学会编译器思维才能写游戏。可做游戏本来是很直觉的事。
-//! 所以这一层只做一件事——把它的词汇表换成人类本来就懂的词：
+//! So this crate keeps Bevy's power and swaps the vocabulary:
 //!
-//! | Bevy 的说法 | 人话 | 一句话解释 |
+//! | Bevy | Kiwi | What it means |
 //! |---|---|---|
-//! | `Entity` 实体 | **东西** | 世界里的一个对象：玩家、地面、金币 |
-//! | `Component` 组件 | **部件** | 它有什么就会什么：会动、会掉、是方块 |
-//! | `System` 系统 | **规则** | 每帧自动发生的事：条件 → 动作 |
-//! | `Query` 查询 | **筛选** | 描述你要找哪些东西，引擎自己遍历 |
-//! | `Resource` 资源 | **世界设定** | 不属于任何东西的全局值：分数、时间 |
-//! | `Schedule` 调度 | **顺序** | 规则按什么次序跑，默认按你写的顺序 |
-//! | `Event` 事件 | **消息** | 东西之间打招呼 |
-//! | `Bundle` 打包 | **一组部件** | 一次装上一串部件 |
-//! | `Plugin` 插件 | **模块** | 一整包功能，装上去就有 |
-//! | `World` 世界 | **场景** | 所有东西 + 所有设定的总和 |
-//! | `Commands` 命令 | **待办** | 「这一帧忙完再去做」 |
+//! | `Entity` | **Thing** | an object in the world: player, ground, coin |
+//! | `Component` | **Part** | what it *has* decides what it *does* |
+//! | `System` | **Rule** | when this -> do that, every frame |
+//! | `Query` | **Filter** | say who you want, the engine iterates |
+//! | `Resource` | **Setting** | global values: score, time |
+//! | `Schedule` | **Order** | rules run in the order you wrote them |
+//! | `Event` | **Message** | things talking to each other |
+//! | `Bundle` | **Part group** | fit several parts at once |
+//! | `Plugin` | **Module** | a whole bag of features |
+//! | `World` | **Scene** | every thing + every setting |
+//! | `Commands` | **To-do** | "do it after this frame" |
 //!
-//! ## 用法
+//! ## Usage
 //!
 //! ```no_run
 //! use kiwi_core::prelude::*;
 //!
-//! Kiwi::new("我的第一个游戏")
+//! Kiwi::new("My first game")
 //!     .size(960.0, 540.0)
 //!     .thing(
-//!         Thing::new("玩家")
+//!         Thing::new("Player")
 //!             .at(100.0, 100.0)
-//!             .moves(200.0)          // 部件「会动」
-//!             .falls(900.0)          // 部件「会掉」
+//!             .moves(200.0)          // part: it moves
+//!             .falls(900.0)          // part: it falls
 //!             .square(32.0, 32.0, Color::srgb(0.36, 0.49, 0.98))
-//!             .player(),             // 部件「是玩家」
+//!             .player(),             // part: it is the player
 //!     )
-//!     .rule(LeftRight)               // 规则「左右移动」
-//!     .rule(Jump)                    // 规则「跳跃」
+//!     .rule(LeftRight)               // rule: steer left/right
+//!     .rule(Jump)                    // rule: jump
 //!     .run();
 //! ```
 
@@ -187,8 +186,8 @@ pub struct Kiwi {
     size: Vec2,
     things: Vec<Thing>,
     rules: Vec<Box<dyn Rule>>,
-    /// `.kiwi` / `.kiwiwarp` 编译出来的规则表
-    script: Vec<规则表>,
+    /// Rule rows compiled from `.kiwi` / `.kiwiwarp` / `.kiwiwarp`
+    script: Vec<RuleRow>,
 }
 
 impl Kiwi {
@@ -222,11 +221,11 @@ impl Kiwi {
         self
     }
 
-    /// 装一组脚本规则（`.kiwi` 和 `.kiwiwarp` 都编译成这个）。
+    /// Install a batch of script rules (`.kiwi` and `.kiwiwarp` both compile to this).
     ///
-    /// 和 `.rule(...)` 的区别：`.rule()` 要写 Rust 系统，
-    /// `.rules(...)` 只填一张「条件 → 动作」表，图形编辑器也能生成。
-    pub fn rules(mut self, list: Vec<规则表>) -> Self {
+    /// Difference from `.rule(...)`: `.rule()` needs a Rust system, while
+    /// `.rules(...)` only fills a "when -> do" table, which a node editor can emit.
+    pub fn rules(mut self, list: Vec<RuleRow>) -> Self {
         self.script.extend(list);
         self
     }
@@ -263,15 +262,15 @@ impl Kiwi {
 
         // 脚本规则：一张表，一个解释器
         if !self.script.is_empty() {
-            info!("脚本规则 {} 条", self.script.len());
-            self.app.insert_resource(规则集(self.script.clone()));
-            self.app.add_systems(Update, dsl::跑规则);
+            info!("script rules: {}", self.script.len());
+            self.app.insert_resource(RuleSet(self.script.clone()));
+            self.app.add_systems(Update, dsl::run_rules);
         }
 
         // 然后才是你写的规则
         for rule in self.rules.drain(..) {
             rule.install(&mut self.app);
-            info!("规则已装载：{}", rule.name());
+            info!("rule installed: {}", rule.name());
         }
 
         self.app.run();
@@ -349,7 +348,7 @@ fn born(mut commands: Commands, list: Res<ThingsToSpawn>, world: Res<WorldSize>)
             ));
         }
 
-        info!("东西出生：{} @ ({}, {})", t.name, t.x, t.y);
+        info!("spawned {} at ({}, {})", t.name, t.x, t.y);
     }
 
     if let Some(p) = spawn_at {
@@ -357,7 +356,7 @@ fn born(mut commands: Commands, list: Res<ThingsToSpawn>, world: Res<WorldSize>)
     }
 
     info!(
-        "场景就绪 · {} 个东西 · 窗口 {}×{}",
+        "scene ready - {} things - window {}x{}",
         list.0.len(),
         world.0.x,
         world.0.y

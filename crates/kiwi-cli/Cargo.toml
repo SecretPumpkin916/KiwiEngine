@@ -3,7 +3,7 @@ name = "kiwi-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Kiwi 的命令行：new / run / editor / doctor"
+description = "Kiwi command line: new / build / run / editor / doctor"
 
 [[bin]]
 name = "kiwi"

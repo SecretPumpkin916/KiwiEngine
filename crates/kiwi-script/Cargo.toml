@@ -3,7 +3,7 @@ name = "kiwi-script"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "把 .kiwi / .kiwiwarp / .kiwistar 变成 Rust"
+description = "Compiles .kiwi / .kiwiwarp / .kiwistar into Rust"
 
 [dependencies]
 # 故意一个依赖都不加：这个编译器要能在 0.1 秒内编完

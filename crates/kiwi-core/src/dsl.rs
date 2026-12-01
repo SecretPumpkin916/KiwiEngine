@@ -1,22 +1,20 @@
-//! # 脚本规则（`.kiwi` 的心脏）
+//! # Script rules — the heart of a `.kiwi` game
 //!
-//! 为什么规则不是「生成的 Rust 代码」，而是一份**数据**？
+//! Rules are **data**, not generated Rust code:
 //!
-//! 因为同一套规则要被三个地方用：
+//! 1. `.kiwi` — text a human types
+//! 2. `.kiwiwarp` — nodes a human connects
+//! 3. `.kiwistar` — clips a human places on a timeline
 //!
-//! 1. `.kiwi` 脚本（人写的文本）
-//! 2. `.kiwiwarp` 图形编程（连线连出来的）
-//! 3. KiwiStar 星轨（时间轴上摆的片段）
-//!
-//! 如果规则变成 Rust 代码，那图形编辑器和时间轴就没法共用它了 ——
-//! 它们只能在旁边生成代码，越走越偏。
-//!
-//! 所以规则是一张表：**当什么成立，就做什么**。三个入口都只负责把表填出来。
+//! All three fill the same table: **when this, do that**.
 //!
 //! ```text
-//! 当 按住 ←      →  玩家.速度 = -200
-//! ~~~~~~~~条件~~~~    ~~~~~~动作~~~~~~
+//! when hold left   ->  Player.speed = -200
+//! ~~~~~ when ~~~~~     ~~~~~~ do ~~~~~~
 //! ```
+//!
+//! Identifiers are English on purpose: this crate is the engine, and engines
+//! are read by everyone. Chinese lives in comments and in the script lexicon.
 
 use std::collections::HashMap;
 
@@ -26,122 +24,126 @@ use crate::parts::*;
 use crate::{Score, WorldSize};
 
 // ============================================================
-// 条件：什么时候成立
+// When — the premise of a rule
 // ============================================================
 
-/// 能按的键。故意只有这几个 —— 想加再加，不要一次给一百个。
+/// The keys a rule can talk about. Deliberately few — add more when needed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum 键 {
-    左,
-    右,
-    上,
-    下,
-    空格,
-    回车,
+pub enum Key {
+    Left,
+    Right,
+    Up,
+    Down,
+    Space,
+    Enter,
 }
 
-impl 键 {
-    fn 键码(self) -> KeyCode {
+impl Key {
+    fn code(self) -> KeyCode {
         match self {
-            键::左 => KeyCode::ArrowLeft,
-            键::右 => KeyCode::ArrowRight,
-            键::上 => KeyCode::ArrowUp,
-            键::下 => KeyCode::ArrowDown,
-            键::空格 => KeyCode::Space,
-            键::回车 => KeyCode::Enter,
+            Key::Left => KeyCode::ArrowLeft,
+            Key::Right => KeyCode::ArrowRight,
+            Key::Up => KeyCode::ArrowUp,
+            Key::Down => KeyCode::ArrowDown,
+            Key::Space => KeyCode::Space,
+            Key::Enter => KeyCode::Enter,
         }
     }
 }
 
-/// 一条规则的「前提」。
+/// A condition.
 #[derive(Clone, Debug)]
-pub enum 条件 {
-    /// 一直成立（每帧都做）
-    总是,
-    /// 按住某键
-    按住(键),
-    /// 松开某键
-    松开(键),
-    /// 刚按下某键（只认按下那一瞬，按住不会连发）
-    按下(键),
-    /// 某个东西站在地上
-    站在地上(&'static str),
-    /// 两个东西撞上了
-    碰到(&'static str, &'static str),
-    /// 某个东西掉出屏幕了
-    掉出屏幕(&'static str),
-    /// 时间在 [开始, 结束) 之间（KiwiStar 星轨靠这个把片段摆到时间轴上）
-    在时间(f32, f32),
-    /// 两个条件同时成立
-    并且(Box<条件>, Box<条件>),
+pub enum When {
+    /// Always true (runs every frame).
+    Always,
+    /// Key is held down.
+    Hold(Key),
+    /// Key is not held down.
+    Release(Key),
+    /// Key was pressed this frame only (no repeat while held).
+    Press(Key),
+    /// No direction key is held -- "when I let go".
+    Idle,
+    /// Something is standing on ground.
+    Grounded(&'static str),
+    /// Two things overlap.
+    Hits(&'static str, &'static str),
+    /// Something fell out of the world.
+    Offscreen(&'static str),
+    /// Time is inside `[from, to)` — this is how KiwiStar puts clips on a timeline.
+    InTime(f32, f32),
+    /// Both conditions hold.
+    And(Box<When>, Box<When>),
+    /// Either condition holds.
+    Or(Box<When>, Box<When>),
 }
 
 // ============================================================
-// 动作：成立之后做什么
+// Do — the consequence
 // ============================================================
 
-/// 一条规则的「后果」。
+/// One thing a rule can do.
 #[derive(Clone, Debug)]
-pub enum 动作 {
-    /// 把某个东西的左右速度设成多少
-    设速度(&'static str, f32),
-    /// 往上跳多高（瞬间给一个向上的速度）
-    往上跳(&'static str, f32),
-    /// 让某个东西消失
-    消失(&'static str),
-    /// 加分
-    加分(u32),
-    /// 说一句话（打到控制台）
-    说(&'static str),
-    /// 把某个东西送回某个坐标（左上角坐标）
-    回到(&'static str, f32, f32),
+pub enum Do {
+    /// Set horizontal speed.
+    SetSpeed(&'static str, f32),
+    /// Give an upward velocity (a jump).
+    Jump(&'static str, f32),
+    /// Remove it from the world.
+    Vanish(&'static str),
+    /// Add to the score.
+    AddScore(u32),
+    /// Print a line to the console.
+    Say(&'static str),
+    /// Put it back at a top-left coordinate, velocity zeroed.
+    Respawn(&'static str, f32, f32),
 }
 
 // ============================================================
-// 一条规则、一张表
+// A rule, a table
 // ============================================================
 
-/// 一条规则：当前提成立，依次做这些事。
+/// When `when` holds, run `run` in order.
 #[derive(Clone, Debug)]
-pub struct 规则表 {
-    pub 名: &'static str,
-    pub 当: 条件,
-    pub 就: Vec<动作>,
+pub struct RuleRow {
+    pub name: &'static str,
+    pub when: When,
+    pub run: Vec<Do>,
 }
 
-impl 规则表 {
-    pub fn new(名: &'static str, 当: 条件, 就: Vec<动作>) -> Self {
-        Self { 名, 当, 就 }
+impl RuleRow {
+    pub fn new(name: &'static str, when: When, run: Vec<Do>) -> Self {
+        Self { name, when, run }
     }
 }
 
-/// 整个游戏的规则集合。塞进世界设定的那一个。
+/// Every rule in the game. Inserted as a resource.
 #[derive(Resource, Default)]
-pub struct 规则集(pub Vec<规则表>);
+pub struct RuleSet(pub Vec<RuleRow>);
 
 // ============================================================
-// 执行
+// Run
 // ============================================================
 
-/// 某一帧里，某个东西的状态快照。
+/// A frozen look at one thing for this frame.
 ///
-/// 为什么要快照？因为「玩家碰到金币」要同时知道两个东西的位置，
-/// 但一次只能可变借一个。先拍一张全场照片，再动手改。
-struct 快照 {
+/// Why snapshot: "player hits coin" needs two positions at once, but we can
+/// only borrow one thing mutably at a time. So take a photo first, then edit.
+struct Snapshot {
     entity: Entity,
     pos: Vec2,
     size: Vec2,
     ground: bool,
 }
 
-/// 每帧跑一遍所有规则。
-pub fn 跑规则(
+/// Every frame: check every rule, run the ones that hold.
+pub fn run_rules(
     keys: Res<ButtonInput<KeyCode>>,
-    rules: Res<规则集>,
+    rules: Res<RuleSet>,
     world: Res<WorldSize>,
     time: Res<Time>,
     mut score: ResMut<Score>,
-    mut 上次分数: Local<u32>,
+    mut last_score: Local<u32>,
     mut set: ParamSet<(
         Query<(Entity, &ThingName, &Transform, &BoxShape, Option<&Standing>)>,
         Query<(&ThingName, &mut Transform, Option<&mut Velocity>)>,
@@ -152,14 +154,14 @@ pub fn 跑规则(
         return;
     }
 
-    // ---- 第一步：拍照片 ----
-    let mut 全场: HashMap<&'static str, 快照> = HashMap::new();
+    // ---- 1. take the photo ----
+    let mut cast: HashMap<&'static str, Snapshot> = HashMap::new();
     {
         let q = set.p0();
         for (e, name, t, shape, standing) in q.iter() {
-            全场.insert(
+            cast.insert(
                 name.0,
-                快照 {
+                Snapshot {
                     entity: e,
                     pos: t.translation.truncate(),
                     size: shape.size,
@@ -169,43 +171,44 @@ pub fn 跑规则(
         }
     }
 
-    // ---- 第二步：逐条判断，成立就做 ----
+    // ---- 2. judge each rule, run what holds ----
+    let now = time.elapsed_secs();
     for rule in &rules.0 {
-        if !成立(&rule.当, &keys, &全场, &world, time.elapsed_secs()) {
+        if !holds(&rule.when, &keys, &cast, &world, now) {
             continue;
         }
 
-        for act in &rule.就 {
+        for act in &rule.run {
             match act {
-                动作::设速度(名, v) => {
-                    if let Some(e) = id(&全场, 名) {
+                Do::SetSpeed(name, v) => {
+                    if let Some(e) = id(&cast, name) {
                         if let Ok((_, _, Some(mut vel))) = set.p1().get_mut(e) {
                             vel.0.x = *v;
                         }
                     }
                 }
-                动作::往上跳(名, 高度) => {
-                    if let Some(e) = id(&全场, 名) {
+                Do::Jump(name, v) => {
+                    if let Some(e) = id(&cast, name) {
                         if let Ok((_, _, Some(mut vel))) = set.p1().get_mut(e) {
-                            vel.0.y = *高度;
+                            vel.0.y = *v;
                         }
                     }
                 }
-                动作::消失(名) => {
-                    if let Some(s) = 全场.get(名) {
+                Do::Vanish(name) => {
+                    if let Some(s) = cast.get(name) {
                         commands.entity(s.entity).despawn();
                     }
                 }
-                动作::加分(n) => {
+                Do::AddScore(n) => {
                     **score += *n;
                 }
-                动作::说(话) => {
-                    info!("{}", 话);
+                Do::Say(line) => {
+                    info!("{}", line);
                 }
-                动作::回到(名, x, y) => {
-                    let Some(s) = 全场.get(名) else { continue };
+                Do::Respawn(name, x, y) => {
+                    let Some(s) = cast.get(name) else { continue };
                     let (e, size) = (s.entity, s.size);
-                    let pos = 左上角转坐标(*x, *y, size, world.0);
+                    let pos = from_top_left(*x, *y, size, world.0);
                     if let Ok((_, mut tr, vel)) = set.p1().get_mut(e) {
                         tr.translation.x = pos.x;
                         tr.translation.y = pos.y;
@@ -218,52 +221,59 @@ pub fn 跑规则(
         }
     }
 
-    // ---- 第三步：分数变了吱一声 ----
-    if score.0 != *上次分数 {
-        *上次分数 = score.0;
-        info!("分数 → {}", score.0);
+    // ---- 3. announce a score change ----
+    if score.0 != *last_score {
+        *last_score = score.0;
+        info!("score -> {}", score.0);
     }
 }
 
-fn id(全场: &HashMap<&'static str, 快照>, 名: &str) -> Option<Entity> {
-    全场.get(名).map(|s| s.entity)
+fn id(cast: &HashMap<&'static str, Snapshot>, name: &str) -> Option<Entity> {
+    cast.get(name).map(|s| s.entity)
 }
 
-/// 左上角坐标 → 屏幕中心坐标（和界面上看到的那套坐标对齐）。
-pub fn 左上角转坐标(x: f32, y: f32, size: Vec2, world: Vec2) -> Vec2 {
+/// Top-left coordinates -> screen-centred coordinates (the ones Bevy wants).
+pub fn from_top_left(x: f32, y: f32, size: Vec2, world: Vec2) -> Vec2 {
     Vec2::new(
         x + size.x * 0.5 - world.x * 0.5,
         world.y * 0.5 - (y + size.y * 0.5),
     )
 }
 
-fn 成立(
-    条件: &条件,
+fn holds(
+    when: &When,
     keys: &ButtonInput<KeyCode>,
-    全场: &HashMap<&'static str, 快照>,
+    cast: &HashMap<&'static str, Snapshot>,
     world: &WorldSize,
-    现在: f32,
+    now: f32,
 ) -> bool {
-    match 条件 {
-        条件::总是 => true,
-        条件::按住(k) => keys.pressed(k.键码()),
-        条件::松开(k) => !keys.pressed(k.键码()),
-        条件::按下(k) => keys.just_pressed(k.键码()),
-        条件::站在地上(名) => 全场.get(名).map(|s| s.ground).unwrap_or(false),
-        条件::碰到(a, b) => match (全场.get(a), 全场.get(b)) {
-            (Some(x), Some(y)) => 撞上了(x, y),
+    match when {
+        When::Always => true,
+        When::Hold(k) => keys.pressed(k.code()),
+        When::Release(k) => !keys.pressed(k.code()),
+        When::Press(k) => keys.just_pressed(k.code()),
+        When::Idle => {
+            !(keys.pressed(KeyCode::ArrowLeft)
+                || keys.pressed(KeyCode::ArrowRight)
+                || keys.pressed(KeyCode::KeyA)
+                || keys.pressed(KeyCode::KeyD))
+        }
+        When::Grounded(name) => cast.get(name).map(|s| s.ground).unwrap_or(false),
+        When::Hits(a, b) => match (cast.get(a), cast.get(b)) {
+            (Some(x), Some(y)) => overlapping(x, y),
             _ => false,
         },
-        条件::掉出屏幕(名) => 全场
-            .get(名)
+        When::Offscreen(name) => cast
+            .get(name)
             .map(|s| s.pos.y < -world.0.y * 0.5 - 60.0)
             .unwrap_or(false),
-        条件::在时间(开始, 结束) => 现在 >= *开始 && 现在 < *结束,
-        条件::并且(a, b) => 成立(a, keys, 全场, world, 现在) && 成立(b, keys, 全场, world, 现在),
+        When::InTime(from, to) => now >= *from && now < *to,
+        When::And(a, b) => holds(a, keys, cast, world, now) && holds(b, keys, cast, world, now),
+        When::Or(a, b) => holds(a, keys, cast, world, now) || holds(b, keys, cast, world, now),
     }
 }
 
-fn 撞上了(a: &快照, b: &快照) -> bool {
+fn overlapping(a: &Snapshot, b: &Snapshot) -> bool {
     (a.pos.x - b.pos.x).abs() < (a.size.x + b.size.x) * 0.5
         && (a.pos.y - b.pos.y).abs() < (a.size.y + b.size.y) * 0.5
 }

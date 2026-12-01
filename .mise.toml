@@ -5,46 +5,50 @@ rust = "stable"
 RUST_BACKTRACE = "1"
 
 # ---------------------------------------------------------------
-# mise run <任务>
-# 任务是给人记的，不是给 CI 记的 —— 名字用动词，不用缩写
+# mise run <task>
+# Tasks are named for people: verbs, no abbreviations.
 # ---------------------------------------------------------------
 
 [tasks.dev]
-description = "跑游戏（默认 first-game）"
+description = "Run a game (first-game by default)"
 run = "cargo run -q -p kiwi-cli -- run ${1:-first-game}"
 
 [tasks.game]
-description = "跑指定游戏：mise run game -- 名字"
+description = "Run a given game: mise run game -- <name>"
 run = "cargo run -q -p kiwi-cli -- run $1"
 
 [tasks.check]
-description = "只检查能不能编译，不出二进制（快）"
+description = "Type-check the whole workspace, no binary (fast)"
 run = "cargo check --workspace"
 
+[tasks.test]
+description = "Run the test suite (includes the lexicon round-trip)"
+run = "cargo test --workspace"
+
 [tasks.build]
-description = "发布构建"
+description = "Release build"
 run = "cargo build --release -p first-game"
 
 [tasks.editor]
-description = "打开编辑器（像 VSCode，18px 圆角）"
+description = "Open the editor (VSCode-shaped, 18px radii)"
 run = "cargo run -p kiwi-cli -- editor"
 
 [tasks.kiwi]
-description = "Kiwi 命令行本身"
+description = "The kiwi command line itself"
 run = "cargo run -p kiwi-cli --"
 
 [tasks.watch]
-description = "改文件就重新编译并跑起来（Go 写的小哨兵）"
+description = "Recompile and rerun on file change (small Go sentinel)"
 run = "cd tools/kiwiwatch && go run . --root ../.. -- cargo run -p first-game"
 
 [tasks.fmt]
-description = "格式化"
+description = "Format"
 run = "cargo fmt --all"
 
 [tasks.lint]
-description = "刮一刮毛病"
+description = "Lint, warnings are errors"
 run = "cargo clippy --workspace -- -D warnings"
 
 [tasks.doctor]
-description = "体检"
+description = "Check the environment"
 run = "cargo run -p kiwi-cli -- doctor"

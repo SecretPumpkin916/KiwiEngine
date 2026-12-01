@@ -1,0 +1,17 @@
+// rules.kiwi -- when something holds, do something.
+// One line can carry several actions, separated by commas.
+
+rule "Steer"
+  when hold left  -> Player.speed = -220
+  when hold right -> Player.speed = 220
+  when release    -> Player.speed = 0
+
+// jumping is not here on purpose: it lives in jump.kiwiwarp as a node graph,
+// so you can see the same rule in two shapes.
+
+rule "Eat coin"
+  when Player.hits Coin  -> Coin.vanish,  score += 1, say "+1"
+  when Player.hits Coin2 -> Coin2.vanish, score += 1, say "+1"
+
+rule "Fall out"
+  when offscreen -> Player.respawn (120, 120), say "oops, again"

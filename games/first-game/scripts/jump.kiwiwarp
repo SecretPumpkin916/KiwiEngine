@@ -1,0 +1,7 @@
+// jump.kiwiwarp -- the same rule as a node graph.
+// The editor draws this; `kiwi build` reads it. Positions after @ are for the canvas only.
+
+warp "Jump"
+  node gate  when press space and Player.grounded   @ 120 96
+  node lift  do Player.jump 560                     @ 420 96
+  link gate -> lift

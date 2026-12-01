@@ -1,0 +1,8 @@
+// level1.kiwistar -- a flow chart with a timeline through the middle.
+// Each segment is real: it compiles to `When::InTime(from, to) AND <that graph>`.
+
+star "Level 1"
+  axis 0 16
+
+  // 0-6s: jumping is allowed (the graph above)
+  segment 0 6 use "Jump"

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kiwi · 我的第一个游戏</title>
+<title>Kiwi · editor</title>
 <style>
   :root{
     --r: 18px;            /* 全局圆角：18px，不是胶囊 */
@@ -242,6 +242,12 @@
 </style>
 </head>
 <body>
+<style>
+  .langbtn{ height:30px; padding:0 12px; border-radius:10px; background:var(--panel); color:var(--ink2); font-weight:700; font-size:11.5px; border:1px solid var(--line); margin-right:8px; }
+  .langbtn:hover{ background:var(--green-soft); color:var(--green-deep); border-color:#CFEBD9; }
+  .note{ font-size:11.5px; color:var(--ink3); line-height:1.9; }
+  .note b{ color:var(--green-deep); font-family:var(--mono); }
+</style>
 <div class="app">
 
   <header class="titlebar">
@@ -259,30 +265,31 @@
         <path d="M16 21.4 l-1.5 1.6 h3 z" fill="#fff"/>
         <path d="M16 23.4 v1.6 M16 25 q-1.6 1.2 -2.8 0 M16 25 q1.6 1.2 2.8 0" stroke="#fff" stroke-width="1.1" fill="none" stroke-linecap="round"/>
       </svg>
-      <span>Kiwi <small>人话引擎</small></span>
+      <span>Kiwi <small data-i18n="brand.tagline">plain words engine</small></span>
     </div>
     <div class="sep"></div>
-    <div class="crumb">我的第一个游戏 <span style="color:#CBD9CF">/</span> <b id="crumb-file">场景.kiwi</b></div>
+    <div class="crumb"><span data-i18n="project.name">My first game</span> <span style="color:#CBD9CF">/</span> <b id="crumb-file">scene.kiwi</b></div>
     <div class="spacer"></div>
+    <button class="langbtn" id="btn-lang">中文</button>
     <button class="btn-run" id="btn-run">
       <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><path d="M2.5 1.6v8.8c0 .5.5.8 1 .6l7-4.4c.4-.3.4-.9 0-1.2l-7-4.4c-.5-.3-1 0-1 .6z"/></svg>
-      <span id="btn-run-label">运行</span>
+      <span id="btn-run-label">Run</span>
     </button>
   </header>
 
   <div class="body">
 
     <nav class="card activity">
-      <button class="act on" data-view="kiwi" title="脚本 .kiwi">
+      <button class="act on" data-view="kiwi" data-i18n-title="tip.script">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h2M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2M12 3v18"/></svg>
       </button>
-      <button class="act" data-view="warp" title="图形编程 .kiwiwarp">
+      <button class="act" data-view="warp" data-i18n-title="tip.graph">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.4"/><circle cx="19" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M7.2 7.2 L10 15.8 M16.8 7.2 L14 15.8 M7.4 6h9.2"/></svg>
       </button>
-      <button class="act" data-view="star" title="星轨 .kiwistar">
+      <button class="act" data-view="star" data-i18n-title="tip.timeline">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 5.2 5.6.7-4.1 3.9 1.1 5.6L12 15.7 6.9 18.4 8 12.8 4 8.9l5.6-.7z"/></svg>
       </button>
-      <button class="act" data-view="doc" title="概念对照">
+      <button class="act" data-view="doc" data-i18n-title="tip.doc">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h7M4 12h10M4 17h7"/><path d="M17 9l3 3-3 3"/></svg>
       </button>
       <div class="grow"></div>
@@ -293,19 +300,19 @@
 
     <aside class="card explorer">
       <div class="pane-head">
-        scripts
+        <span data-i18n="nav.scripts">scripts</span>
         <div class="acts">
-          <button title="新建"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button data-i18n-title="tip.new"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
         </div>
       </div>
       <div class="tree">
-        <div class="row folder"><span class="chev">▾</span><span class="gl">📁</span>我的第一个游戏</div>
-        <div class="row on" data-view="kiwi" style="padding-left:26px"><span class="gl">🎬</span>场景.kiwi</div>
-        <div class="row" data-view="kiwi" style="padding-left:26px"><span class="gl">⚡</span>规则.kiwi</div>
-        <div class="row" data-view="warp" style="padding-left:26px"><span class="gl">🧩</span>连跳.kiwiwarp<span class="tag">图形</span></div>
-        <div class="row" data-view="star" style="padding-left:26px"><span class="gl">⭐</span>第一关.kiwistar<span class="tag">星轨</span></div>
-        <div class="row folder" style="margin-top:6px"><span class="chev">▾</span><span class="gl">📖</span>帮助</div>
-        <div class="row" data-view="doc" style="padding-left:26px"><span class="gl">🔁</span>概念对照</div>
+        <div class="row folder"><span class="chev">▾</span><span class="gl">📁</span><span data-i18n="project.name">My first game</span></div>
+        <div class="row on" data-view="kiwi" style="padding-left:26px"><span class="gl">🎬</span><span data-i18n="file.scene">scene.kiwi</span></div>
+        <div class="row" data-view="kiwi" style="padding-left:26px"><span class="gl">⚡</span><span data-i18n="file.rules">rules.kiwi</span></div>
+        <div class="row" data-view="warp" style="padding-left:26px"><span class="gl">🧩</span><span data-i18n="file.warp">jump.kiwiwarp</span><span class="tag" data-i18n="tag.graph">graph</span></div>
+        <div class="row" data-view="star" style="padding-left:26px"><span class="gl">⭐</span><span data-i18n="file.star">level1.kiwistar</span><span class="tag" data-i18n="tag.timeline">timeline</span></div>
+        <div class="row folder" style="margin-top:6px"><span class="chev">▾</span><span class="gl">📖</span><span data-i18n="nav.help">help</span></div>
+        <div class="row" data-view="doc" style="padding-left:26px"><span class="gl">🔁</span><span data-i18n="file.doc">concept map</span></div>
       </div>
     </aside>
 
@@ -313,63 +320,24 @@
 
       <section class="card editor-card">
         <div class="tabs">
-          <button class="tab on" data-view="kiwi">场景.kiwi</button>
-          <button class="tab" data-view="warp">连跳.kiwiwarp</button>
-          <button class="tab" data-view="star">第一关.kiwistar</button>
-          <button class="tab" data-view="doc">概念对照</button>
+          <button class="tab on" data-view="kiwi" data-i18n="file.scene">scene.kiwi</button>
+          <button class="tab" data-view="warp" data-i18n="file.warp">jump.kiwiwarp</button>
+          <button class="tab" data-view="star" data-i18n="file.star">level1.kiwistar</button>
+          <button class="tab" data-view="doc" data-i18n="file.doc">concept map</button>
           <div class="right"><span class="chip g">Kiwi 0.1</span></div>
         </div>
 
         <div class="view on" id="view-kiwi">
-          <div class="code">
-<div class="ln"><code><span class="cm">// 场景.kiwi —— 这里只有「东西」，没有别的</span></code></div>
-<div class="ln"><code><span class="cm">// 注释用 //（和 Rust 一样），# 留给颜色</span></code></div>
-<div class="ln"><code></code></div>
-<div class="ln"><code><span class="kw">场景</span> 「我的第一个游戏」</code></div>
-<div class="ln"><code>  <span class="kw">窗口</span> <span class="nu">960</span> × <span class="nu">540</span></code></div>
-<div class="ln"><code>  <span class="kw">背景</span> <span class="sw2" style="background:#F2F5FB"></span><span class="st">#F2F5FB</span></code></div>
-<div class="ln"><code></code></div>
-<div class="ln"><code>  <span class="kw">东西</span> <span class="nm">玩家</span> <span class="kw2">放</span> (<span class="nu">100</span>, <span class="nu">100</span>)</code></div>
-<div class="ln"><code>    <span class="kw">会动</span> <span class="nu">200</span></code></div>
-<div class="ln"><code>    <span class="kw">会掉</span> <span class="nu">900</span></code></div>
-<div class="ln"><code>    <span class="kw">是方块</span> <span class="nu">32</span> × <span class="nu">32</span> <span class="sw2" style="background:#5B7CFA"></span><span class="st">#5B7CFA</span></code></div>
-<div class="ln"><code>    <span class="kw">是玩家</span></code></div>
-<div class="ln"><code></code></div>
-<div class="ln"><code>  <span class="kw">东西</span> <span class="nm">地面</span> <span class="kw2">放</span> (<span class="nu">0</span>, <span class="nu">460</span>)</code></div>
-<div class="ln"><code>    <span class="kw">是方块</span> <span class="nu">960</span> × <span class="nu">40</span> <span class="sw2" style="background:#D8DEF0"></span><span class="st">#D8DEF0</span></code></div>
-<div class="ln"><code>    <span class="kw">不会动</span></code></div>
-<div class="ln"><code></code></div>
-<div class="ln"><code>  <span class="kw">东西</span> <span class="nm">金币</span> <span class="kw2">放</span> (<span class="nu">620</span>, <span class="nu">320</span>)</code></div>
-<div class="ln"><code>    <span class="kw">是方块</span> <span class="nu">20</span> × <span class="nu">20</span> <span class="sw2" style="background:#FFC94D"></span><span class="st">#FFC94D</span></code></div>
-<div class="ln"><code>    <span class="kw">会转</span></code></div>
-<div class="ln"><code>    <span class="kw">能吃</span></code></div>
-<div class="ln"><code></code></div>
-<div class="ln"><code>  <span class="kw">东西</span> <span class="nm">分数</span> <span class="kw2">放</span> (<span class="nu">24</span>, <span class="nu">24</span>)</code></div>
-<div class="ln"><code>    <span class="kw">是文字</span> <span class="st">"0"</span></code></div>
-<div class="ln"><code></code></div>
-<div class="ln"><code><span class="cm">// ---- 规则.kiwi 里是这样 ----</span></code></div>
-<div class="ln"><code><span class="kw">规则</span> 「左右移动」</code></div>
-<div class="ln"><code>  <span class="kw2">当</span> 按住 <span class="nm">←</span> <span class="ar">→</span> <span class="nm">玩家</span>.速度 = <span class="nu">-200</span></code></div>
-<div class="ln"><code>  <span class="kw2">当</span> 按住 <span class="nm">→</span> <span class="ar">→</span> <span class="nm">玩家</span>.速度 = <span class="nu">200</span></code></div>
-<div class="ln"><code>  <span class="kw2">当</span> 松开 <span class="nm">←</span> <span class="ar">→</span> <span class="nm">玩家</span>.速度 = <span class="nu">0</span></code></div>
-<div class="ln"><code></code></div>
-<div class="ln"><code><span class="kw">规则</span> 「吃金币」</code></div>
-<div class="ln"><code>  <span class="kw2">当</span> 碰到 <span class="nm">金币</span> <span class="ar">→</span> <span class="nm">金币</span>.消失, 分数 + <span class="nu">1</span>, 说 <span class="st">"叮！+1"</span></code></div>
-<div class="ln"><code></code></div>
-<div class="ln"><code><span class="cm">// 想写 Rust？直接放进来，编译时原样带过去</span></code></div>
-<div class="ln"><code><span class="kw2">rust</span> {</code></div>
-<div class="ln"><code>    <span class="nm">println!</span>(<span class="st">"这一块就是纯 Rust"</span>);</code></div>
-<div class="ln"><code>}</code></div>
-          </div>
+          <div class="code" id="code"></div>
         </div>
 
         <div class="view flex" id="view-warp">
           <div class="warp-bar">
-            <span class="warp-name">连跳.kiwiwarp</span>
-            <span class="hint">拖节点 · 线会跟着走 · 左边「当」，右边「做」</span>
+            <span class="warp-name" data-i18n="file.warp">jump.kiwiwarp</span>
+            <span class="hint" data-i18n="warp.hint">drag a node, the wire follows</span>
             <div class="right">
-              <button class="mini" id="warp-run">送上时间轴</button>
-              <button class="mini" id="warp-reset">复位</button>
+              <button class="mini" id="warp-run" data-i18n="warp.toTimeline">send to timeline</button>
+              <button class="mini" id="warp-reset" data-i18n="warp.reset">reset</button>
             </div>
           </div>
           <div class="warp-canvas" id="warp-canvas">
@@ -380,57 +348,50 @@
         <div class="view flex" id="view-star">
           <div class="star-wrap">
             <div class="flow">
-              <div class="blk"><span class="dot"></span>连跳</div>
+              <div class="blk"><span class="dot"></span><span data-i18n="warp.jump">Jump</span></div>
               <span class="arrow">→</span>
-              <div class="blk" style="opacity:.45"><span class="dot" style="background:#B9C9BE"></span>走路</div>
+              <div class="blk" style="opacity:.45"><span class="dot" style="background:#B9C9BE"></span><span data-i18n="warp.walk">Steer</span></div>
               <span class="arrow">→</span>
-              <div class="blk" style="opacity:.45"><span class="dot" style="background:#B9C9BE"></span>吃金币</div>
-              <div style="margin-left:auto;font-size:11px;color:var(--ink3)">流程图 · 时间轴上的每一段都指向一个 warp</div>
+              <div class="blk" style="opacity:.45"><span class="dot" style="background:#B9C9BE"></span><span data-i18n="warp.eat">Eat coin</span></div>
+              <div style="margin-left:auto;font-size:11px;color:var(--ink3)" data-i18n="star.flowNote">every clip points at one graph</div>
             </div>
             <div class="timeline">
               <div class="ruler" id="ruler"></div>
               <div class="track" id="track">
-                <div class="clip" data-start="0" data-end="6" style="left:0%;width:50%">连跳<small>0s – 6s</small></div>
-                <div class="clip" data-start="6" data-end="12" style="left:50%;width:50%;background:linear-gradient(180deg,#7BC96F,#4CAF50)">走路<small>6s – 12s</small></div>
+                <div class="clip" data-start="0" data-end="6" style="left:0%;width:50%"><span data-i18n="warp.jump">Jump</span><small>0s – 6s</small></div>
+                <div class="clip" data-start="6" data-end="12" style="left:50%;width:50%;background:linear-gradient(180deg,#7BC96F,#4CAF50)"><span data-i18n="warp.walk">Steer</span><small>6s – 12s</small></div>
                 <div class="playhead" id="playhead" style="left:0%"></div>
               </div>
-              <div style="font-size:11.5px;color:var(--ink3);line-height:1.9">
-                每一段只在它自己的时间窗里生效 —— 编译时会被包成
-                <b style="color:var(--green-deep);font-family:var(--mono)">条件::在时间(0, 6)</b>，
-                再和 warp 自己的条件用「并且」连起来。
-              </div>
+              <div class="note" id="star-note"></div>
             </div>
           </div>
         </div>
 
         <div class="view" id="view-doc">
           <div class="doc">
-            <h2>Bevy 的词汇，翻译成人话</h2>
-            <p class="lead">左边是 Bevy 文档里的词，右边是 Kiwi 里唯一需要你记住的词。<br>不是删掉概念 —— 是把名字换成人本来就懂的名字。</p>
+            <h2 data-i18n="doc.title">Bevy's words, translated</h2>
+            <p class="lead" id="doc-lead"></p>
             <div id="map-list"></div>
           </div>
         </div>
 
         <div class="preview" id="preview">
           <div class="bar">
-            <span class="dotl"></span><span>运行中 · 我的第一个游戏</span><span class="sp"></span>
-            <button id="btn-preview-stop">停止</button>
+            <span class="dotl"></span><span data-i18n="preview.running">running</span><span class="sp"></span>
+            <button id="btn-preview-stop" data-i18n="preview.stop">stop</button>
           </div>
           <canvas id="game" width="752" height="424"></canvas>
-          <div class="foot">
-            <span class="kbd">A</span><span class="kbd">D</span> 移动 ·
-            <span class="kbd">空格</span> 跳 · <span class="kbd">R</span> 重置
-          </div>
+          <div class="foot" id="preview-foot"></div>
         </div>
       </section>
 
       <section class="card console">
         <div class="console-head">
-          <div class="t on">控制台 <b id="log-count" style="color:var(--ink3);font-weight:500">0</b></div>
-          <div class="t">问题 <b style="color:var(--green)">0</b></div>
-          <div class="t">编译输出</div>
+          <div class="t on"><span data-i18n="tab.console">console</span> <b id="log-count" style="color:var(--ink3);font-weight:500">0</b></div>
+          <div class="t" data-i18n="tab.problems">problems</div>
+          <div class="t" data-i18n="tab.output">build output</div>
           <div class="right">
-            <button id="btn-clear" title="清空">
+            <button id="btn-clear" data-i18n-title="tip.clear">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
             </button>
           </div>
@@ -441,41 +402,41 @@
     </main>
 
     <aside class="card inspector">
-      <div class="pane-head">检查器</div>
+      <div class="pane-head" data-i18n="ins.title">inspector</div>
       <div class="ins-body">
-        <div class="sec-title">正在看</div>
+        <div class="sec-title" data-i18n="ins.watching">watching</div>
         <div class="thing-card">
-          <div class="hd"><span class="ic">🏃</span><b>玩家</b><span class="kind">东西</span></div>
+          <div class="hd"><span class="ic">🏃</span><b id="ins-name">Player</b><span class="kind" data-i18n="ins.kindThing">thing</span></div>
           <div class="field">
-            <div class="lab"><span>速度</span><b id="v-speed">200</b></div>
+            <div class="lab"><span data-i18n="ins.speed">speed</span><b id="v-speed">200</b></div>
             <input type="range" id="s-speed" min="40" max="500" step="10" value="200">
           </div>
           <div class="field">
-            <div class="lab"><span>重力</span><b id="v-grav">900</b></div>
+            <div class="lab"><span data-i18n="ins.gravity">gravity</span><b id="v-grav">900</b></div>
             <input type="range" id="s-grav" min="0" max="2200" step="50" value="900">
           </div>
         </div>
 
-        <div class="sec-title">它的部件</div>
+        <div class="sec-title" data-i18n="ins.parts">its parts</div>
         <div class="pillrow" style="margin-bottom:10px">
-          <span class="pill on">🏃 会动</span>
-          <span class="pill on">🍎 会掉</span>
-          <span class="pill on"><span class="sw" style="background:#5B7CFA"></span>是方块</span>
-          <span class="pill on">⭐ 是玩家</span>
+          <span class="pill on">🏃 <span data-i18n="part.moves">moves</span></span>
+          <span class="pill on">🍎 <span data-i18n="part.falls">falls</span></span>
+          <span class="pill on"><span class="sw" style="background:#5B7CFA"></span><span data-i18n="part.square">square</span></span>
+          <span class="pill on">⭐ <span data-i18n="part.player">player</span></span>
         </div>
-        <button class="addbtn">+ 添加部件</button>
+        <button class="addbtn" data-i18n="ins.addPart">+ add a part</button>
 
-        <div class="sec-title">运行状态</div>
+        <div class="sec-title" data-i18n="ins.state">run state</div>
         <div class="score-card">
-          <div><div class="n" id="score-val">0</div><div class="l">分数</div></div>
-          <div style="text-align:right"><div class="n" id="fps-val" style="font-size:15px;color:var(--ink2)">—</div><div class="l">帧率</div></div>
+          <div><div class="n" id="score-val">0</div><div class="l" data-i18n="ins.score">score</div></div>
+          <div style="text-align:right"><div class="n" id="fps-val" style="font-size:15px;color:var(--ink2)">—</div><div class="l" data-i18n="ins.fps">fps</div></div>
         </div>
 
-        <div class="sec-title">三种入口</div>
+        <div class="sec-title" data-i18n="ins.entries">three doors</div>
         <div class="pillrow">
-          <span class="pill">.kiwi 脚本</span>
-          <span class="pill">.kiwiwarp 图形</span>
-          <span class="pill">.kiwistar 星轨</span>
+          <span class="pill" data-i18n="ins.script">.kiwi script</span>
+          <span class="pill" data-i18n="ins.graph">.kiwiwarp graph</span>
+          <span class="pill" data-i18n="ins.timeline">.kiwistar timeline</span>
         </div>
       </div>
     </aside>
@@ -484,9 +445,9 @@
 
   <footer class="statusbar">
     <div class="it"><span style="color:var(--green)">⑂</span> <b>main</b></div>
-    <div class="it" id="sb-state">就绪</div>
+    <div class="it" id="sb-state">Ready</div>
     <div class="grow"></div>
-    <div class="it">7 条规则</div>
+    <div class="it" id="sb-rules">7 rules</div>
     <div class="it">UTF-8</div>
     <div class="it">.kiwi</div>
     <div class="it"><b>Kiwi</b> 0.1</div>
@@ -495,68 +456,333 @@
 </div>
 
 <script>
-/* ============ 概念对照 ============ */
-const MAP = [
-  ['Entity','实体','东西','世界里的一个对象。玩家、地面、金币，都是「东西」。'],
-  ['Component','组件','部件','它有什么，就会什么。「会动」「会掉」「是方块」都是部件。'],
-  ['System','系统','规则','每一帧自动发生的事。写成人话就是「当…→ 就…」。'],
-  ['Query','查询','筛选','一句话说要找哪些东西，引擎自己遍历，不用写循环。'],
-  ['Resource','资源','世界设定','不属于任何东西的全局值：分数、时间、声音。'],
-  ['Schedule','调度','顺序','规则按什么次序跑。默认按你写的从上到下。'],
-  ['Bundle','打包','一组部件','一次给东西装上一串部件。'],
-  ['Event','事件','消息','东西之间打招呼，比如吃到金币喊「叮」。'],
-  ['Plugin','插件','模块','一整包功能，装上去就有。'],
-  ['World','世界','场景','所有东西 + 所有设定的总和。']
-];
-document.getElementById('map-list').innerHTML = MAP.map(function(row){
-  return '<div class="maprow">' +
-    '<div class="bevy"><b>' + row[0] + '</b><br><span style="font-size:11px;color:#98A2A8">' + row[1] + '</span></div>' +
-    '<div class="arrow">→</div>' +
-    '<div class="ours">' + row[2] + '</div>' +
-    '<div class="why">' + row[3] + '</div>' +
-  '</div>';
-}).join('');
+/* ============================================================
+   Language: English is canonical, Chinese is one locale.
+   Same engine, same rules, different words.
+   ============================================================ */
+let LANG = 'en';
 
-/* ============ 视图切换 ============ */
-const TITLES = { kiwi:'场景.kiwi', warp:'连跳.kiwiwarp', star:'第一关.kiwistar', doc:'概念对照' };
+const STR = {
+  en: {
+    'brand.tagline':'plain words engine',
+    'project.name':'My first game',
+    'nav.scripts':'scripts',
+    'nav.help':'help',
+    'file.scene':'scene.kiwi','file.rules':'rules.kiwi',
+    'file.warp':'jump.kiwiwarp','file.star':'level1.kiwistar','file.doc':'concept map',
+    'tag.graph':'graph','tag.timeline':'timeline',
+    'tip.script':'script .kiwi','tip.graph':'visual graph .kiwiwarp','tip.timeline':'timeline .kiwistar',
+    'tip.doc':'concept map','tip.new':'new file','tip.clear':'clear',
+    'run':'Run','stop':'Stop','idle':'Ready','running':'running',
+    'warp.hint':'drag a node · the wire follows · left = when, right = do',
+    'warp.toTimeline':'send to timeline','warp.reset':'reset',
+    'warp.jump':'Jump','warp.walk':'Steer','warp.eat':'Eat coin',
+    'star.flowNote':'a flow chart · every clip points at one graph',
+    'star.note':'Each clip only fires inside its own window — the compiler wraps it as <b>When::InTime(0, 6)</b> and joins it to the graph\'s own condition with <b>and</b>.',
+    'doc.title':'Bevy\'s words, translated',
+    'doc.lead':'Left is what the Bevy docs say. Right is the only word Kiwi asks you to remember.<br>Nothing is removed — the name is just changed to the one a person already knows.',
+    'ins.title':'inspector','ins.watching':'watching','ins.kindThing':'thing',
+    'ins.speed':'speed','ins.gravity':'gravity','ins.parts':'its parts',
+    'ins.addPart':'+ add a part','ins.state':'run state','ins.score':'score','ins.fps':'fps',
+    'ins.entries':'three doors','ins.script':'.kiwi script','ins.graph':'.kiwiwarp graph','ins.timeline':'.kiwistar timeline',
+    'part.moves':'moves','part.falls':'falls','part.square':'square','part.player':'player',
+    'tab.console':'console','tab.problems':'problems','tab.output':'build output',
+    'preview.running':'running · My first game','preview.stop':'stop',
+    'status.rules':'7 rules',
+    'log.ready':'Kiwi 0.1 ready · built on Bevy 0.20',
+    'log.doors':'all three doors open: .kiwi script / .kiwiwarp graph / .kiwistar timeline',
+    'log.build':'kiwi run -> 2 scripts / 1 graph / 1 timeline',
+    'log.things':'found 4 things: Player, Ground, Coin, Score',
+    'log.rules':'rules loaded: Steer(3) Eat coin(1) Fall out(1) Jump(1) Level 1(1)',
+    'log.play':'running · A / D to move, space to jump',
+    'log.stopped':'stopped · the world is frozen',
+    'log.reset':'world reset · Player back to (100, 100)',
+    'log.jump':'Jump -> Player.jump 560',
+    'log.coin':'Eat coin -> score +1 -> now ',
+    'log.fall':'Fall out -> respawned at (100, 100)',
+    'log.graph':'graph "Jump" compiled to 1 rule',
+    'log.graphRule':'when press space and Player.grounded -> Player.jump 560',
+    'toast':'+1',
+    'keys':'<span class="kbd">A</span><span class="kbd">D</span> move · <span class="kbd">space</span> jump · <span class="kbd">R</span> reset'
+  },
+  zh: {
+    'brand.tagline':'人话引擎',
+    'project.name':'我的第一个游戏',
+    'nav.scripts':'scripts',
+    'nav.help':'帮助',
+    'file.scene':'场景.kiwi','file.rules':'规则.kiwi',
+    'file.warp':'连跳.kiwiwarp','file.star':'第一关.kiwistar','file.doc':'概念对照',
+    'tag.graph':'图形','tag.timeline':'星轨',
+    'tip.script':'脚本 .kiwi','tip.graph':'图形编程 .kiwiwarp','tip.timeline':'星轨 .kiwistar',
+    'tip.doc':'概念对照','tip.new':'新建','tip.clear':'清空',
+    'run':'运行','stop':'停止','idle':'就绪','running':'运行中',
+    'warp.hint':'拖节点 · 线会跟着走 · 左边「当」，右边「做」',
+    'warp.toTimeline':'送上时间轴','warp.reset':'复位',
+    'warp.jump':'连跳','warp.walk':'走路','warp.eat':'吃金币',
+    'star.flowNote':'流程图 · 时间轴上的每一段都指向一个 warp',
+    'star.note':'每一段只在它自己的时间窗里生效 —— 编译时会被包成 <b>When::InTime(0, 6)</b>，再和 warp 自己的条件用 <b>and</b> 连起来。',
+    'doc.title':'Bevy 的词汇，翻译成人话',
+    'doc.lead':'左边是 Bevy 文档里的词，右边是 Kiwi 里唯一需要你记住的词。<br>不是删掉概念 —— 是把名字换成人本来就懂的名字。',
+    'ins.title':'检查器','ins.watching':'正在看','ins.kindThing':'东西',
+    'ins.speed':'速度','ins.gravity':'重力','ins.parts':'它的部件',
+    'ins.addPart':'+ 添加部件','ins.state':'运行状态','ins.score':'分数','ins.fps':'帧率',
+    'ins.entries':'三种入口','ins.script':'.kiwi 脚本','ins.graph':'.kiwiwarp 图形','ins.timeline':'.kiwistar 星轨',
+    'part.moves':'会动','part.falls':'会掉','part.square':'是方块','part.player':'是玩家',
+    'tab.console':'控制台','tab.problems':'问题','tab.output':'编译输出',
+    'preview.running':'运行中 · 我的第一个游戏','preview.stop':'停止',
+    'status.rules':'7 条规则',
+    'log.ready':'Kiwi 0.1 就绪 · 基于 Bevy 0.20',
+    'log.doors':'三个入口都通了：.kiwi 脚本 / .kiwiwarp 图形 / .kiwistar 星轨',
+    'log.build':'kiwi run → 编译 2 个脚本 / 1 个图形 / 1 条星轨',
+    'log.things':'找到 4 个东西：玩家、地面、金币、分数',
+    'log.rules':'装载规则：左右移动(3) 吃金币(1) 掉出世界(1) 连跳(1) 第一关(1)',
+    'log.play':'运行中 · A / D 移动，空格跳跃',
+    'log.stopped':'已停止 · 世界冻结',
+    'log.reset':'世界已重置 · 玩家回到 (100, 100)',
+    'log.jump':'连跳 → 往上跳 560',
+    'log.coin':'吃金币 → 分数 +1 → 现在 ',
+    'log.fall':'掉出世界 → 已送回 (100, 100)',
+    'log.graph':'图形模块「连跳」编译成 1 条规则',
+    'log.graphRule':'当 按下 空格 并且 玩家.站在地上 → 玩家.往上跳 560',
+    'toast':'+1 叮',
+    'keys':'<span class="kbd">A</span><span class="kbd">D</span> 移动 · <span class="kbd">空格</span> 跳 · <span class="kbd">R</span> 重置'
+  }
+};
+
+function t(key){ return (STR[LANG] && STR[LANG][key]) || (STR.en[key] || key); }
+
+/* ---- the two scripts, side by side in the editor ---- */
+const CODE = {
+en: `// scene.kiwi -- only things live here. Rules live in rules.kiwi.
+// comments are //, # belongs to colours
+
+scene "My first game"
+  window 960 x 540
+  background #F2F5FB
+
+  thing Player at (100, 100)
+    moves 200
+    falls 900
+    square 32 x 32 #5B7CFA
+    player
+
+  thing Ground at (0, 460)
+    square 960 x 40 #D8DEF0
+    static
+
+  thing Coin at (620, 320)
+    square 20 x 20 #FFC94D
+    spins
+    edible
+
+  thing Score at (24, 24)
+    text "0"
+
+// ---------- rules.kiwi ----------
+rule "Steer"
+  when hold left  -> Player.speed = -200
+  when hold right -> Player.speed = 200
+  when release    -> Player.speed = 0
+
+rule "Eat coin"
+  when Player.hits Coin -> Coin.vanish, score += 1, say "pop! +1"
+
+// want real Rust? drop it in, it is copied straight through
+rust {
+    println!("this block is pure Rust");
+}`,
+zh: `// 场景.kiwi —— 这里只有「东西」。「规则」写在规则.kiwi
+// 注释用 //（和 Rust 一样），# 留给颜色
+
+场景 「我的第一个游戏」
+  窗口 960 × 540
+  背景 #F2F5FB
+
+  东西 玩家 放 (100, 100)
+    会动 200
+    会掉 900
+    是方块 32 × 32 #5B7CFA
+    是玩家
+
+  东西 地面 放 (0, 460)
+    是方块 960 × 40 #D8DEF0
+    不会动
+
+  东西 金币 放 (620, 320)
+    是方块 20 × 20 #FFC94D
+    会转
+    能吃
+
+  东西 分数 放 (24, 24)
+    是文字 "0"
+
+// ---------- 规则.kiwi ----------
+规则 「左右移动」
+  当 按住 ← → 玩家.速度 = -200
+  当 按住 → → 玩家.速度 = 200
+  当 松开 ← → 玩家.速度 = 0
+
+规则 「吃金币」
+  当 玩家.碰到 金币 → 金币.消失, 分数 + 1, 说 "叮！+1"
+
+// 想写原生 Rust？放进来，编译时原样带过去
+原生 {
+    println!("这一块就是纯 Rust");
+}`
+};
+
+/* Vocabulary of every language — the highlighter shares it with the parser. */
+const KW = new Set(('scene window background thing rule when at moves falls square player static spins edible text ' +
+  'always hold release press grounded hits offscreen and or speed jump vanish respawn say score ' +
+  'rust warp node do link star axis segment use').split(' '));
+const KW_ZH = new Set(('场景 窗口 背景 东西 规则 当 放 会动 会掉 是方块 是玩家 不会动 会转 能吃 是文字 ' +
+  '按住 松开 按下 站在地上 碰到 掉出屏幕 并且 或者 速度 往上跳 消失 回到 说 分数 原生 ' +
+  '图形 节点 做 连 星轨 轴 段 用').split(' '));
+const KEYW = new Set(['left','right','up','down','space','enter','←','→','↑','↓']);
+
+const esc = function(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+
+function hl(line){
+  let out = '', i = 0;
+  const isCJK = function(c){ return /[\u4e00-\u9fa5]/.test(c); };
+  while(i < line.length){
+    const rest = line.slice(i);
+    if(rest.startsWith('//')){ out += '<span class="cm">' + esc(rest) + '</span>'; break; }
+    if(line[i] === '"'){
+      const j = line.indexOf('"', i + 1);
+      const end = j < 0 ? line.length : j + 1;
+      out += '<span class="st">' + esc(line.slice(i, end)) + '</span>';
+      i = end; continue;
+    }
+    const hex = /^#[0-9A-Fa-f]{6}/.exec(rest);
+    if(hex){
+      out += '<span class="sw2" style="background:' + hex[0] + '"></span><span class="st">' + hex[0] + '</span>';
+      i += 7; continue;
+    }
+    if(rest.startsWith('->')){ out += '<span class="ar">-&gt;</span>'; i += 2; continue; }
+    if(line[i] === '→'){ out += '<span class="ar">→</span>'; i++; continue; }
+    const num = /^-?\d+(\.\d+)?/.exec(rest);
+    if(num && !/[A-Za-z_]/.test(line[i-1] || '')){
+      out += '<span class="nu">' + num[0] + '</span>'; i += num[0].length; continue;
+    }
+    const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
+    if(word){
+      const w = word[0];
+      if(KW.has(w)) out += '<span class="kw">' + w + '</span>';
+      else if(KEYW.has(w)) out += '<span class="kw2">' + w + '</span>';
+      else out += esc(w);
+      i += w.length; continue;
+    }
+    if(isCJK(line[i])){
+      let j = i; while(j < line.length && isCJK(line[j])) j++;
+      const w = line.slice(i, j);
+      out += KW_ZH.has(w) ? '<span class="kw">' + w + '</span>' : esc(w);
+      i = j; continue;
+    }
+    out += esc(line[i]); i++;
+  }
+  return out;
+}
+
+function renderCode(){
+  const src = CODE[LANG];
+  document.getElementById('code').innerHTML = src.split('\n').map(function(l){
+    return '<div class="ln"><code>' + hl(l) + '</code></div>';
+  }).join('');
+}
+
+/* ============================================================
+   Concept map
+   ============================================================ */
+const MAP = {
+  en: [
+    ['Entity','entity','Thing','one object in the world: the player, the ground, a coin.'],
+    ['Component','component','Part','what it has is what it does: moves, falls, square.'],
+    ['System','system','Rule','the thing that happens every frame: when … -> do …'],
+    ['Query','query','Filter','say who you want, the engine walks the list for you.'],
+    ['Resource','resource','Setting','global values owned by nobody: score, time.'],
+    ['Schedule','schedule','Order','which rule runs first. by default, top to bottom.'],
+    ['Bundle','bundle','Part group','fit several parts in one go.'],
+    ['Event','event','Message','things talking: "coin eaten".'],
+    ['Plugin','plugin','Module','a whole bag of features.'],
+    ['World','world','Scene','every thing plus every setting.']
+  ],
+  zh: [
+    ['Entity','实体','东西','世界里的一个对象。玩家、地面、金币，都是「东西」。'],
+    ['Component','组件','部件','它有什么，就会什么。「会动」「会掉」「是方块」都是部件。'],
+    ['System','系统','规则','每一帧自动发生的事：当… → 就…'],
+    ['Query','查询','筛选','一句话说要找哪些东西，引擎自己遍历，不用写循环。'],
+    ['Resource','资源','世界设定','不属于任何东西的全局值：分数、时间、声音。'],
+    ['Schedule','调度','顺序','规则按什么次序跑。默认按你写的从上到下。'],
+    ['Bundle','打包','一组部件','一次给东西装上一串部件。'],
+    ['Event','事件','消息','东西之间打招呼，比如吃到金币喊「叮」。'],
+    ['Plugin','插件','模块','一整包功能，装上去就有。'],
+    ['World','世界','场景','所有东西 + 所有设定的总和。']
+  ]
+};
+
+function renderDoc(){
+  document.getElementById('doc-lead').innerHTML = t('doc.lead');
+  document.getElementById('map-list').innerHTML = MAP[LANG].map(function(row){
+    return '<div class="maprow">' +
+      '<div class="bevy"><b>' + row[0] + '</b><br><span style="font-size:11px;color:#98A2A8">' + row[1] + '</span></div>' +
+      '<div class="arrow">→</div>' +
+      '<div class="ours">' + row[2] + '</div>' +
+      '<div class="why">' + row[3] + '</div>' +
+    '</div>';
+  }).join('');
+}
+
+/* ============================================================
+   Views
+   ============================================================ */
+function titleOf(view){
+  return { kiwi:t('file.scene'), warp:t('file.warp'), star:t('file.star'), doc:t('file.doc') }[view];
+}
+let VIEW = 'kiwi';
 function show(view){
+  VIEW = view;
   document.querySelectorAll('.view').forEach(function(v){ v.classList.toggle('on', v.id === 'view-' + view); });
-  document.querySelectorAll('.tab').forEach(function(t){ t.classList.toggle('on', t.dataset.view === view); });
+  document.querySelectorAll('.tab').forEach(function(tb){ tb.classList.toggle('on', tb.dataset.view === view); });
   document.querySelectorAll('.act[data-view]').forEach(function(a){ a.classList.toggle('on', a.dataset.view === view); });
   document.querySelectorAll('.row[data-view]').forEach(function(r){ r.classList.toggle('on', r.dataset.view === view); });
-  document.getElementById('crumb-file').textContent = TITLES[view];
+  document.getElementById('crumb-file').textContent = titleOf(view);
 }
 document.querySelectorAll('[data-view]').forEach(function(el){
   el.addEventListener('click', function(){ show(el.dataset.view); });
 });
 
-/* ============ 控制台 ============ */
+/* ============================================================
+   Console
+   ============================================================ */
 const logsEl = document.getElementById('logs');
 const countEl = document.getElementById('log-count');
 let logCount = 0;
 function log(type, msg){
-  const t = new Date();
-  const tm = String(t.getHours()).padStart(2,'0') + ':' + String(t.getMinutes()).padStart(2,'0');
-  const label = ({ ok:'✓ 完成', info:'i 信息', warn:'! 注意', err:'✕ 错误' })[type] || '·';
-  const d = document.createElement('div');
-  d.className = 'log';
-  d.innerHTML = '<span class="tm">' + tm + '</span><span class="tp ' + type + '">' + label + '</span><span class="msg">' + msg + '</span>';
-  logsEl.appendChild(d);
+  const d = new Date();
+  const tm = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+  const label = ({ ok:'ok', info:'i', warn:'!', err:'x' })[type] || '·';
+  const el = document.createElement('div');
+  el.className = 'log';
+  el.innerHTML = '<span class="tm">' + tm + '</span><span class="tp ' + type + '">' + label + '</span><span class="msg">' + msg + '</span>';
+  logsEl.appendChild(el);
   logsEl.scrollTop = logsEl.scrollHeight;
   countEl.textContent = ++logCount;
 }
-document.getElementById('btn-clear').onclick = function(){ logsEl.innerHTML=''; logCount=0; countEl.textContent='0'; };
+document.getElementById('btn-clear').onclick = function(){ logsEl.innerHTML = ''; logCount = 0; countEl.textContent = '0'; };
 
-/* ============ 图形编程：节点 + 连线 ============ */
+/* ============================================================
+   Node graph
+   ============================================================ */
 const WARPS = {
-  '连跳': {
-    nodes: [
-      { id:'起跳', kind:'当', label:'按下 空格',      x: 56,  y: 74 },
-      { id:'上跳', kind:'做', label:'玩家.往上跳 520', x: 316, y: 74 },
-      { id:'喊',   kind:'做', label:'说 "喵！跳了"',    x: 576, y: 74 }
-    ],
-    edges: [['起跳','上跳'], ['上跳','喊']]
-  }
+  nodes: function(){
+    return [
+      { id:'gate', kind:'when', label: LANG === 'zh' ? '按下 空格 并且 玩家.站在地上' : 'press space and Player.grounded', x: 46,  y: 78 },
+      { id:'lift', kind:'do',   label: LANG === 'zh' ? '玩家.往上跳 560' : 'Player.jump 560',                     x: 330, y: 78 },
+      { id:'say',  kind:'do',   label: LANG === 'zh' ? '说 "喵！跳了"' : 'say "meow, jumped"',                    x: 610, y: 78 }
+    ];
+  },
+  edges: [['gate','lift'], ['lift','say']]
 };
 const canvas = document.getElementById('warp-canvas');
 const wires = document.getElementById('wires');
@@ -564,14 +790,14 @@ let nodes = [];
 
 function buildWarp(){
   canvas.querySelectorAll('.node').forEach(function(n){ n.remove(); });
-  nodes = WARPS['连跳'].nodes.map(function(n){ return Object.assign({}, n); });
+  nodes = WARPS.nodes().map(function(n){ return Object.assign({}, n); });
   nodes.forEach(function(n){
     const el = document.createElement('div');
-    el.className = 'node ' + (n.kind === '当' ? 'when' : 'do');
+    el.className = 'node ' + n.kind;
     el.innerHTML =
       '<span class="port in"></span><span class="port out"></span>' +
-      '<div class="kind">' + (n.kind === '当' ? '当 / WHEN' : '做 / DO') + '</div>' +
-      '<div class="body">' + n.label + '</div>';
+      '<div class="kind">' + (n.kind === 'when' ? 'when' : 'do') + '</div>' +
+      '<div class="body">' + esc(n.label) + '</div>';
     el.style.left = n.x + 'px';
     el.style.top = n.y + 'px';
     canvas.appendChild(el);
@@ -582,7 +808,7 @@ function buildWarp(){
 }
 
 function dragify(el, n){
-  let sx=0, sy=0, ox=0, oy=0, on=false;
+  let sx = 0, sy = 0, ox = 0, oy = 0, on = false;
   el.addEventListener('pointerdown', function(e){
     if(e.target.classList.contains('port')) return;
     on = true;
@@ -607,7 +833,7 @@ function drawWires(){
   const box = canvas.getBoundingClientRect();
   wires.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
   let html = '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#35C46B"/></marker></defs>';
-  WARPS['连跳'].edges.forEach(function(pair){
+  WARPS.edges.forEach(function(pair){
     const na = nodes.find(function(n){ return n.id === pair[0]; });
     const nb = nodes.find(function(n){ return n.id === pair[1]; });
     if(!na || !nb) return;
@@ -619,25 +845,30 @@ function drawWires(){
   });
   wires.innerHTML = html;
 }
-buildWarp();
 window.addEventListener('resize', drawWires);
 document.getElementById('warp-reset').onclick = buildWarp;
 document.getElementById('warp-run').onclick = function(){
-  log('info', '图形模块「连跳」编译成 1 条规则');
-  log('ok', '当 按下 空格 → 玩家.往上跳 520 → 说 "喵！跳了"');
+  log('info', t('log.graph'));
+  log('ok', t('log.graphRule'));
   show('star');
 };
 
-/* ============ 星轨时间轴 ============ */
+/* ============================================================
+   Timeline
+   ============================================================ */
 const TOTAL = 12;
 const ruler = document.getElementById('ruler');
-for(let s=0; s<=TOTAL; s++){
-  const t = document.createElement('div');
-  t.className = 'tick';
-  t.style.left = (s / TOTAL * 100) + '%';
-  t.textContent = s + 's';
-  ruler.appendChild(t);
+function buildRuler(){
+  ruler.innerHTML = '';
+  for(let s = 0; s <= TOTAL; s++){
+    const tick = document.createElement('div');
+    tick.className = 'tick';
+    tick.style.left = (s / TOTAL * 100) + '%';
+    tick.textContent = s + 's';
+    ruler.appendChild(tick);
+  }
 }
+buildRuler();
 
 const track = document.getElementById('track');
 const playhead = document.getElementById('playhead');
@@ -655,11 +886,11 @@ clips.forEach(function(c){
   c.el.addEventListener('pointermove', function(e){
     if(!on) return;
     const w = track.getBoundingClientRect().width;
-    const 每像素秒 = TOTAL / w;
-    const 位移 = Math.round((e.clientX - sx) * 每像素秒);
-    const 长 = c.end - c.start;
-    c.start = Math.min(TOTAL - 长, Math.max(0, s0 + 位移));
-    c.end = c.start + 长;
+    const perPixel = TOTAL / w;
+    const shift = Math.round((e.clientX - sx) * perPixel);
+    const span = c.end - c.start;
+    c.start = Math.min(TOTAL - span, Math.max(0, s0 + shift));
+    c.end = c.start + span;
     c.el.style.left = (c.start / TOTAL * 100) + '%';
     c.el.querySelector('small').textContent = c.start + 's – ' + c.end + 's';
   });
@@ -674,12 +905,14 @@ function renderHead(){
   clips.forEach(function(c){ c.el.classList.toggle('live', now >= c.start && now < c.end); });
 }
 
-/* ============ 和引擎同构的那套逻辑 ============ */
+/* ============================================================
+   The little game: same rules as the scripts above
+   ============================================================ */
 const W = 960, H = 540;
 const gameCanvas = document.getElementById('game');
 const ctx = gameCanvas.getContext('2d');
 const S = gameCanvas.width / W;
-const cfg = { speed: 200, gravity: 900, jump: 520 };
+const cfg = { speed: 200, gravity: 900, jump: 560 };
 
 const G = {
   running:false, raf:0, last:0, score:0, keys:{}, fps:0, frames:0, fpsT:0, time:0,
@@ -693,7 +926,7 @@ function resetWorld(quiet){
   G.coin = { x:620, y:320, w:20, h:20, alive:true, spin:0 };
   G.score = 0; G.time = 0;
   document.getElementById('score-val').textContent = '0';
-  if(!quiet) log('info', '世界已重置 · 玩家回到 (100, 100)');
+  if(!quiet) log('info', t('log.reset'));
 }
 
 function rrect(x,y,w,h,r){
@@ -740,8 +973,8 @@ function draw(){
   ctx.shadowBlur = 16*S;
   ctx.shadowOffsetY = 4*S;
   const g = ctx.createLinearGradient(p.x*S,p.y*S,p.x*S,(p.y+p.h)*S);
-  g.addColorStop(0,'#5B7CFA');
-  g.addColorStop(1,'#3D5FE0');
+  g.addColorStop(0,'#35C46B');
+  g.addColorStop(1,'#17A34A');
   ctx.fillStyle = g;
   rrect(p.x*S,p.y*S,p.w*S,p.h*S,8*S);
   ctx.fill();
@@ -750,7 +983,7 @@ function draw(){
   ctx.fillStyle = 'rgba(255,255,255,.95)';
   rrect((p.x+8)*S,(p.y+9)*S,6*S,7*S,2.5*S); ctx.fill();
   rrect((p.x+18)*S,(p.y+9)*S,6*S,7*S,2.5*S); ctx.fill();
-  ctx.fillStyle = '#3A4A7A';
+  ctx.fillStyle = '#134A28';
   const shift = p.vx>0?1.5:p.vx<0?-1.5:0;
   ctx.beginPath(); ctx.arc((p.x+11+shift)*S,(p.y+12.5)*S,2*S,0,Math.PI*2); ctx.fill();
   ctx.beginPath(); ctx.arc((p.x+21+shift)*S,(p.y+12.5)*S,2*S,0,Math.PI*2); ctx.fill();
@@ -778,16 +1011,16 @@ function hit(a,b){
 
 function step(dt){
   const p = G.player, k = G.keys;
-  const 在时间 = function(a,b){ return G.time >= a && G.time < b; };
+  const inWindow = function(a,b){ return G.time >= a && G.time < b; };
 
   if(k['a']||k['arrowleft']) p.vx = -cfg.speed;
   else if(k['d']||k['arrowright']) p.vx = cfg.speed;
   else p.vx = 0;
 
-  if((k[' ']||k['w']||k['arrowup']) && p.ground && 在时间(0,6)){
+  if((k[' ']||k['w']||k['arrowup']) && p.ground && inWindow(0,6)){
     p.vy = -cfg.jump;
     p.ground = false;
-    log('ok','连跳 → 往上跳 520');
+    log('ok', t('log.jump'));
   }
 
   p.vy += cfg.gravity*dt;
@@ -807,15 +1040,15 @@ function step(dt){
     G.coin.alive = false;
     G.score++;
     document.getElementById('score-val').textContent = G.score;
-    log('ok','吃金币 → 分数 +1 → 现在 ' + G.score);
-    G.toast = { text:'叮！+1', x:G.coin.x+10, y:G.coin.y, life:1, rise:0 };
+    log('ok', t('log.coin') + G.score);
+    G.toast = { text: t('toast'), x:G.coin.x+10, y:G.coin.y, life:1, rise:0 };
   }
   if(G.toast && G.toast.life>0){ G.toast.life -= dt; G.toast.rise += dt*26; }
 
   G.coin.spin += dt;
   G.time += dt;
 
-  if(p.y > H){ p.x = 100; p.y = 100; p.vy = 0; log('warn','掉出世界 → 已送回 (100, 100)'); }
+  if(p.y > H){ p.x = 100; p.y = 100; p.vy = 0; log('warn', t('log.fall')); }
 }
 
 function loop(now){
@@ -847,12 +1080,12 @@ function start(){
   G.last = performance.now();
   preview.classList.add('on');
   btnRun.classList.add('stop');
-  btnLabel.textContent = '停止';
-  sbState.innerHTML = '<span class="live">● 运行中</span>';
-  log('info','kiwi run → 编译 2 个脚本 / 1 个图形 / 1 条星轨');
-  log('info','找到 4 个东西：玩家、地面、金币、分数');
-  log('info','装载规则：左右移动(3) 吃金币(1) 掉出世界(1) 连跳(1) 第一关(1)');
-  log('ok','运行中 · A / D 移动，空格跳跃');
+  btnLabel.textContent = t('stop');
+  sbState.innerHTML = '<span class="live">● ' + t('running') + '</span>';
+  log('info', t('log.build'));
+  log('info', t('log.things'));
+  log('info', t('log.rules'));
+  log('ok', t('log.play'));
   G.raf = requestAnimationFrame(loop);
 }
 function stop(){
@@ -861,9 +1094,9 @@ function stop(){
   cancelAnimationFrame(G.raf);
   preview.classList.remove('on');
   btnRun.classList.remove('stop');
-  btnLabel.textContent = '运行';
-  sbState.textContent = '就绪';
-  log('warn','已停止 · 世界冻结');
+  btnLabel.textContent = t('run');
+  sbState.textContent = t('idle');
+  log('warn', t('log.stopped'));
 }
 btnRun.onclick = function(){ G.running ? stop() : start(); };
 document.getElementById('btn-preview-stop').onclick = stop;
@@ -886,10 +1119,43 @@ document.getElementById('s-grav').oninput = function(e){
   document.getElementById('v-grav').textContent = e.target.value;
 };
 
+/* ============================================================
+   Apply a language
+   ============================================================ */
+function applyLang(lang){
+  LANG = lang;
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  document.getElementById('btn-lang').textContent = lang === 'zh' ? 'EN' : '中文';
+
+  document.querySelectorAll('[data-i18n]').forEach(function(el){ el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-title]').forEach(function(el){ el.title = t(el.dataset.i18nTitle); });
+
+  document.getElementById('star-note').innerHTML = t('star.note');
+  document.getElementById('preview-foot').innerHTML = t('keys');
+  document.getElementById('sb-rules').textContent = t('status.rules');
+  document.getElementById('ins-name').textContent = lang === 'zh' ? '玩家' : 'Player';
+
+  renderCode();
+  renderDoc();
+  buildWarp();
+  show(VIEW);
+
+  btnLabel.textContent = G.running ? t('stop') : t('run');
+  if(!G.running) sbState.textContent = t('idle');
+}
+
+document.getElementById('btn-lang').onclick = function(){
+  applyLang(LANG === 'en' ? 'zh' : 'en');
+  logsEl.innerHTML = ''; logCount = 0; countEl.textContent = '0';
+  log('info', t('log.ready'));
+  log('ok', t('log.doors'));
+};
+
+applyLang('en');
 draw();
 renderHead();
-log('info','Kiwi 0.1 就绪 · 基于 Bevy 0.20');
-log('ok','三个入口都通了：.kiwi 脚本 / .kiwiwarp 图形 / .kiwistar 星轨');
+log('info', t('log.ready'));
+log('ok', t('log.doors'));
 </script>
 </body>
 </html>

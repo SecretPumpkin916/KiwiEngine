@@ -122,7 +122,7 @@ pub fn land(
 
     // 刚落地的那一下
     if standing.0 && !was_standing {
-        info!("落地了");
+        info!("landed");
     }
 }
 
@@ -143,7 +143,7 @@ pub fn rescue(world: Res<WorldSize>, spawn: Res<SpawnPoint>, mut q: Query<&mut T
     let floor = -world.0.y * 0.5 - 80.0;
     if t.translation.y < floor {
         t.translation = spawn.0;
-        warn!("掉出世界 · 已送回出生点");
+        warn!("out of world - back to spawn");
     }
 }
 

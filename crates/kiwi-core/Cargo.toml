@@ -3,7 +3,7 @@ name = "kiwi-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Kiwi 引擎本体：把 Bevy 的概念翻译成人话"
+description = "Kiwi engine: Bevy concepts, named for people"
 
 [dependencies]
 bevy.workspace = true
