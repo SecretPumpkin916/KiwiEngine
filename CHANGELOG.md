@@ -15,6 +15,15 @@ All notable changes to this project. Format follows
   system. Spec: `docs/LANG.md`. The lexer, the parser and the expression renderer
   are in, with 30 tests; the five backends still read the v1 tree (`PLAN.md` §2.3 is
   the exit test for the migration).
+- **`spawn`** — `spawn Player at (100.0, 100.0) { speed: 220.0 }` is the one word
+  v3 adds to Rust: sugar over `const PLAYER: Player = Player { pos: …, … }`. It is
+  checked against the struct like the long form would be (`speeed` →
+  "did you mean `speed`?"), `at` needs a `pos` field to land in, and a spawn of a
+  struct that lives in another file is accepted in silence rather than guessed at.
+- **Error recovery that behaves.** One broken signature used to cost eight errors,
+  one per leftover token. The item is dropped whole now and the declaration after
+  it still parses, so a mistake costs one message. `<T>` and `<'a>` are refused
+  with the corrected line already written in the hint.
 - `Expr::render` — an expression puts itself back into source form, and
   `parse → render → parse` is tested to be stable. That is the editor's write-back
   path for graph nodes.

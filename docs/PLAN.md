@@ -113,8 +113,7 @@ tree (mesh → material → texture), and in v3 a tree is just a struct in a str
 a const:
 
 ```rust
-const ISLAND: Island = Island {
-    pos: (0.0, -1.0, 0.0),
+spawn Island at (0.0, -1.0, 0.0) {
     body: Body {
         model: Model { path: "models/island.glb", scale: 1.0 },
         collide: Collide::Box { size: (20.0, 1.0, 20.0) },

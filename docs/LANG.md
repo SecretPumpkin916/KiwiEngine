@@ -5,7 +5,7 @@
 > already know about Rust is true here, and the Bevy backend can hand your code to
 > `rustc` without translating it.
 
-Status: **lexer + parser landed** (`crates/kiwi-script/src/v3`, 30 tests).
+Status: **lexer + parser landed** (`crates/kiwi-script/src/v3`, 58 tests).
 Backends still consume the v1 tree; §9 lists what is left.
 
 ---
@@ -96,10 +96,10 @@ Everything else stays.
 
 ---
 
-## 4. Attributes — how Kiwi says what Rust needs a macro for
+## 4. Attributes, and one word of sugar
 
-Three attributes, and only three. They are the whole "engine" surface of the
-language.
+Three attributes plus one keyword. That is the entire surface Kiwi adds to Rust —
+everything else is a subset, not an addition.
 
 ### `#![scene(…)]` — the file is a level
 
@@ -146,6 +146,43 @@ fn steer(keys: Res<Keys>, mut q: Query<&mut Speed>) {
 Becomes `app.add_systems(Update, steer)`. The string is the name the editor shows;
 without it the function name is used.
 
+### `spawn` — the one piece of sugar
+
+Everything else in v3 is Rust as it comes. `spawn` is the single exception, and it
+exists because placing a thing in the world is the most common line in a game and
+the plain-Rust spelling is four lines.
+
+```rust
+spawn Player at (100.0, 100.0) {
+    speed: 220.0,
+    fall: 900.0,
+    player: true,
+};
+```
+
+It expands to what you would have written anyway:
+
+```rust
+const PLAYER: Player = Player {
+    pos: (100.0, 100.0),
+    speed: 220.0,
+    fall: 900.0,
+    player: true,
+};
+```
+
+Two rules keep it from becoming a place typos hide:
+
+- **It is checked.** `spawn Player { speeed: 1.0 }` fails exactly like
+  `Player { speeed: 1.0 }` would, with the same "did you mean `speed`?".
+- **It is only checking what it can see.** If the struct is not in this file, the
+  spawn is accepted without complaint — a wrong guess is worse than a missed
+  warning. Cross-file checking arrives with name resolution (§9).
+
+`at (x, y)` is the `pos` field and nothing else. A struct without `pos` cannot be
+spawned `at` anything, and that is reported rather than silently ignored. No
+braces means "one, exactly as the struct says": `spawn Coin at (2.0, 1.0);`
+
 ---
 
 ## 5. A whole level
@@ -170,16 +207,14 @@ struct Coin {
     edible: bool,
 }
 
-const PLAYER: Player = Player {
-    pos: (100.0, 100.0),
+spawn Player at (100.0, 100.0) {
     speed: 220.0,
     fall: 900.0,
     body: Square { w: 24.0, h: 24.0, color: "#17A34A" },
     player: true,
 };
 
-const COIN: Coin = Coin {
-    pos: (200.0, 100.0),
+spawn Coin at (200.0, 100.0) {
     body: Square { w: 16.0, h: 16.0, color: "#FFD34D" },
     edible: true,
 };
@@ -209,8 +244,8 @@ fn eat(mut coins: Query<(&mut Alive, &Pos)>, player: Query<&Pos, With<Player>>) 
 ```
 
 Note what is *not* here: no `thing`, no `when … -> …`, no indentation, no keyword
-in another language. A `const` with a struct literal is how you place something in
-the world, because that is how Rust places a value in the world.
+in another language. `spawn` is the only word v3 adds, and it is one line of sugar
+over a `const` you could have written yourself.
 
 ---
 
@@ -259,7 +294,7 @@ The old syntax is not coming back, and keeping both would mean two of everything
 | v1 | v3 |
 |---|---|
 | `scene "X"` / `window 960 x 540` | `#![scene(name = "X", window = (960, 540))]` |
-| `thing Player at (100, 100)` | `const PLAYER: Player = Player { pos: (100.0, 100.0), … };` |
+| `thing Player at (100, 100)` | `spawn Player at (100.0, 100.0) { … };` |
 | `square 24 x 24 #17A34A` | `body: Square { w: 24.0, h: 24.0, color: "#17A34A" }` |
 | `player` / `edible` / `static` | a `bool` field: `player: true` |
 | `rule "Steer"` + `when hold left -> …` | `#[rule("Steer")] fn steer(…) { if keys.held(Left) { … } }` |
@@ -285,7 +320,11 @@ Guaranteed today, each with a test:
 - `parse → render → parse` is stable, which is what the editor's write-back needs;
 - one bad statement does not eat the next two;
 - a missing `}` is reported once, at the end, not once per unclosed brace;
-- a typo gets a suggestion (`fnn` → `fn`).
+- a typo gets a suggestion (`fnn` → `fn`);
+- a `spawn` is checked against its struct, and `at` needs a `pos` field to land in;
+- one broken signature is one error, not one per token — the item is dropped whole
+  and the declaration after it still parses;
+- `<T>` and `<'a>` are refused with the corrected line already written in the hint.
 
 Not done yet, in the order I would do it:
 

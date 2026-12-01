@@ -268,6 +268,95 @@ say("y");
     }
 
     #[test]
+    fn spawn_is_sugar_that_round_trips() {
+        let src = r#"
+#[part]
+struct Player { pos: Vec2, speed: f32, player: bool }
+
+spawn Player at (100.0, 100.0) { speed: 220.0, player: true };
+"#;
+        let (file, errs) = parse(src);
+        assert!(errs.is_empty(), "{errs:#?}");
+        let sp = file.spawns().next().unwrap();
+        assert_eq!(sp.part, "Player");
+        assert_eq!(sp.fields.len(), 2);
+        // `at` counts as the `pos` field, which is what a backend iterates.
+        assert_eq!(sp.all_fields().len(), 3);
+        assert_eq!(sp.const_name(), "PLAYER");
+        assert_eq!(
+            render_spawn(sp),
+            "spawn Player at (100.0, 100.0) { speed: 220.0, player: true };"
+        );
+    }
+
+    #[test]
+    fn a_bare_spawn_needs_no_braces() {
+        let (file, errs) = parse(
+            "#[part]
+struct Coin { pos: Vec2 }
+spawn Coin at (2.0, 1.0);
+",
+        );
+        assert!(errs.is_empty(), "{errs:#?}");
+        let sp = file.spawns().next().unwrap();
+        assert!(sp.fields.is_empty());
+        assert_eq!(render_spawn(sp), "spawn Coin at (2.0, 1.0);");
+    }
+
+    #[test]
+    fn a_typo_in_a_spawn_is_caught_like_a_typo_anywhere_else() {
+        let src = "#[part]
+struct P { speed: f32 }
+spawn P { speeed: 1.0 };
+";
+        let (_, errs) = parse(src);
+        let e = errs.iter().find(|d| d.is_error()).expect("one error");
+        assert!(e.message.contains("no field `speeed`"), "{}", e.message);
+        assert!(
+            e.hint
+                .as_deref()
+                .unwrap_or("")
+                .contains("did you mean `speed`"),
+            "{:?}",
+            e.hint
+        );
+    }
+
+    #[test]
+    fn at_needs_a_pos_field_to_land_in() {
+        let src = "#[part]
+struct P { speed: f32 }
+spawn P at (1.0, 2.0);
+";
+        let (_, errs) = parse(src);
+        let e = errs.iter().find(|d| d.is_error()).expect("one error");
+        assert!(e.message.contains("wants a `pos` field"), "{}", e.message);
+        // And it is said once, not once for `at` plus once for `pos`.
+        assert_eq!(errs.iter().filter(|d| d.is_error()).count(), 1, "{errs:#?}");
+    }
+
+    #[test]
+    fn a_spawn_of_a_struct_in_another_file_says_nothing() {
+        // Cross-file checking needs name resolution; guessing here would produce
+        // a warning for every perfectly good spawn of a component defined elsewhere.
+        let (_, errs) = parse("spawn Ghost at (1.0, 2.0) { anything: 3.0 };\n");
+        assert!(errs.is_empty(), "{errs:#?}");
+    }
+
+    #[test]
+    fn the_same_field_twice_is_refused() {
+        let src = "#[part]
+struct P { speed: f32 }
+spawn P { speed: 1.0, speed: 2.0 };
+";
+        let (_, errs) = parse(src);
+        assert!(
+            errs.iter().any(|d| d.message.contains("set twice")),
+            "{errs:#?}"
+        );
+    }
+
+    #[test]
     fn a_graph_is_nodes_and_links() {
         let (file, errs) = parse(GRAPH);
         assert!(errs.is_empty(), "{errs:#?}");
@@ -332,6 +421,38 @@ say("y");
             body.stmts.len() >= 2,
             "the two good statements must survive: {:?}",
             body.stmts
+        );
+    }
+
+    #[test]
+    fn one_broken_signature_does_not_flood_the_output() {
+        // A lifetime in the signature used to cost eight errors: one per token
+        // left over. The item is dropped whole now, and the next one still parses.
+        let src =
+            "fn tick<'a>(t: &'a Time) {\n    jump(1.0)\n}\n\n#[part]\nstruct P { pos: Vec2 }\n";
+        let (file, errs) = parse(src);
+        assert!(
+            errs.len() <= 4,
+            "one mistake must not become a page of them: {errs:#?}"
+        );
+        assert_eq!(
+            file.structs().count(),
+            1,
+            "the struct after it must survive"
+        );
+    }
+
+    #[test]
+    fn generic_parameters_are_refused_with_the_fix() {
+        let (_, errs) = parse("fn tick<T>(x: T) {}\n");
+        let e = errs
+            .iter()
+            .find(|d| d.message.contains("generic"))
+            .expect("a generic complaint");
+        assert!(
+            e.hint.as_deref().unwrap_or("").contains("delete them"),
+            "{:?}",
+            e.hint
         );
     }
 

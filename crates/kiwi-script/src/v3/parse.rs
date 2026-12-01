@@ -29,6 +29,7 @@ pub fn parse_file(src: &str) -> (File, Vec<Diagnostic>) {
     };
     let file = p.file();
     errs.extend(p.errs);
+    errs.extend(check_spawns(&file));
     (file, errs)
 }
 
@@ -99,9 +100,14 @@ impl P {
         } else {
             format!("found `{}`", here.text)
         };
+        let hint = if s == "{" || s == "}" {
+            "a block is always written `{ … }`; nothing is indented"
+        } else {
+            "check the brackets around this line"
+        };
         self.errs.push(
             Diagnostic::error("", line, col, len, format!("expected `{s}` {why}, {found}"))
-                .hint("a block is always written `{ … }`; nothing is indented"),
+                .hint(hint),
         );
         false
     }
@@ -232,8 +238,10 @@ impl P {
                 items.push(item);
             }
             if self.i == before {
-                // The item parser made no progress: say so once, then skip a
-                // token so the loop always terminates.
+                // No progress: say so once, then jump to the next thing that could
+                // be an item. Reporting every token of a broken block is how one
+                // typo becomes eight errors, and eight errors is how a compiler
+                // teaches people to stop reading its output.
                 let t = self.peek().clone();
                 let near = closest(&t.text, ITEM_STARTERS.iter().copied());
                 let mut d = Diagnostic::error(
@@ -243,12 +251,12 @@ impl P {
                     t.width(),
                     format!("`{}` cannot start a declaration", t.text),
                 )
-                .hint("a file is made of `use`, `struct`, `const`, `fn`, `graph`, `timeline`");
+                .hint("a file is made of `use`, `struct`, `const`, `fn`, `spawn`, `graph`, `timeline`");
                 if let Some(n) = near {
                     d = d.hint(format!("did you mean `{n}`?"));
                 }
                 self.errs.push(d);
-                self.bump();
+                self.recover_item();
             }
         }
         if self.brace > 0 {
@@ -375,6 +383,7 @@ impl P {
             "enum" => self.enum_decl(attrs, start),
             "fn" => self.fn_decl(attrs, start),
             "const" => self.const_decl(attrs, start),
+            "spawn" => self.spawn_decl(start),
             "graph" => self.graph_decl(start),
             "timeline" => self.timeline_decl(start),
             _ => None,
@@ -459,8 +468,48 @@ impl P {
     fn fn_decl(&mut self, attrs: Vec<Attr>, start: Token) -> Option<Item> {
         self.bump(); // fn
         let name = self.ident("for the function")?;
+
+        // `<T>` or `<'a>` after the name is a generic list, which Kiwi does not have.
+        // Say that, skip it, and carry on — the rest of the signature is usually fine.
+        if self.at("<") {
+            let open = self.peek().clone();
+            self.errs.push(
+                Diagnostic::error(
+                    "",
+                    open.line,
+                    open.col,
+                    1,
+                    "`<…>` after a function name declares generic or lifetime parameters",
+                )
+                .hint(format!(
+                    "Kiwi has neither; delete them: `fn {name}(time: Res<Time>)`"
+                )),
+            );
+            let mut depth = 0i32;
+            while !self.eof() {
+                match self.text().as_str() {
+                    "<" => depth += 1,
+                    ">" => {
+                        depth -= 1;
+                        if depth <= 0 {
+                            self.bump();
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                self.bump();
+            }
+        }
+
         let mut params = Vec::new();
-        if self.expect("(", "to open the parameter list") {
+        if !self.expect("(", "to open the parameter list") {
+            // The signature is beyond repair. Drop the whole item rather than let
+            // the body be parsed as if it were a top-level declaration.
+            self.recover_item();
+            return None;
+        }
+        {
             while !self.at(")") && !self.eof() {
                 let t = self.peek().clone();
                 let mutable = self.at_word("mut");
@@ -541,6 +590,30 @@ impl P {
             ty,
             value,
             attrs,
+            span: Span::new(start.line, start.col, start.width()),
+        }))
+    }
+
+    /// `spawn Player at (100.0, 100.0) { speed: 220.0 }`
+    fn spawn_decl(&mut self, start: Token) -> Option<Item> {
+        self.bump(); // spawn
+        let part = self.ident("for the thing being placed")?;
+        let at = if self.at_word("at") {
+            self.bump();
+            self.expr(0, true)
+        } else {
+            None
+        };
+        let mut fields = Vec::new();
+        if self.eat("{") {
+            let (f, _base) = self.struct_body();
+            fields = f;
+        }
+        self.eat(";");
+        Some(Item::Spawn(SpawnDecl {
+            part,
+            at,
+            fields,
             span: Span::new(start.line, start.col, start.width()),
         }))
     }
@@ -1038,6 +1111,38 @@ impl P {
                 .hint("`let speed = 220.0;` or `let (a, b) = pair;`"),
         );
         None
+    }
+
+    /// Jump to the next token that could plausibly start an item.
+    ///
+    /// This is the difference between "one error per mistake" and "one error per
+    /// token left in the broken block".
+    fn recover_item(&mut self) {
+        if self.eof() {
+            return;
+        }
+        self.bump(); // never stop on the token we just complained about
+        while !self.eof() {
+            let t = self.peek().clone();
+            let at_top = self.brace <= 0;
+            if at_top
+                && (t.text == "#"
+                    || (t.tok == Tok::Word
+                        && matches!(
+                            t.text.as_str(),
+                            "fn" | "struct"
+                                | "enum"
+                                | "const"
+                                | "use"
+                                | "graph"
+                                | "timeline"
+                                | "spawn"
+                        )))
+            {
+                return;
+            }
+            self.bump();
+        }
     }
 
     /// Close a block, but stay quiet when the file simply ended.
@@ -1555,4 +1660,98 @@ fn num_of(e: &Expr) -> Option<f32> {
         Expr::Unary { op, rhs, .. } if op == "-" => num_of(rhs).map(|v| -v),
         _ => None,
     }
+}
+
+/// Check every `spawn` against the struct it names.
+///
+/// Sugar is only worth having if it is checked. `spawn Player { speeed: 1.0 }`
+/// must fail exactly like `Player { speeed: 1.0 }` would — otherwise the short form
+/// becomes the place typos hide.
+///
+/// When the struct is not in this file we say nothing: it may live in another one,
+/// and a wrong guess is worse than a missed warning.
+fn check_spawns(file: &File) -> Vec<Diagnostic> {
+    let structs: Vec<&StructDecl> = file.structs().collect();
+    let mut out = Vec::new();
+
+    for spawn in file.spawns() {
+        let Some(def) = structs.iter().find(|s| s.name == spawn.part) else {
+            continue;
+        };
+        let names: Vec<&str> = def.fields.iter().map(|f| f.name.as_str()).collect();
+        let list = || {
+            if names.is_empty() {
+                format!("`{}` has no fields", def.name)
+            } else {
+                format!("`{}` has: {}", def.name, names.join(", "))
+            }
+        };
+
+        // `at (x, y)` needs somewhere to land.
+        if let Some(at) = &spawn.at {
+            if !names.contains(&"pos") {
+                let span = at.span();
+                out.push(
+                    Diagnostic::error(
+                        "",
+                        span.line,
+                        span.col,
+                        span.len,
+                        format!("`at` wants a `pos` field, and `{}` has none", def.name),
+                    )
+                    .hint(list()),
+                );
+            }
+        }
+
+        let mut seen: Vec<String> = Vec::new();
+        for (name, value) in all_set_fields(spawn) {
+            let span = value.span();
+            if name == "pos" && spawn.at.is_some() && !names.contains(&"pos") {
+                continue; // already reported above, once
+            }
+            if seen.contains(&name) {
+                out.push(
+                    Diagnostic::error(
+                        "",
+                        span.line,
+                        span.col,
+                        span.len,
+                        format!("`{name}` is set twice"),
+                    )
+                    .hint("a struct field can hold one value; keep the last one"),
+                );
+                continue;
+            }
+            if !names.contains(&name.as_str()) {
+                let near = closest(&name, names.iter().copied());
+                let mut d = Diagnostic::error(
+                    "",
+                    span.line,
+                    span.col,
+                    span.len,
+                    format!("`{}` has no field `{name}`", def.name),
+                )
+                .hint(list());
+                if let Some(n) = near {
+                    d = d.hint(format!("did you mean `{n}`?"));
+                }
+                out.push(d);
+            }
+            seen.push(name);
+        }
+    }
+    out
+}
+
+/// The fields a spawn sets, `at` included under the name `pos`.
+fn all_set_fields(spawn: &SpawnDecl) -> Vec<(String, &Expr)> {
+    let mut out = Vec::new();
+    if let Some(at) = &spawn.at {
+        out.push(("pos".to_string(), at));
+    }
+    for (name, value) in &spawn.fields {
+        out.push((name.clone(), value));
+    }
+    out
 }

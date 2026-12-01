@@ -39,6 +39,7 @@ pub enum Item {
     Enum(EnumDecl),
     Fn(FnDecl),
     Const(ConstDecl),
+    Spawn(SpawnDecl),
     Graph(GraphDecl),
     Timeline(TimelineDecl),
 }
@@ -51,6 +52,7 @@ impl Item {
             Item::Enum(i) => i.span,
             Item::Fn(i) => i.span,
             Item::Const(i) => i.span,
+            Item::Spawn(i) => i.span,
             Item::Graph(i) => i.span,
             Item::Timeline(i) => i.span,
         }
@@ -158,6 +160,74 @@ pub struct ConstDecl {
     pub value: Expr,
     pub attrs: Vec<Attr>,
     pub span: Span,
+}
+
+/// `spawn Player at (100.0, 100.0) { speed: 220.0, player: true }`
+///
+/// Sugar, and only sugar: it says "put one of these in the world", which in plain
+/// Rust means a `const` with a struct literal and a separate line to place it.
+/// The fields are the same fields, checked against the same struct — the sugar
+/// does not get to hide a typo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpawnDecl {
+    /// The `#[part]` struct being placed.
+    pub part: String,
+    /// `at (x, y)` — becomes the `pos` field. `None` means "wherever the struct's
+    /// own default puts it", which is what a const would have done.
+    pub at: Option<Expr>,
+    pub fields: Vec<(String, Expr)>,
+    pub span: Span,
+}
+
+impl SpawnDecl {
+    /// The name this spawn gets when a backend needs one: `Player` → `PLAYER`,
+    /// and `PlayerCape` → `PLAYER_CAPE`.
+    pub fn const_name(&self) -> String {
+        let mut out = String::new();
+        for (i, c) in self.part.chars().enumerate() {
+            if c.is_uppercase() && i > 0 {
+                out.push('_');
+            }
+            out.extend(c.to_uppercase());
+        }
+        out
+    }
+
+    /// Every field this spawn sets, `at` included — the shape a backend iterates.
+    pub fn all_fields(&self) -> Vec<(String, &Expr)> {
+        let mut out = Vec::new();
+        if let Some(at) = &self.at {
+            out.push(("pos".to_string(), at));
+        }
+        for (name, value) in &self.fields {
+            out.push((name.clone(), value));
+        }
+        out
+    }
+}
+
+/// Put a spawn back into source form, for the editor and the formatter.
+pub fn render_spawn(s: &SpawnDecl) -> String {
+    let mut out = format!("spawn {}", s.part);
+    if let Some(at) = &s.at {
+        out.push_str(" at ");
+        at.write(&mut out);
+    }
+    if !s.fields.is_empty() {
+        out.push_str(" {");
+        for (i, (name, value)) in s.fields.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let _ = write!(out, " {name}: ");
+            value.write(&mut out);
+        }
+        out.push_str(" }");
+    } else if s.at.is_none() {
+        // `spawn Player;` is legal and means "one, exactly like the struct says".
+    }
+    out.push(';');
+    out
 }
 
 // ============================================================
@@ -707,6 +777,13 @@ impl File {
     /// The `#![scene(…)]` attribute, if the file declares one.
     pub fn scene(&self) -> Option<&Attr> {
         self.attrs.iter().find(|a| a.name == "scene")
+    }
+
+    pub fn spawns(&self) -> impl Iterator<Item = &SpawnDecl> {
+        self.items.iter().filter_map(|i| match i {
+            Item::Spawn(s) => Some(s),
+            _ => None,
+        })
     }
 
     pub fn graphs(&self) -> impl Iterator<Item = &GraphDecl> {

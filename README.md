@@ -27,12 +27,23 @@ struct Player {
     player: bool,
 }
 
-const PLAYER: Player = Player {
-    pos: (120.0, 120.0),
+#[part]
+struct Coin {
+    pos: Vec2,
+    body: Square,
+    edible: bool,
+}
+
+spawn Player at (120.0, 120.0) {
     speed: 220.0,
     fall: 900.0,
     body: Square { w: 32.0, h: 32.0, color: "#17A34A" },
     player: true,
+};
+
+spawn Coin at (400.0, 200.0) {
+    body: Square { w: 16.0, h: 16.0, color: "#FFD34D" },
+    edible: true,
 };
 
 #[rule("Jump")]
@@ -83,6 +94,7 @@ So the language now gives things up instead of renaming them.
 | `struct`, `enum`, `const`, `fn`, `let`, `if`, `match`, `for`, `while` | these are how you say anything at all |
 | `Query<&mut Transform>`, `Res<Time>`, `Commands` | Bevy is the default target, not a translation of it |
 | `#[part]`, `#[rule("Steer")]`, `#![scene(…)]` | how Kiwi says what Rust needs a macro for |
+| `spawn Player at (…) { … };` | the one piece of sugar: placing a thing is the most common line in a game |
 | `println!`, `vec!`, method chains, closures, `?` | so you can write ordinary Rust, not only engine code |
 
 Full spec: [`docs/LANG.md`](docs/LANG.md).
