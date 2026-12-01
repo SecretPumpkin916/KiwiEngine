@@ -12,7 +12,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 authors = ["Kiwi contributors"]
-rust-version = "1.80"
+rust-version = "1.97.1"
 
 [workspace.lints.clippy]
 # A Bevy system takes one parameter per piece of world state and one filter type

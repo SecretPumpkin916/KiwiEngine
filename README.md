@@ -54,7 +54,8 @@ is copied into the generated code verbatim.
 
 ## Install
 
-Requires Rust 1.80+ (install via [rustup](https://rustup.rs)).
+Requires Rust 1.97.1+ — that is Bevy 0.20's own minimum, not our choice.
+Install via [rustup](https://rustup.rs).
 
 ```bash
 git clone <this-repo> kiwi
