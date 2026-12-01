@@ -131,9 +131,14 @@ name = "{name}"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 kiwi-core = {{ path = "../../crates/kiwi-core" }}
+
+[lints]
+workspace = true
 "#
     );
     fs::write(dir.join("Cargo.toml"), manifest).expect("write Cargo.toml");

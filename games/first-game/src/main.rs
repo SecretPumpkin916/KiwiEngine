@@ -3,23 +3,93 @@
 use kiwi_core::prelude::*;
 
 fn main() {
-    let game = Kiwi::new("First Level").size(960.0, 540.0)
-        .thing(Thing::new("Player").at(120.0, 120.0).moves(220.0).falls(900.0).square(32.0, 32.0, Color::srgb(0.090, 0.639, 0.290)).player())
-        .thing(Thing::new("Ground").at(0.0, 470.0).square(960.0, 40.0, Color::srgb(0.847, 0.871, 0.941)).ground())
-        .thing(Thing::new("Ledge").at(300.0, 360.0).square(220.0, 24.0, Color::srgb(0.788, 0.824, 0.910)).ground())
-        .thing(Thing::new("Coin").at(520.0, 300.0).square(18.0, 18.0, Color::srgb(1.000, 0.788, 0.235)).spins().edible())
-        .thing(Thing::new("Coin2").at(660.0, 300.0).square(18.0, 18.0, Color::srgb(1.000, 0.788, 0.235)).spins().edible())
-        .thing(Thing::new("Label").at(24.0, 24.0).text("A / D move - space jumps"))
+    let game = Kiwi::new("First Level")
+        .size(960.0, 540.0)
+        .thing(
+            Thing::new("Player")
+                .at(120.0, 120.0)
+                .moves(220.0)
+                .falls(900.0)
+                .square(32.0, 32.0, Color::srgb(0.090, 0.639, 0.290))
+                .player(),
+        )
+        .thing(
+            Thing::new("Ground")
+                .at(0.0, 470.0)
+                .square(960.0, 40.0, Color::srgb(0.847, 0.871, 0.941))
+                .ground(),
+        )
+        .thing(
+            Thing::new("Ledge")
+                .at(300.0, 360.0)
+                .square(220.0, 24.0, Color::srgb(0.788, 0.824, 0.910))
+                .ground(),
+        )
+        .thing(
+            Thing::new("Coin")
+                .at(520.0, 300.0)
+                .square(18.0, 18.0, Color::srgb(1.000, 0.788, 0.235))
+                .spins()
+                .edible(),
+        )
+        .thing(
+            Thing::new("Coin2")
+                .at(660.0, 300.0)
+                .square(18.0, 18.0, Color::srgb(1.000, 0.788, 0.235))
+                .spins()
+                .edible(),
+        )
+        .thing(
+            Thing::new("Label")
+                .at(24.0, 24.0)
+                .text("A / D move - space jumps"),
+        )
         .rules(vec![
-            RuleRow::new("Steer", When::Hold(Key::Left), vec![Do::SetSpeed("Player", -220.0)]),
-            RuleRow::new("Steer", When::Hold(Key::Right), vec![Do::SetSpeed("Player", 220.0)]),
+            RuleRow::new(
+                "Steer",
+                When::Hold(Key::Left),
+                vec![Do::SetSpeed("Player", -220.0)],
+            ),
+            RuleRow::new(
+                "Steer",
+                When::Hold(Key::Right),
+                vec![Do::SetSpeed("Player", 220.0)],
+            ),
             RuleRow::new("Steer", When::Idle, vec![Do::SetSpeed("Player", 0.0)]),
-            RuleRow::new("Eat coin", When::Hits("Player", "Coin"), vec![Do::Vanish("Coin"), Do::AddScore(1), Do::Say("+1")]),
-            RuleRow::new("Eat coin", When::Hits("Player", "Coin2"), vec![Do::Vanish("Coin2"), Do::AddScore(1), Do::Say("+1")]),
-            RuleRow::new("Fall out", When::Offscreen("Player"), vec![Do::Respawn("Player", 120.0, 120.0), Do::Say("oops, again")]),
-            RuleRow::new("Jump", When::And(Box::new(When::Press(Key::Space)), Box::new(When::Grounded("Player"))), vec![Do::Jump("Player", 560.0)]),
-            RuleRow::new("Level 1", When::And(Box::new(When::InTime(0.00, 6.00)), Box::new(When::And(Box::new(When::Press(Key::Space)), Box::new(When::Grounded("Player"))))), vec![Do::Jump("Player", 560.0)]),
-        ])
-        ;
+            RuleRow::new(
+                "Eat coin",
+                When::Hits("Player", "Coin"),
+                vec![Do::Vanish("Coin"), Do::AddScore(1), Do::Say("+1")],
+            ),
+            RuleRow::new(
+                "Eat coin",
+                When::Hits("Player", "Coin2"),
+                vec![Do::Vanish("Coin2"), Do::AddScore(1), Do::Say("+1")],
+            ),
+            RuleRow::new(
+                "Fall out",
+                When::Offscreen("Player"),
+                vec![Do::Respawn("Player", 120.0, 120.0), Do::Say("oops, again")],
+            ),
+            RuleRow::new(
+                "Jump",
+                When::And(
+                    Box::new(When::Press(Key::Space)),
+                    Box::new(When::Grounded("Player")),
+                ),
+                vec![Do::Jump("Player", 560.0)],
+            ),
+            RuleRow::new(
+                "Level 1",
+                When::And(
+                    Box::new(When::InTime(0.00, 6.00)),
+                    Box::new(When::And(
+                        Box::new(When::Press(Key::Space)),
+                        Box::new(When::Grounded("Player")),
+                    )),
+                ),
+                vec![Do::Jump("Player", 560.0)],
+            ),
+        ]);
     game.run();
 }
