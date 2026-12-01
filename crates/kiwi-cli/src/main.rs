@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! kiwi new   <name> [--lang en|zh]   create a game
-//! kiwi build [name]                  compile .kiwi/.kiwiwarp/.kiwistar to Rust
+//! kiwi build [name] [--target T]     compile to bevy | html | json
+//! kiwi check [name]                  compile and print diagnostics only
 //! kiwi run   [name]                  build + run
 //! kiwi list                          what games exist
 //! kiwi editor                        open the editor
@@ -16,11 +17,12 @@
 
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Write},
-    net::TcpListener,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+
+mod server;
 
 const PORT: u16 = 4270;
 
@@ -29,17 +31,29 @@ fn main() {
     let cmd = args.first().map(String::as_str).unwrap_or("help");
     let rest = args.get(1).cloned();
 
-    // `--lang` can appear anywhere after the verb.
+    // `--lang` and `--target` may appear anywhere after the verb.
     let mut lang = "en";
+    let mut target = kiwi_script::Target::Bevy;
     let mut positional: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
-        if args[i] == "--lang" {
-            if let Some(v) = args.get(i + 1) {
-                lang = Box::leak(v.clone().into_boxed_str());
+        match args[i].as_str() {
+            "--lang" => {
+                if let Some(v) = args.get(i + 1) {
+                    lang = Box::leak(v.clone().into_boxed_str());
+                }
+                i += 2;
+                continue;
             }
-            i += 2;
-            continue;
+            "--target" | "-t" => {
+                match args.get(i + 1).and_then(|v| kiwi_script::Target::parse(v)) {
+                    Some(t) => target = t,
+                    None => fail("--target must be bevy, html or json"),
+                }
+                i += 2;
+                continue;
+            }
+            _ => {}
         }
         positional.push(args[i].clone());
         i += 1;
@@ -59,7 +73,8 @@ fn main() {
             None => fail("usage: kiwi new <name> [--lang en|zh]"),
         },
         "run" => run_game(&root, rest.as_deref()),
-        "build" => build_game(&root, rest.as_deref()),
+        "build" => build_game(&root, rest.as_deref(), target),
+        "check" => check_game(&root, rest.as_deref()),
         "list" => list_games(&root),
         "editor" => editor(&root),
         "doctor" => doctor(&root),
@@ -80,12 +95,18 @@ fn help() {
 
   usage
     kiwi new   <name> [--lang en|zh]   create a game under games/
-    kiwi build [name]                  compile .kiwi / .kiwiwarp / .kiwistar to Rust
+    kiwi build [name] [--target T]     compile to bevy | html | json
+    kiwi check [name]                  compile, print diagnostics, write nothing
     kiwi run   [name]                  compile, then run
     kiwi list                          list games
-    kiwi editor                        open the editor (VSCode-shaped, 18px radii)
+    kiwi editor                        serve the editor (VSCode-shaped, 18px radii)
     kiwi doctor                        check the environment
     kiwi help                          this message
+
+  targets
+    bevy   Rust for kiwi-core (Bevy)      -> games/<name>/src/main.rs
+    html   one self-contained web page    -> games/<name>/dist/game.html
+    json   the syntax tree, for your own tools -> games/<name>/dist/game.json
 
   scripts are English by default; --lang zh scaffolds Chinese keywords.
   both compile to exactly the same rules.
@@ -117,13 +138,23 @@ fn find_root() -> Option<PathBuf> {
 // ============================================================
 
 fn new_game(root: &Path, name: &str, lang: &str) {
+    match scaffold(root, name, lang) {
+        Ok(()) => {}
+        Err(e) => fail(&e),
+    }
+    build_one(root, name, kiwi_script::Target::Bevy);
+    println!("+ created games/{name} ({lang})");
+    println!("  edit scripts/*.kiwi, then `kiwi run {name}`");
+}
+
+/// Create a game on disk. Shared by `kiwi new` and the editor's POST /api/new,
+/// so the two can never disagree about what a project looks like.
+pub fn scaffold(root: &Path, name: &str, lang: &str) -> Result<(), String> {
     let dir = root.join("games").join(name);
     if dir.exists() {
-        fail(&format!("games/{name} already exists"));
+        return Err(format!("games/{name} already exists"));
     }
-    if let Err(e) = fs::create_dir_all(dir.join("src")) {
-        fail(&format!("cannot create directory: {e}"));
-    }
+    fs::create_dir_all(dir.join("src")).map_err(|e| format!("cannot create directory: {e}"))?;
 
     let manifest = format!(
         r#"[package]
@@ -141,9 +172,9 @@ kiwi-core = {{ path = "../../crates/kiwi-core" }}
 workspace = true
 "#
     );
-    fs::write(dir.join("Cargo.toml"), manifest).expect("write Cargo.toml");
+    fs::write(dir.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
 
-    let _ = fs::create_dir_all(dir.join("scripts"));
+    fs::create_dir_all(dir.join("scripts")).map_err(|e| e.to_string())?;
     let (scene_file, rules_file, scene_body, rules_body) = if lang == "zh" {
         ("场景.kiwi", "规则.kiwi", STARTER_SCENE_ZH, STARTER_RULES_ZH)
     } else {
@@ -158,10 +189,10 @@ workspace = true
         dir.join("scripts").join(scene_file),
         scene_body.replace("{name}", name),
     )
-    .expect("write scene");
-    fs::write(dir.join("scripts").join(rules_file), rules_body).expect("write rules");
+    .map_err(|e| e.to_string())?;
+    fs::write(dir.join("scripts").join(rules_file), rules_body).map_err(|e| e.to_string())?;
 
-    // Add to the workspace members list.
+    // Add to the workspace members list so `cargo build` sees it.
     let ws = root.join("Cargo.toml");
     if let Ok(text) = fs::read_to_string(&ws) {
         let need = format!("\"games/{name}\"");
@@ -178,12 +209,7 @@ workspace = true
             }
         }
     }
-
-    // Compile once so src/main.rs is there to read.
-    build_one(root, name);
-
-    println!("+ created games/{name} ({lang})");
-    println!("  edit scripts/*.kiwi, then `kiwi run {name}`");
+    Ok(())
 }
 
 const STARTER_SCENE_EN: &str = r#"// scene.kiwi -- only things live here
@@ -248,7 +274,7 @@ const STARTER_RULES_ZH: &str = r#"// 规则.kiwi —— 当什么成立 → 就�
 // kiwi run
 // ============================================================
 
-fn games(root: &Path) -> Vec<String> {
+pub fn games(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(rd) = fs::read_dir(root.join("games")) {
         for e in rd.flatten() {
@@ -295,7 +321,7 @@ fn run_game(root: &Path, name: Option<&str>) {
     let Some(target) = pick_game(root, name) else {
         return;
     };
-    if !build_one(root, &target) {
+    if build_one(root, &target, kiwi_script::Target::Bevy) == BuildOutcome::Failed {
         return;
     }
 
@@ -316,7 +342,7 @@ fn run_game(root: &Path, name: Option<&str>) {
 // kiwi build
 // ============================================================
 
-fn build_game(root: &Path, name: Option<&str>) {
+fn build_game(root: &Path, name: Option<&str>, target: kiwi_script::Target) {
     let targets: Vec<String> = match name {
         Some(n) => vec![n.to_string()],
         None => games(root),
@@ -325,101 +351,139 @@ fn build_game(root: &Path, name: Option<&str>) {
         eprintln!("no games yet. try `kiwi new hello`");
         return;
     }
+    let mut all_ok = true;
     for t in targets {
-        build_one(root, &t);
+        all_ok &= build_one(root, &t, target) != BuildOutcome::Failed;
+    }
+    if !all_ok {
+        std::process::exit(1);
     }
 }
 
-/// Compile everything under `games/<name>/scripts` into `games/<name>/src/main.rs`.
-fn build_one(root: &Path, name: &str) -> bool {
-    use kiwi_script::{read_script, read_star, read_warp, Project};
+/// `kiwi check`: the diagnostics, without touching any output file.
+fn check_game(root: &Path, name: Option<&str>) {
+    let files = match name {
+        Some(n) => vec![n.to_string()],
+        None => games(root),
+    };
+    let mut bad = 0;
+    for game in files {
+        let (build, _) = compile_game(root, &game, kiwi_script::Target::Bevy);
+        let (errors, warnings) = count(&build);
+        if errors == 0 && warnings == 0 {
+            println!("+ {game}: clean");
+        } else {
+            report(&game, &build);
+        }
+        bad += errors;
+    }
+    if bad > 0 {
+        std::process::exit(1);
+    }
+}
 
+#[derive(PartialEq)]
+enum BuildOutcome {
+    Ok,
+    Warnings,
+    Failed,
+}
+
+/// Read one game's scripts and compile them. Never panics on bad input: a broken
+/// script produces diagnostics, which is the whole point of a compiler.
+fn compile_game(
+    root: &Path,
+    name: &str,
+    target: kiwi_script::Target,
+) -> (kiwi_script::Build, PathBuf) {
     let dir = root.join("games").join(name);
     let scripts = dir.join("scripts");
-    if !scripts.exists() {
-        println!("- games/{name} has no scripts/, skipping");
-        return true;
-    }
+    let mut files: Vec<(String, String)> = Vec::new();
 
-    // .kiwi first (scene), then .kiwiwarp (graphs), then .kiwistar (timelines
-    // that reference those graphs).
-    let order = ["kiwi", "kiwiwarp", "kiwistar"];
-    let mut files: Vec<PathBuf> = match fs::read_dir(&scripts) {
-        Ok(rd) => rd
+    if scripts.is_dir() {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(&scripts)
+            .into_iter()
+            .flatten()
             .flatten()
             .map(|e| e.path())
             .filter(|p| p.is_file())
-            .collect(),
-        Err(e) => {
-            eprintln!("x cannot read scripts/: {e}");
-            return false;
-        }
-    };
-    files.sort_by_key(|p| {
-        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
-        (
-            order.iter().position(|o| *o == ext).unwrap_or(99),
-            p.file_name().map(|n| n.to_owned()),
-        )
-    });
-
-    if files.is_empty() {
-        println!("- games/{name}/scripts is empty");
-        return true;
-    }
-
-    let mut project = Project::default();
-    let mut counts = (0, 0, 0);
-
-    for f in &files {
-        let source = match fs::read_to_string(f) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("x cannot read {}: {e}", f.display());
-                return false;
+            .collect();
+        paths.sort();
+        for p in paths {
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(ext, "kiwi" | "kiwiwarp" | "kiwistar") {
+                continue;
             }
-        };
-        let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("");
-        let parsed = match ext {
-            "kiwi" => {
-                counts.0 += 1;
-                read_script(&source, &mut project)
+            match fs::read_to_string(&p) {
+                Ok(src) => {
+                    let rel = format!(
+                        "games/{name}/scripts/{}",
+                        p.file_name().and_then(|s| s.to_str()).unwrap_or("?")
+                    );
+                    files.push((rel, src));
+                }
+                Err(e) => eprintln!("x cannot read {}: {e}", p.display()),
             }
-            "kiwiwarp" => {
-                counts.1 += 1;
-                read_warp(&source, &mut project)
-            }
-            "kiwistar" => {
-                counts.2 += 1;
-                read_star(&source, &mut project)
-            }
-            _ => continue,
-        };
-        if let Err(e) = parsed {
-            let file = f.file_name().and_then(|s| s.to_str()).unwrap_or("?");
-            eprintln!("x {file}\n  {e}");
-            return false;
         }
     }
 
-    let rust = project.generate();
-    let out = dir.join("src/main.rs");
+    let build = kiwi_script::compile(&files, target);
+    (build, dir)
+}
+
+fn count(build: &kiwi_script::Build) -> (usize, usize) {
+    let errors = build.diagnostics.iter().filter(|d| d.is_error()).count();
+    let warnings = build.diagnostics.len() - errors;
+    (errors, warnings)
+}
+
+fn report(game: &str, build: &kiwi_script::Build) {
+    for d in &build.diagnostics {
+        let kind = if d.is_error() { "error" } else { "warning" };
+        let file = d
+            .file
+            .strip_prefix(&format!("games/{game}/"))
+            .unwrap_or(&d.file);
+        println!("{game}: {file}:{}:{}: {kind}: {}", d.line, d.col, d.message);
+        if let Some(hint) = &d.hint {
+            println!("    hint: {hint}");
+        }
+    }
+}
+
+/// Compile one game and write the target file. Returns whether it was clean.
+fn build_one(root: &Path, name: &str, target: kiwi_script::Target) -> BuildOutcome {
+    let (build, dir) = compile_game(root, name, target);
+    let (errors, warnings) = count(&build);
+
+    if errors > 0 || warnings > 0 {
+        report(name, &build);
+    }
+    if errors > 0 {
+        println!("x {name}: {errors} error(s), nothing written");
+        return BuildOutcome::Failed;
+    }
+
+    let out = dir.join(target.file_name());
     if let Some(parent) = out.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if let Err(e) = fs::write(&out, &rust) {
+    if let Err(e) = fs::write(&out, &build.code) {
         eprintln!("x cannot write {}: {e}", out.display());
-        return false;
+        return BuildOutcome::Failed;
     }
 
+    let rel = format!("games/{name}/{}", target.file_name());
     println!(
-        "+ {name}: {} scripts / {} graphs / {} timelines -> src/main.rs ({} lines)",
-        counts.0,
-        counts.1,
-        counts.2,
-        rust.lines().count()
+        "+ {name} -> {rel} ({} lines, {})",
+        build.code.lines().count(),
+        target.name()
     );
-    true
+    if warnings > 0 {
+        BuildOutcome::Warnings
+    } else {
+        BuildOutcome::Ok
+    }
 }
 
 fn list_games(root: &Path) {
@@ -435,90 +499,14 @@ fn list_games(root: &Path) {
 }
 
 // ============================================================
-// kiwi editor -- a tiny local server that hosts design/editor.html
+// kiwi editor
 // ============================================================
 
 fn editor(root: &Path) {
-    let page = root.join("design/editor.html");
-    if !page.exists() {
+    if !root.join("design/editor.html").exists() {
         fail("design/editor.html is missing");
     }
-
-    let addr = format!("127.0.0.1:{PORT}");
-    let listener = match TcpListener::bind(&addr) {
-        Ok(l) => l,
-        Err(e) => fail(&format!("port {PORT} is busy: {e}")),
-    };
-
-    let url = format!("http://{addr}");
-    println!("+ editor at {url}");
-    println!("  ctrl-c to stop");
-
-    // Open a browser; every platform, ignore failures.
-    let _ = if cfg!(target_os = "macos") {
-        Command::new("open").arg(&url).spawn()
-    } else if cfg!(target_os = "windows") {
-        Command::new("cmd").args(["/C", "start", &url]).spawn()
-    } else {
-        Command::new("xdg-open").arg(&url).spawn()
-    };
-
-    let root_owned = root.to_path_buf();
-    for stream in listener.incoming() {
-        let Ok(mut stream) = stream else { continue };
-        let reader = BufReader::new(match stream.try_clone() {
-            Ok(s) => s,
-            Err(_) => continue,
-        });
-
-        // Only the request line matters.
-        let mut first = String::new();
-        if let Some(Ok(line)) = reader.lines().next() {
-            first = line;
-        }
-
-        let path = first.split_whitespace().nth(1).unwrap_or("/");
-        let (body, ctype, code) = route(&root_owned, path);
-
-        let resp = format!(
-            "HTTP/1.1 {code}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        let _ = stream.write_all(resp.as_bytes());
-        let _ = stream.write_all(&body);
-        let _ = stream.flush();
-    }
-}
-
-fn route(root: &Path, path: &str) -> (Vec<u8>, &'static str, &'static str) {
-    let path = path.split('?').next().unwrap_or("/");
-    let file = match path {
-        "/" | "/index.html" => root.join("design/editor.html"),
-        p if p.starts_with("/design/") => root.join(p.trim_start_matches('/')),
-        _ => {
-            return (
-                b"404 -- nothing here".to_vec(),
-                "text/plain; charset=utf-8",
-                "404 Not Found",
-            )
-        }
-    };
-
-    match fs::read(&file) {
-        Ok(bytes) => {
-            let ctype = if file.extension().and_then(|e| e.to_str()) == Some("css") {
-                "text/css; charset=utf-8"
-            } else {
-                "text/html; charset=utf-8"
-            };
-            (bytes, ctype, "200 OK")
-        }
-        Err(_) => (
-            b"404".to_vec(),
-            "text/plain; charset=utf-8",
-            "404 Not Found",
-        ),
-    }
+    server::serve(root.to_path_buf(), &format!("127.0.0.1:{PORT}"));
 }
 
 // ============================================================

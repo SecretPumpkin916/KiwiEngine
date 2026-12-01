@@ -8,3 +8,6 @@
 
 # Generated from .kiwi sources by `kiwi build`; never commit it.
 games/*/src/main.rs
+
+# build output for the html/json targets
+games/*/dist/

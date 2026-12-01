@@ -21,6 +21,15 @@ run = "cargo run -q -p kiwi-cli -- run $1"
 description = "Type-check the whole workspace, no binary (fast)"
 run = "cargo check --workspace"
 
+[tasks.verify]
+description = "Compile every script and print diagnostics"
+run = "cargo run -q -p kiwi-cli -- check"
+
+[tasks.web]
+description = "Build the browser target and open it"
+run = "cargo run -q -p kiwi-cli -- build first-game --target html"
+
+
 [tasks.test]
 description = "Run the test suite (includes the lexicon round-trip)"
 run = "cargo test --workspace"

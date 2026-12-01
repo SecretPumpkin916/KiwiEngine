@@ -41,10 +41,27 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
-      - name: Generated Rust compiles
+      - name: Every target builds
         run: |
-          cargo run -q -p kiwi-cli -- build first-game
+          cargo run -q -p kiwi-cli -- check first-game
+          cargo run -q -p kiwi-cli -- build first-game --target bevy
+          cargo run -q -p kiwi-cli -- build first-game --target html
+          cargo run -q -p kiwi-cli -- build first-game --target json
           cargo check -p first-game
+
+      - name: Generated page is valid JavaScript
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re, subprocess
+          html = pathlib.Path("games/first-game/dist/game.html").read_text()
+          blocks = re.findall(r"<script>(.*?)</script>", html, re.S)
+          for i, block in enumerate(blocks):
+              pathlib.Path(f"/tmp/block{i}.js").write_text(block)
+              subprocess.run(["node", "--check", f"/tmp/block{i}.js"], check=True)
+          data = pathlib.Path("games/first-game/dist/game.json").read_text()
+          json.loads(data)
+          print("html and json targets are well formed")
+          PY
 
   go:
     name: go watcher

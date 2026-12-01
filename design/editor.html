@@ -1,1161 +1,928 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kiwi · editor</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kiwi — editor</title>
 <style>
   :root{
-    --r: 18px;            /* 全局圆角：18px，不是胶囊 */
-    --r-sm: 12px;
-    --r-xs: 9px;
-
-    --bg: #EDF2EE;
-    --card: #FFFFFF;
-    --panel: #F4F8F5;
-    --line: #E1E9E3;
-    --line-soft: #EDF2EE;
-
-    --ink: #16241B;
-    --ink2: #55665B;
-    --ink3: #8A9A8F;
-
-    /* Kiwi 主题色：绿 */
-    --green: #17A34A;
-    --green-2: #35C46B;
-    --green-soft: #E4F7EB;
-    --green-deep: #0E7A38;
-    --leaf: #7BC96F;
-
-    --amber: #D08A1E;
-    --red: #DD5F5E;
-    --red-soft: #FDECEB;
-    --purple: #7C6CF0;
-    --purple-soft: #EFEDFD;
-
-    --shadow: 0 1px 2px rgba(20,40,28,.05), 0 10px 30px rgba(20,40,28,.06);
-    --mono: "SF Mono", "JetBrains Mono", "Menlo", "Consolas", monospace;
-    --ui: -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    --bg:#f7f9fc; --panel:#ffffff; --panel-2:#f1f4f9; --line:#e3e8f0; --line-2:#d6dde9;
+    --ink:#16202b; --ink-2:#55637a; --ink-3:#8b97a8;
+    --green:#17a34a; --green-d:#0f7a37; --green-t:#e8f7ee;
+    --blue:#3b6fe0; --amber:#b7791f; --red:#d64545;
+    --r:18px; --r-sm:10px;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   }
-  *{ box-sizing:border-box; margin:0; padding:0; }
-  html,body{ height:100%; }
-  body{ background:var(--bg); font-family:var(--ui); color:var(--ink); font-size:13px; -webkit-font-smoothing:antialiased; overflow:hidden; }
-  button{ font-family:inherit; font-size:inherit; border:0; background:none; cursor:pointer; color:inherit; }
-  ::-webkit-scrollbar{ width:9px; height:9px; }
-  ::-webkit-scrollbar-thumb{ background:#CBD9CF; border-radius:9px; border:2px solid transparent; background-clip:padding-box; }
-  ::-webkit-scrollbar-track{ background:transparent; }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 var(--sans);
+    display:grid;grid-template-rows:46px 1fr 22px;height:100vh;overflow:hidden;
+  }
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 
-  .app{ height:100vh; display:grid; grid-template-rows:46px 1fr 30px; gap:10px; padding:10px; }
+  /* ---------- title bar ---------- */
+  .title{display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--panel);
+    border-bottom:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:8px;font-weight:650;letter-spacing:-.01em}
+  .brand svg{display:block}
+  .brand small{font-weight:500;color:var(--ink-3);font-size:11px;letter-spacing:.02em}
+  .grow{flex:1}
+  .btn{border:1px solid var(--line-2);background:var(--panel);border-radius:var(--r-sm);
+    padding:6px 12px;transition:.14s}
+  .btn:hover{border-color:var(--green);background:var(--green-t)}
+  .btn.primary{background:var(--green);border-color:var(--green);color:#fff;font-weight:600}
+  .btn.primary:hover{background:var(--green-d);border-color:var(--green-d)}
+  .btn:disabled{opacity:.45;cursor:default}
+  .seg{display:flex;border:1px solid var(--line-2);border-radius:var(--r-sm);overflow:hidden}
+  .seg button{padding:6px 10px;color:var(--ink-2);font-size:12px}
+  .seg button.on{background:var(--green-t);color:var(--green-d);font-weight:600}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ink-3)}
+  .dot.dirty{background:var(--amber)}
 
-  /* ================= 标题栏 ================= */
-  .titlebar{ background:var(--card); border-radius:var(--r); box-shadow:var(--shadow); border:1px solid var(--line-soft); display:flex; align-items:center; padding:0 8px 0 16px; gap:13px; }
-  .dots{ display:flex; gap:7px; }
-  .dots i{ width:11px; height:11px; border-radius:50%; display:block; }
-  .dots i:nth-child(1){ background:#F0A3A1; }
-  .dots i:nth-child(2){ background:#F2CD8D; }
-  .dots i:nth-child(3){ background:#A9D9B5; }
-  .brand{ display:flex; align-items:center; gap:9px; font-weight:700; letter-spacing:.2px; }
-  .brand .cat{ width:26px; height:26px; display:block; }
-  .brand small{ font-weight:500; color:var(--ink3); font-size:11px; letter-spacing:0; }
-  .sep{ width:1px; height:18px; background:var(--line); }
-  .crumb{ color:var(--ink2); font-size:12px; display:flex; align-items:center; gap:6px; }
-  .crumb b{ color:var(--ink); font-weight:600; }
-  .spacer{ flex:1; }
-  .btn-run{ background:linear-gradient(180deg,var(--green-2),var(--green)); color:#fff; font-weight:700; font-size:12.5px; height:30px; padding:0 16px; border-radius:10px; display:flex; align-items:center; gap:7px; box-shadow:0 2px 8px rgba(23,163,74,.3); transition:transform .12s, filter .12s, box-shadow .12s; }
-  .btn-run:hover{ filter:brightness(1.05); box-shadow:0 4px 14px rgba(23,163,74,.38); }
-  .btn-run:active{ transform:translateY(1px) scale(.985); }
-  .btn-run.stop{ background:linear-gradient(180deg,#EC7473,#DD5F5E); box-shadow:0 2px 8px rgba(221,95,94,.3); }
+  /* ---------- shell ---------- */
+  .shell{display:grid;grid-template-columns:52px 236px 1fr;min-height:0}
+  .rail{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;
+    align-items:center;gap:4px;padding:8px 0}
+  .rail button{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;color:var(--ink-3)}
+  .rail button:hover{background:var(--panel-2);color:var(--ink)}
+  .rail button.on{background:var(--green-t);color:var(--green-d)}
+  .rail svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;
+    stroke-linecap:round;stroke-linejoin:round}
 
-  /* ================= 主体 ================= */
-  .body{ display:grid; grid-template-columns:58px 228px 1fr 272px; gap:10px; min-height:0; }
-  .card{ background:var(--card); border-radius:var(--r); border:1px solid var(--line-soft); box-shadow:var(--shadow); min-height:0; overflow:hidden; }
+  .side{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:10px}
+  .side h4{margin:4px 6px 8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+  .game{margin-bottom:6px}
+  .game > .name{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;font-weight:600}
+  .file{display:flex;align-items:center;gap:7px;padding:5px 8px 5px 20px;border-radius:8px;
+    color:var(--ink-2);cursor:pointer;font-size:12.5px}
+  .file:hover{background:var(--panel-2);color:var(--ink)}
+  .file.on{background:var(--green-t);color:var(--green-d);font-weight:600}
+  .file .badge{font-size:9px;letter-spacing:.04em;text-transform:uppercase;padding:1px 5px;
+    border-radius:5px;background:var(--panel-2);color:var(--ink-3);margin-left:auto}
+  .file.on .badge{background:#fff;color:var(--green-d)}
 
-  .activity{ display:flex; flex-direction:column; align-items:center; gap:6px; padding:10px 0; }
-  .act{ width:38px; height:38px; border-radius:var(--r-sm); display:grid; place-items:center; color:var(--ink3); transition:background .14s, color .14s; }
-  .act:hover{ background:var(--panel); color:var(--ink2); }
-  .act.on{ background:var(--green-soft); color:var(--green); }
-  .act svg{ width:19px; height:19px; }
-  .activity .grow{ flex:1; }
-  .avatar{ width:32px; height:32px; border-radius:50%; overflow:hidden; background:var(--green-soft); display:grid; place-items:center; }
-  .avatar svg{ width:22px; height:22px; }
+  .main{display:grid;grid-template-rows:34px 1fr;min-width:0;min-height:0}
+  .tabs{display:flex;align-items:end;gap:2px;padding:0 8px;background:var(--panel);
+    border-bottom:1px solid var(--line);overflow:auto}
+  .tab{display:flex;align-items:center;gap:8px;padding:7px 12px;border:1px solid transparent;
+    border-bottom:0;border-radius:10px 10px 0 0;color:var(--ink-2);font-size:12.5px;white-space:nowrap}
+  .tab.on{background:var(--bg);border-color:var(--line);color:var(--ink);font-weight:600}
+  .tab .x{color:var(--ink-3);font-size:14px;line-height:1}
+  .tab .x:hover{color:var(--red)}
 
-  /* ================= 资源管理器 ================= */
-  .explorer{ display:flex; flex-direction:column; }
-  .pane-head{ height:40px; display:flex; align-items:center; justify-content:space-between; padding:6px 8px 6px 16px; font-size:11px; font-weight:700; letter-spacing:.8px; color:var(--ink3); text-transform:uppercase; }
-  .pane-head .acts{ display:flex; gap:2px; }
-  .pane-head .acts button{ width:26px; height:26px; border-radius:8px; display:grid; place-items:center; color:var(--ink3); }
-  .pane-head .acts button:hover{ background:var(--panel); color:var(--ink); }
-  .tree{ padding:0 8px 12px; overflow:auto; flex:1; }
-  .row{ display:flex; align-items:center; gap:7px; height:28px; padding:0 8px; border-radius:9px; color:var(--ink2); cursor:pointer; user-select:none; white-space:nowrap; font-size:12.5px; transition:background .12s; }
-  .row:hover{ background:var(--panel); }
-  .row.on{ background:var(--green-soft); color:var(--green-deep); font-weight:600; }
-  .row.folder{ font-weight:600; color:var(--ink); }
-  .row .chev{ width:10px; color:var(--ink3); font-size:9px; }
-  .row .gl{ width:14px; text-align:center; font-size:11px; }
-  .row .tag{ margin-left:auto; font-size:9.5px; padding:1px 6px; border-radius:6px; background:var(--green-soft); color:var(--green-deep); font-weight:700; }
+  .work{display:grid;grid-template-rows:1fr auto;min-height:0;min-width:0}
+  .view{position:relative;min-height:0;overflow:hidden}
+  .view[hidden]{display:none}
 
-  /* ================= 工作台 ================= */
-  .workbench{ display:grid; grid-template-rows:1fr 142px; gap:10px; min-height:0; }
-  .editor-card{ display:flex; flex-direction:column; position:relative; min-height:0; }
+  /* ---------- code view ---------- */
+  .code{position:absolute;inset:0;display:grid;grid-template-columns:52px 1fr;overflow:hidden}
+  .gutter{background:var(--panel);border-right:1px solid var(--line);overflow:hidden;
+    font:12px/20px var(--mono);color:var(--ink-3);padding:14px 0;text-align:right}
+  .gutter div{padding-right:12px;position:relative}
+  .gutter div.err{color:var(--red);font-weight:700}
+  .gutter div.err::after{content:"";position:absolute;right:3px;top:7px;width:5px;height:5px;
+    border-radius:50%;background:var(--red)}
+  .gutter div.warn::after{content:"";position:absolute;right:3px;top:7px;width:5px;height:5px;
+    border-radius:50%;background:var(--amber)}
+  .pane{position:relative;overflow:hidden}
+  .pane pre,.pane textarea{
+    margin:0;padding:14px 18px;font:12.5px/20px var(--mono);border:0;white-space:pre;tab-size:2;
+  }
+  .pane pre{position:absolute;inset:0;pointer-events:none;color:var(--ink);overflow:auto}
+  .pane textarea{
+    position:absolute;inset:0;width:100%;height:100%;resize:none;background:transparent;
+    color:transparent;caret-color:var(--green-d);outline:none;overflow:auto;
+  }
+  .pane textarea::selection{background:rgba(23,163,74,.18)}
+  .k{color:var(--green-d);font-weight:600}
+  .s{color:#a3562a}
+  .n{color:var(--blue)}
+  .c{color:var(--ink-3);font-style:italic}
+  .h{color:#7b5cd6}
 
-  .tabs{ display:flex; align-items:flex-end; gap:6px; padding:8px 10px; border-bottom:1px solid var(--line-soft); flex-shrink:0; }
-  .tab{ display:flex; align-items:center; gap:7px; height:30px; padding:0 12px; border-radius:10px; color:var(--ink2); font-size:12.5px; white-space:nowrap; transition:background .12s, color .12s; }
-  .tab:hover{ background:var(--panel); }
-  .tab.on{ background:var(--green-soft); color:var(--green-deep); font-weight:700; }
-  .tabs .right{ margin-left:auto; display:flex; gap:6px; align-items:center; }
-  .chip{ font-size:10.5px; padding:3px 9px; border-radius:8px; background:var(--panel); color:var(--ink3); font-weight:700; }
-  .chip.g{ background:var(--green-soft); color:var(--green-deep); }
+  /* ---------- canvas views ---------- */
+  .canvas-wrap{position:absolute;inset:0;background:
+    radial-gradient(circle at 1px 1px,#dfe5ee 1px,transparent 0) 0 0/22px 22px}
+  canvas{display:block;width:100%;height:100%}
+  .hintbar{position:absolute;left:14px;bottom:12px;background:rgba(255,255,255,.94);
+    border:1px solid var(--line);border-radius:10px;padding:6px 10px;color:var(--ink-2);font-size:11.5px}
 
-  .view{ display:none; flex:1; min-height:0; overflow:auto; }
-  .view.on{ display:block; }
-  .view.flex{ display:none; }
-  .view.flex.on{ display:flex; flex-direction:column; overflow:hidden; }
+  /* ---------- preview ---------- */
+  .preview{position:absolute;inset:0;display:grid;place-items:center;background:#0f1419}
+  iframe{border:0;border-radius:12px;width:min(100%,1000px);height:min(100%,620px)}
+  .empty{display:grid;place-items:center;height:100%;color:#9aa7b6;text-align:center;padding:40px}
+  .empty b{display:block;color:#dbe4ee;margin-bottom:6px}
 
-  /* ---- 代码 ---- */
-  .code{ padding:14px 0 40px; font-family:var(--mono); font-size:12.5px; line-height:1.85; counter-reset:l; }
-  .ln{ display:flex; padding-right:24px; counter-increment:l; }
-  .ln::before{ content:counter(l); width:46px; flex:0 0 46px; text-align:right; padding-right:16px; color:#C2D2C7; font-size:11px; user-select:none; }
-  .ln code{ white-space:pre; }
-  .ln:hover{ background:#FAFDFA; }
-  .cm{ color:#A3B5AA; font-style:italic; }
-  .kw{ color:var(--green-deep); font-weight:700; }
-  .kw2{ color:#B87333; font-weight:600; }
-  .nm{ color:#2F6FD0; }
-  .nu{ color:#1F9C6C; }
-  .st{ color:#C9563F; }
-  .ar{ color:var(--red); font-weight:700; }
-  .sw2{ display:inline-block; width:9px; height:9px; border-radius:3px; vertical-align:middle; margin-right:3px; box-shadow:inset 0 0 0 1px rgba(0,0,0,.08); }
+  /* ---------- bottom ---------- */
+  .panel{background:var(--panel);border-top:1px solid var(--line);max-height:190px;overflow:auto}
+  .panel .head{display:flex;align-items:center;gap:14px;padding:6px 14px;border-bottom:1px solid var(--line);
+    font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);position:sticky;top:0;
+    background:var(--panel)}
+  .panel .head b{color:var(--ink);letter-spacing:0;text-transform:none;font-size:11.5px}
+  .log{padding:6px 0}
+  .line{display:flex;gap:10px;padding:4px 14px;font:12px/1.55 var(--mono)}
+  .line.click{cursor:pointer}
+  .line.click:hover{background:var(--panel-2)}
+  .line .where{color:var(--ink-3);white-space:nowrap}
+  .line.error .msg{color:var(--red);font-weight:600}
+  .line.warning .msg{color:var(--amber)}
+  .line.ok .msg{color:var(--green-d)}
+  .line .hint{color:var(--ink-2);font-family:var(--sans);margin-left:6px}
 
-  /* ---- 图形编程 ---- */
-  .warp-bar{ display:flex; align-items:center; gap:8px; padding:10px 14px; border-bottom:1px solid var(--line-soft); flex-shrink:0; }
-  .warp-name{ font-weight:700; font-size:12.5px; }
-  .warp-bar .hint{ color:var(--ink3); font-size:11px; }
-  .warp-bar .right{ margin-left:auto; display:flex; gap:6px; }
-  .mini{ font-size:11px; padding:4px 10px; border-radius:8px; background:var(--panel); color:var(--ink2); font-weight:600; border:1px solid var(--line); }
-  .mini:hover{ background:var(--green-soft); color:var(--green-deep); border-color:#CFEBD9; }
-
-  .warp-canvas{ position:relative; flex:1; overflow:hidden; min-height:0; background: radial-gradient(circle, #DCE8DF 1px, transparent 1px) 0 0/22px 22px, linear-gradient(180deg,#FBFDFB,#F6FAF7); }
-  .wires{ position:absolute; inset:0; pointer-events:none; }
-  .node{ position:absolute; width:186px; padding:10px 12px; border-radius:var(--r-sm); background:#fff; border:1px solid var(--line); box-shadow:0 4px 14px rgba(20,40,28,.07); cursor:grab; user-select:none; transition:box-shadow .14s; }
-  .node:hover{ box-shadow:0 8px 22px rgba(20,40,28,.12); }
-  .node.drag{ cursor:grabbing; box-shadow:0 14px 30px rgba(20,40,28,.18); z-index:5; }
-  .node .kind{ font-size:9.5px; font-weight:800; letter-spacing:.5px; padding:2px 7px; border-radius:6px; display:inline-block; margin-bottom:6px; }
-  .node.when .kind{ background:var(--purple-soft); color:var(--purple); }
-  .node.do .kind{ background:var(--green-soft); color:var(--green-deep); }
-  .node .body{ font-family:var(--mono); font-size:11.5px; color:var(--ink); line-height:1.5; }
-  .node .port{ position:absolute; width:9px; height:9px; border-radius:50%; background:#fff; border:2px solid var(--green-2); top:50%; transform:translateY(-50%); }
-  .node .port.in{ left:-5px; border-color:#B9C9BE; }
-  .node .port.out{ right:-5px; }
-
-  /* ---- 星轨 ---- */
-  .star-wrap{ display:flex; flex-direction:column; height:100%; min-height:0; }
-  .flow{ display:flex; align-items:center; gap:10px; padding:14px 18px; border-bottom:1px solid var(--line-soft); overflow-x:auto; flex-shrink:0; background:linear-gradient(180deg,#FBFDFB,#F8FBF9); }
-  .flow .blk{ display:flex; align-items:center; gap:8px; padding:9px 14px; border-radius:var(--r-sm); background:#fff; border:1px solid var(--line); font-size:12px; font-weight:600; box-shadow:0 2px 8px rgba(20,40,28,.05); white-space:nowrap; }
-  .flow .blk .dot{ width:8px; height:8px; border-radius:50%; background:var(--green-2); }
-  .flow .arrow{ color:#B9C9BE; font-size:14px; }
-
-  .timeline{ flex:1; overflow:auto; padding:18px 22px 30px; min-height:0; }
-  .ruler{ position:relative; height:26px; margin-bottom:8px; border-bottom:1px dashed var(--line); }
-  .ruler .tick{ position:absolute; top:0; font-size:10px; color:var(--ink3); font-family:var(--mono); transform:translateX(-50%); }
-  .ruler .tick::after{ content:''; position:absolute; left:50%; top:16px; width:1px; height:8px; background:var(--line); }
-  .track{ position:relative; height:64px; border-radius:var(--r-sm); background:var(--panel); margin-bottom:12px; }
-  .clip{ position:absolute; top:8px; height:48px; border-radius:10px; cursor:grab; background:linear-gradient(180deg,var(--green-2),var(--green)); box-shadow:0 4px 12px rgba(23,163,74,.28); color:#fff; display:flex; flex-direction:column; justify-content:center; padding:0 12px; font-size:11.5px; font-weight:700; overflow:hidden; user-select:none; }
-  .clip small{ font-weight:500; opacity:.85; font-size:10px; font-family:var(--mono); }
-  .clip.drag{ cursor:grabbing; box-shadow:0 12px 26px rgba(23,163,74,.4); z-index:5; }
-  .clip.live{ outline:2px solid #fff; outline-offset:2px; }
-  .playhead{ position:absolute; top:0; bottom:0; width:2px; background:var(--red); border-radius:2px; pointer-events:none; }
-  .playhead::before{ content:''; position:absolute; top:-5px; left:-4px; width:10px; height:10px; border-radius:50%; background:var(--red); }
-
-  /* ---- 概念对照 ---- */
-  .doc{ padding:20px 26px 40px; }
-  .doc h2{ font-size:15px; margin-bottom:4px; }
-  .doc p.lead{ color:var(--ink3); font-size:12.5px; margin-bottom:18px; line-height:1.7; }
-  .maprow{ display:grid; grid-template-columns:150px 26px 118px 1fr; align-items:center; gap:12px; padding:11px 14px; border-radius:var(--r-xs); border:1px solid var(--line-soft); margin-bottom:8px; background:#FDFEFD; }
-  .maprow:hover{ background:var(--panel); }
-  .maprow .bevy{ font-family:var(--mono); font-size:12px; color:var(--ink2); }
-  .maprow .bevy b{ color:var(--ink); font-weight:700; }
-  .maprow .arrow{ color:#C9D0DE; text-align:center; }
-  .maprow .ours{ font-weight:800; color:var(--green-deep); background:var(--green-soft); padding:3px 10px; border-radius:9px; justify-self:start; font-size:12.5px; }
-  .maprow .why{ color:var(--ink2); font-size:12px; line-height:1.6; }
-
-  /* ---- 预览窗 ---- */
-  .preview{ position:absolute; right:16px; bottom:16px; width:396px; background:var(--card); border-radius:var(--r); border:1px solid var(--line); box-shadow:0 12px 40px rgba(20,40,28,.18); overflow:hidden; display:none; animation:pop .22s cubic-bezier(.2,.9,.3,1.2); }
-  @keyframes pop{ from{ opacity:0; transform:scale(.94) translateY(8px);} to{ opacity:1; transform:none; } }
-  .preview.on{ display:block; }
-  .preview .bar{ display:flex; align-items:center; gap:8px; padding:9px 14px; border-bottom:1px solid var(--line-soft); font-size:11.5px; color:var(--ink2); font-weight:700; }
-  .preview .bar .dotl{ width:7px; height:7px; border-radius:50%; background:var(--green-2); box-shadow:0 0 0 3px var(--green-soft); }
-  .preview .bar .sp{ flex:1; }
-  .preview .bar button{ font-size:11px; color:var(--red); font-weight:700; padding:2px 8px; border-radius:7px; }
-  .preview .bar button:hover{ background:var(--red-soft); }
-  .preview canvas{ display:block; margin:10px; border-radius:var(--r-sm); background:#F7FBF8; width:376px; height:212px; }
-  .preview .foot{ display:flex; gap:6px; padding:0 10px 10px; font-size:10.5px; color:var(--ink3); align-items:center; }
-  .kbd{ font-family:var(--mono); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:1px 6px; font-size:10px; color:var(--ink2); }
-
-  /* ---- 控制台 ---- */
-  .console{ display:flex; flex-direction:column; min-height:0; }
-  .console-head{ display:flex; align-items:center; gap:4px; padding:8px 10px; flex-shrink:0; }
-  .console-head .t{ padding:4px 11px; border-radius:9px; font-size:11.5px; color:var(--ink3); font-weight:700; }
-  .console-head .t.on{ background:var(--panel); color:var(--ink); }
-  .console-head .right{ margin-left:auto; display:flex; gap:4px; }
-  .console-head .right button{ width:28px; height:28px; border-radius:9px; color:var(--ink3); display:grid; place-items:center; }
-  .console-head .right button:hover{ background:var(--panel); }
-  .logs{ flex:1; overflow:auto; padding:0 16px 12px; font-family:var(--mono); font-size:11.5px; line-height:1.9; }
-  .log{ display:flex; gap:10px; }
-  .log .tm{ color:#BCCFC3; flex:0 0 52px; }
-  .log .tp{ flex:0 0 46px; font-weight:700; }
-  .log .tp.ok{ color:var(--green); }
-  .log .tp.warn{ color:var(--amber); }
-  .log .tp.info{ color:#2F6FD0; }
-  .log .tp.err{ color:var(--red); }
-  .log .msg{ color:var(--ink2); }
-
-  /* ---- 检查器 ---- */
-  .inspector{ display:flex; flex-direction:column; }
-  .ins-body{ padding:4px 14px 20px; overflow:auto; flex:1; }
-  .sec-title{ font-size:10.5px; font-weight:800; letter-spacing:.7px; color:var(--ink3); text-transform:uppercase; margin:14px 0 8px; }
-  .thing-card{ border:1px solid var(--line); border-radius:var(--r-sm); padding:12px; margin-bottom:10px; background:#FDFEFD; }
-  .thing-card .hd{ display:flex; align-items:center; gap:8px; margin-bottom:10px; }
-  .thing-card .hd .ic{ width:26px; height:26px; border-radius:8px; display:grid; place-items:center; background:var(--green-soft); color:var(--green-deep); font-size:12px; }
-  .thing-card .hd b{ font-size:13px; }
-  .thing-card .hd .kind{ margin-left:auto; font-size:10px; color:var(--ink3); background:var(--panel); padding:2px 7px; border-radius:6px; }
-  .field{ margin-bottom:11px; }
-  .field:last-child{ margin-bottom:0; }
-  .field .lab{ display:flex; justify-content:space-between; font-size:11.5px; color:var(--ink2); margin-bottom:5px; }
-  .field .lab b{ color:var(--ink); font-family:var(--mono); font-size:11px; }
-  input[type=range]{ -webkit-appearance:none; width:100%; height:5px; border-radius:5px; background:var(--line); outline:none; }
-  input[type=range]::-webkit-slider-thumb{ -webkit-appearance:none; width:15px; height:15px; border-radius:50%; background:#fff; border:2.5px solid var(--green); cursor:pointer; box-shadow:0 1px 5px rgba(23,163,74,.4); }
-  .pillrow{ display:flex; gap:6px; flex-wrap:wrap; }
-  .pill{ font-size:11px; padding:4px 10px; border-radius:8px; background:var(--panel); color:var(--ink2); border:1px solid var(--line); display:flex; align-items:center; gap:5px; }
-  .pill.on{ background:var(--green-soft); border-color:#CFEBD9; color:var(--green-deep); font-weight:700; }
-  .pill .sw{ width:9px; height:9px; border-radius:3px; }
-  .addbtn{ width:100%; height:34px; border-radius:var(--r-sm); border:1.5px dashed #CFDCD4; color:var(--ink3); font-size:12px; font-weight:700; transition:all .14s; }
-  .addbtn:hover{ border-color:var(--green); color:var(--green-deep); background:var(--green-soft); }
-  .score-card{ display:flex; align-items:center; justify-content:space-between; border:1px solid var(--line); border-radius:var(--r-sm); padding:12px 14px; background:linear-gradient(180deg,#FDFEFD,#F7FBF8); }
-  .score-card .n{ font-size:22px; font-weight:800; font-family:var(--mono); letter-spacing:-.5px; }
-  .score-card .l{ font-size:11px; color:var(--ink3); }
-
-  .statusbar{ display:flex; align-items:center; gap:16px; padding:0 16px; font-size:11px; color:var(--ink3); }
-  .statusbar .it{ display:flex; align-items:center; gap:5px; }
-  .statusbar .it b{ color:var(--ink2); font-weight:700; }
-  .statusbar .grow{ flex:1; }
-  .statusbar .live{ color:var(--green); font-weight:800; }
+  /* ---------- status ---------- */
+  .status{display:flex;align-items:center;gap:16px;padding:0 14px;background:var(--green-d);
+    color:#eaf7ef;font-size:11.5px}
+  .status .sep{opacity:.35}
+  .status .right{margin-left:auto}
 </style>
 </head>
 <body>
-<style>
-  .langbtn{ height:30px; padding:0 12px; border-radius:10px; background:var(--panel); color:var(--ink2); font-weight:700; font-size:11.5px; border:1px solid var(--line); margin-right:8px; }
-  .langbtn:hover{ background:var(--green-soft); color:var(--green-deep); border-color:#CFEBD9; }
-  .note{ font-size:11.5px; color:var(--ink3); line-height:1.9; }
-  .note b{ color:var(--green-deep); font-family:var(--mono); }
-</style>
-<div class="app">
 
-  <header class="titlebar">
-    <div class="dots"><i></i><i></i><i></i></div>
-    <div class="brand">
-      <svg class="cat" viewBox="0 0 32 32">
-        <defs><linearGradient id="catg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#45D57C"/><stop offset="1" stop-color="#17A34A"/>
-        </linearGradient></defs>
-        <path fill="url(#catg)" d="M6.2 13.2 L4.8 4.2 L11.9 8.6 Q16 7.2 20.1 8.6 L27.2 4.2 L25.8 13.2 Q29 17.2 29 21.4 Q29 28.6 16 28.6 Q3 28.6 3 21.4 Q3 17.2 6.2 13.2 Z"/>
-        <ellipse cx="11.4" cy="17.8" rx="2" ry="2.3" fill="#fff"/>
-        <ellipse cx="20.6" cy="17.8" rx="2" ry="2.3" fill="#fff"/>
-        <circle cx="11.7" cy="18.1" r="1.05" fill="#123A22"/>
-        <circle cx="20.3" cy="18.1" r="1.05" fill="#123A22"/>
-        <path d="M16 21.4 l-1.5 1.6 h3 z" fill="#fff"/>
-        <path d="M16 23.4 v1.6 M16 25 q-1.6 1.2 -2.8 0 M16 25 q1.6 1.2 2.8 0" stroke="#fff" stroke-width="1.1" fill="none" stroke-linecap="round"/>
-      </svg>
-      <span>Kiwi <small data-i18n="brand.tagline">plain words engine</small></span>
-    </div>
-    <div class="sep"></div>
-    <div class="crumb"><span data-i18n="project.name">My first game</span> <span style="color:#CBD9CF">/</span> <b id="crumb-file">scene.kiwi</b></div>
-    <div class="spacer"></div>
-    <button class="langbtn" id="btn-lang">中文</button>
-    <button class="btn-run" id="btn-run">
-      <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><path d="M2.5 1.6v8.8c0 .5.5.8 1 .6l7-4.4c.4-.3.4-.9 0-1.2l-7-4.4c-.5-.3-1 0-1 .6z"/></svg>
-      <span id="btn-run-label">Run</span>
-    </button>
-  </header>
-
-  <div class="body">
-
-    <nav class="card activity">
-      <button class="act on" data-view="kiwi" data-i18n-title="tip.script">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h2M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-2M12 3v18"/></svg>
-      </button>
-      <button class="act" data-view="warp" data-i18n-title="tip.graph">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2.4"/><circle cx="19" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M7.2 7.2 L10 15.8 M16.8 7.2 L14 15.8 M7.4 6h9.2"/></svg>
-      </button>
-      <button class="act" data-view="star" data-i18n-title="tip.timeline">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.4 5.2 5.6.7-4.1 3.9 1.1 5.6L12 15.7 6.9 18.4 8 12.8 4 8.9l5.6-.7z"/></svg>
-      </button>
-      <button class="act" data-view="doc" data-i18n-title="tip.doc">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h7M4 12h10M4 17h7"/><path d="M17 9l3 3-3 3"/></svg>
-      </button>
-      <div class="grow"></div>
-      <div class="avatar">
-        <svg viewBox="0 0 32 32"><path fill="#17A34A" d="M6.2 13.2 L4.8 4.2 L11.9 8.6 Q16 7.2 20.1 8.6 L27.2 4.2 L25.8 13.2 Q29 17.2 29 21.4 Q29 28.6 16 28.6 Q3 28.6 3 21.4 Q3 17.2 6.2 13.2 Z"/><ellipse cx="11.4" cy="17.8" rx="2" ry="2.3" fill="#fff"/><ellipse cx="20.6" cy="17.8" rx="2" ry="2.3" fill="#fff"/></svg>
-      </div>
-    </nav>
-
-    <aside class="card explorer">
-      <div class="pane-head">
-        <span data-i18n="nav.scripts">scripts</span>
-        <div class="acts">
-          <button data-i18n-title="tip.new"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
-        </div>
-      </div>
-      <div class="tree">
-        <div class="row folder"><span class="chev">▾</span><span class="gl">📁</span><span data-i18n="project.name">My first game</span></div>
-        <div class="row on" data-view="kiwi" style="padding-left:26px"><span class="gl">🎬</span><span data-i18n="file.scene">scene.kiwi</span></div>
-        <div class="row" data-view="kiwi" style="padding-left:26px"><span class="gl">⚡</span><span data-i18n="file.rules">rules.kiwi</span></div>
-        <div class="row" data-view="warp" style="padding-left:26px"><span class="gl">🧩</span><span data-i18n="file.warp">jump.kiwiwarp</span><span class="tag" data-i18n="tag.graph">graph</span></div>
-        <div class="row" data-view="star" style="padding-left:26px"><span class="gl">⭐</span><span data-i18n="file.star">level1.kiwistar</span><span class="tag" data-i18n="tag.timeline">timeline</span></div>
-        <div class="row folder" style="margin-top:6px"><span class="chev">▾</span><span class="gl">📖</span><span data-i18n="nav.help">help</span></div>
-        <div class="row" data-view="doc" style="padding-left:26px"><span class="gl">🔁</span><span data-i18n="file.doc">concept map</span></div>
-      </div>
-    </aside>
-
-    <main class="workbench">
-
-      <section class="card editor-card">
-        <div class="tabs">
-          <button class="tab on" data-view="kiwi" data-i18n="file.scene">scene.kiwi</button>
-          <button class="tab" data-view="warp" data-i18n="file.warp">jump.kiwiwarp</button>
-          <button class="tab" data-view="star" data-i18n="file.star">level1.kiwistar</button>
-          <button class="tab" data-view="doc" data-i18n="file.doc">concept map</button>
-          <div class="right"><span class="chip g">Kiwi 0.1</span></div>
-        </div>
-
-        <div class="view on" id="view-kiwi">
-          <div class="code" id="code"></div>
-        </div>
-
-        <div class="view flex" id="view-warp">
-          <div class="warp-bar">
-            <span class="warp-name" data-i18n="file.warp">jump.kiwiwarp</span>
-            <span class="hint" data-i18n="warp.hint">drag a node, the wire follows</span>
-            <div class="right">
-              <button class="mini" id="warp-run" data-i18n="warp.toTimeline">send to timeline</button>
-              <button class="mini" id="warp-reset" data-i18n="warp.reset">reset</button>
-            </div>
-          </div>
-          <div class="warp-canvas" id="warp-canvas">
-            <svg class="wires" id="wires"></svg>
-          </div>
-        </div>
-
-        <div class="view flex" id="view-star">
-          <div class="star-wrap">
-            <div class="flow">
-              <div class="blk"><span class="dot"></span><span data-i18n="warp.jump">Jump</span></div>
-              <span class="arrow">→</span>
-              <div class="blk" style="opacity:.45"><span class="dot" style="background:#B9C9BE"></span><span data-i18n="warp.walk">Steer</span></div>
-              <span class="arrow">→</span>
-              <div class="blk" style="opacity:.45"><span class="dot" style="background:#B9C9BE"></span><span data-i18n="warp.eat">Eat coin</span></div>
-              <div style="margin-left:auto;font-size:11px;color:var(--ink3)" data-i18n="star.flowNote">every clip points at one graph</div>
-            </div>
-            <div class="timeline">
-              <div class="ruler" id="ruler"></div>
-              <div class="track" id="track">
-                <div class="clip" data-start="0" data-end="6" style="left:0%;width:50%"><span data-i18n="warp.jump">Jump</span><small>0s – 6s</small></div>
-                <div class="clip" data-start="6" data-end="12" style="left:50%;width:50%;background:linear-gradient(180deg,#7BC96F,#4CAF50)"><span data-i18n="warp.walk">Steer</span><small>6s – 12s</small></div>
-                <div class="playhead" id="playhead" style="left:0%"></div>
-              </div>
-              <div class="note" id="star-note"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="view" id="view-doc">
-          <div class="doc">
-            <h2 data-i18n="doc.title">Bevy's words, translated</h2>
-            <p class="lead" id="doc-lead"></p>
-            <div id="map-list"></div>
-          </div>
-        </div>
-
-        <div class="preview" id="preview">
-          <div class="bar">
-            <span class="dotl"></span><span data-i18n="preview.running">running</span><span class="sp"></span>
-            <button id="btn-preview-stop" data-i18n="preview.stop">stop</button>
-          </div>
-          <canvas id="game" width="752" height="424"></canvas>
-          <div class="foot" id="preview-foot"></div>
-        </div>
-      </section>
-
-      <section class="card console">
-        <div class="console-head">
-          <div class="t on"><span data-i18n="tab.console">console</span> <b id="log-count" style="color:var(--ink3);font-weight:500">0</b></div>
-          <div class="t" data-i18n="tab.problems">problems</div>
-          <div class="t" data-i18n="tab.output">build output</div>
-          <div class="right">
-            <button id="btn-clear" data-i18n-title="tip.clear">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
-            </button>
-          </div>
-        </div>
-        <div class="logs" id="logs"></div>
-      </section>
-
-    </main>
-
-    <aside class="card inspector">
-      <div class="pane-head" data-i18n="ins.title">inspector</div>
-      <div class="ins-body">
-        <div class="sec-title" data-i18n="ins.watching">watching</div>
-        <div class="thing-card">
-          <div class="hd"><span class="ic">🏃</span><b id="ins-name">Player</b><span class="kind" data-i18n="ins.kindThing">thing</span></div>
-          <div class="field">
-            <div class="lab"><span data-i18n="ins.speed">speed</span><b id="v-speed">200</b></div>
-            <input type="range" id="s-speed" min="40" max="500" step="10" value="200">
-          </div>
-          <div class="field">
-            <div class="lab"><span data-i18n="ins.gravity">gravity</span><b id="v-grav">900</b></div>
-            <input type="range" id="s-grav" min="0" max="2200" step="50" value="900">
-          </div>
-        </div>
-
-        <div class="sec-title" data-i18n="ins.parts">its parts</div>
-        <div class="pillrow" style="margin-bottom:10px">
-          <span class="pill on">🏃 <span data-i18n="part.moves">moves</span></span>
-          <span class="pill on">🍎 <span data-i18n="part.falls">falls</span></span>
-          <span class="pill on"><span class="sw" style="background:#5B7CFA"></span><span data-i18n="part.square">square</span></span>
-          <span class="pill on">⭐ <span data-i18n="part.player">player</span></span>
-        </div>
-        <button class="addbtn" data-i18n="ins.addPart">+ add a part</button>
-
-        <div class="sec-title" data-i18n="ins.state">run state</div>
-        <div class="score-card">
-          <div><div class="n" id="score-val">0</div><div class="l" data-i18n="ins.score">score</div></div>
-          <div style="text-align:right"><div class="n" id="fps-val" style="font-size:15px;color:var(--ink2)">—</div><div class="l" data-i18n="ins.fps">fps</div></div>
-        </div>
-
-        <div class="sec-title" data-i18n="ins.entries">three doors</div>
-        <div class="pillrow">
-          <span class="pill" data-i18n="ins.script">.kiwi script</span>
-          <span class="pill" data-i18n="ins.graph">.kiwiwarp graph</span>
-          <span class="pill" data-i18n="ins.timeline">.kiwistar timeline</span>
-        </div>
-      </div>
-    </aside>
-
+<header class="title">
+  <div class="brand">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-label="Kiwi">
+      <path d="M4.2 9.1 3 4.2l4.6 2.3A7.6 7.6 0 0 1 12 5.4a7.6 7.6 0 0 1 4.4 1.1L21 4.2l-1.2 4.9c.8 1.1 1.2 2.4 1.2 3.8 0 3.9-3.6 6.6-9 6.6s-9-2.7-9-6.6c0-1.4.4-2.7 1.2-3.8Z" fill="#17a34a"/>
+      <circle cx="9.3" cy="11.6" r="1.5" fill="#fff"/><circle cx="14.7" cy="11.6" r="1.5" fill="#fff"/>
+      <path d="M10.6 15.2c.5.5 1 .7 1.4.7s.9-.2 1.4-.7" stroke="#0f7a37" stroke-width="1.2"
+        fill="none" stroke-linecap="round"/>
+    </svg>
+    <span>Kiwi</span><small>editor</small>
   </div>
+  <div class="grow"></div>
+  <span class="dot" id="dirty" title="unsaved changes"></span>
+  <div class="seg" id="targets">
+    <button data-target="bevy" class="on">Bevy</button>
+    <button data-target="html">HTML</button>
+    <button data-target="json">JSON</button>
+  </div>
+  <button class="btn" id="btn-build">Build</button>
+  <button class="btn primary" id="btn-save">Save</button>
+</header>
 
-  <footer class="statusbar">
-    <div class="it"><span style="color:var(--green)">⑂</span> <b>main</b></div>
-    <div class="it" id="sb-state">Ready</div>
-    <div class="grow"></div>
-    <div class="it" id="sb-rules">7 rules</div>
-    <div class="it">UTF-8</div>
-    <div class="it">.kiwi</div>
-    <div class="it"><b>Kiwi</b> 0.1</div>
-  </footer>
+<div class="shell">
+  <nav class="rail" id="rail">
+    <button data-view="code" class="on" title="Script">
+      <svg viewBox="0 0 24 24"><path d="m9 7-5 5 5 5M15 7l5 5-5 5"/></svg>
+    </button>
+    <button data-view="warp" title="KiwiWarp">
+      <svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="17" r="2.5"/>
+        <path d="M8.4 8.2c3 1 5 4.5 7.2 7"/></svg>
+    </button>
+    <button data-view="star" title="KiwiStar">
+      <svg viewBox="0 0 24 24"><path d="M3 12h18M7 8v8M12 6v12M17 9v6"/></svg>
+    </button>
+    <button data-view="preview" title="Play">
+      <svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg>
+    </button>
+  </nav>
 
+  <aside class="side">
+    <h4>Explorer</h4>
+    <div id="tree"></div>
+  </aside>
+
+  <section class="main">
+    <div class="tabs" id="tabs"></div>
+    <div class="work">
+      <div class="view">
+        <div class="code" id="view-code">
+          <div class="gutter" id="gutter"></div>
+          <div class="pane">
+            <pre id="hl" aria-hidden="true"></pre>
+            <textarea id="ed" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+          </div>
+        </div>
+        <div class="canvas-wrap" id="view-warp" hidden><canvas id="warp"></canvas>
+          <div class="hintbar">drag a node to move it — the position is written into the <code>.kiwiwarp</code> file</div>
+        </div>
+        <div class="canvas-wrap" id="view-star" hidden><canvas id="star"></canvas>
+          <div class="hintbar">drag a segment to move it, drag its right edge to stretch it — times are written into the <code>.kiwistar</code> file</div>
+        </div>
+        <div class="preview" id="view-preview" hidden>
+          <div class="empty" id="preview-empty"><div><b>Nothing built yet</b>choose HTML as the target, then press Build.</div></div>
+          <iframe id="frame" hidden sandbox="allow-scripts"></iframe>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="head"><span>Problems</span><b id="count-ok">no problems</b>
+          <span style="margin-left:auto" id="build-target"></span></div>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+  </section>
 </div>
 
+<footer class="status">
+  <span id="st-path">no file open</span>
+  <span class="sep">·</span>
+  <span id="st-pos">ln 1, col 1</span>
+  <span class="sep">·</span>
+  <span id="st-target">bevy</span>
+  <span class="right" id="st-server">connecting…</span>
+</footer>
+
 <script>
-/* ============================================================
-   Language: English is canonical, Chinese is one locale.
-   Same engine, same rules, different words.
-   ============================================================ */
-let LANG = 'en';
+'use strict';
 
-const STR = {
-  en: {
-    'brand.tagline':'plain words engine',
-    'project.name':'My first game',
-    'nav.scripts':'scripts',
-    'nav.help':'help',
-    'file.scene':'scene.kiwi','file.rules':'rules.kiwi',
-    'file.warp':'jump.kiwiwarp','file.star':'level1.kiwistar','file.doc':'concept map',
-    'tag.graph':'graph','tag.timeline':'timeline',
-    'tip.script':'script .kiwi','tip.graph':'visual graph .kiwiwarp','tip.timeline':'timeline .kiwistar',
-    'tip.doc':'concept map','tip.new':'new file','tip.clear':'clear',
-    'run':'Run','stop':'Stop','idle':'Ready','running':'running',
-    'warp.hint':'drag a node · the wire follows · left = when, right = do',
-    'warp.toTimeline':'send to timeline','warp.reset':'reset',
-    'warp.jump':'Jump','warp.walk':'Steer','warp.eat':'Eat coin',
-    'star.flowNote':'a flow chart · every clip points at one graph',
-    'star.note':'Each clip only fires inside its own window — the compiler wraps it as <b>When::InTime(0, 6)</b> and joins it to the graph\'s own condition with <b>and</b>.',
-    'doc.title':'Bevy\'s words, translated',
-    'doc.lead':'Left is what the Bevy docs say. Right is the only word Kiwi asks you to remember.<br>Nothing is removed — the name is just changed to the one a person already knows.',
-    'ins.title':'inspector','ins.watching':'watching','ins.kindThing':'thing',
-    'ins.speed':'speed','ins.gravity':'gravity','ins.parts':'its parts',
-    'ins.addPart':'+ add a part','ins.state':'run state','ins.score':'score','ins.fps':'fps',
-    'ins.entries':'three doors','ins.script':'.kiwi script','ins.graph':'.kiwiwarp graph','ins.timeline':'.kiwistar timeline',
-    'part.moves':'moves','part.falls':'falls','part.square':'square','part.player':'player',
-    'tab.console':'console','tab.problems':'problems','tab.output':'build output',
-    'preview.running':'running · My first game','preview.stop':'stop',
-    'status.rules':'7 rules',
-    'log.ready':'Kiwi 0.1 ready · built on Bevy 0.20',
-    'log.doors':'all three doors open: .kiwi script / .kiwiwarp graph / .kiwistar timeline',
-    'log.build':'kiwi run -> 2 scripts / 1 graph / 1 timeline',
-    'log.things':'found 4 things: Player, Ground, Coin, Score',
-    'log.rules':'rules loaded: Steer(3) Eat coin(1) Fall out(1) Jump(1) Level 1(1)',
-    'log.play':'running · A / D to move, space to jump',
-    'log.stopped':'stopped · the world is frozen',
-    'log.reset':'world reset · Player back to (100, 100)',
-    'log.jump':'Jump -> Player.jump 560',
-    'log.coin':'Eat coin -> score +1 -> now ',
-    'log.fall':'Fall out -> respawned at (100, 100)',
-    'log.graph':'graph "Jump" compiled to 1 rule',
-    'log.graphRule':'when press space and Player.grounded -> Player.jump 560',
-    'toast':'+1',
-    'keys':'<span class="kbd">A</span><span class="kbd">D</span> move · <span class="kbd">space</span> jump · <span class="kbd">R</span> reset'
-  },
-  zh: {
-    'brand.tagline':'人话引擎',
-    'project.name':'我的第一个游戏',
-    'nav.scripts':'scripts',
-    'nav.help':'帮助',
-    'file.scene':'场景.kiwi','file.rules':'规则.kiwi',
-    'file.warp':'连跳.kiwiwarp','file.star':'第一关.kiwistar','file.doc':'概念对照',
-    'tag.graph':'图形','tag.timeline':'星轨',
-    'tip.script':'脚本 .kiwi','tip.graph':'图形编程 .kiwiwarp','tip.timeline':'星轨 .kiwistar',
-    'tip.doc':'概念对照','tip.new':'新建','tip.clear':'清空',
-    'run':'运行','stop':'停止','idle':'就绪','running':'运行中',
-    'warp.hint':'拖节点 · 线会跟着走 · 左边「当」，右边「做」',
-    'warp.toTimeline':'送上时间轴','warp.reset':'复位',
-    'warp.jump':'连跳','warp.walk':'走路','warp.eat':'吃金币',
-    'star.flowNote':'流程图 · 时间轴上的每一段都指向一个 warp',
-    'star.note':'每一段只在它自己的时间窗里生效 —— 编译时会被包成 <b>When::InTime(0, 6)</b>，再和 warp 自己的条件用 <b>and</b> 连起来。',
-    'doc.title':'Bevy 的词汇，翻译成人话',
-    'doc.lead':'左边是 Bevy 文档里的词，右边是 Kiwi 里唯一需要你记住的词。<br>不是删掉概念 —— 是把名字换成人本来就懂的名字。',
-    'ins.title':'检查器','ins.watching':'正在看','ins.kindThing':'东西',
-    'ins.speed':'速度','ins.gravity':'重力','ins.parts':'它的部件',
-    'ins.addPart':'+ 添加部件','ins.state':'运行状态','ins.score':'分数','ins.fps':'帧率',
-    'ins.entries':'三种入口','ins.script':'.kiwi 脚本','ins.graph':'.kiwiwarp 图形','ins.timeline':'.kiwistar 星轨',
-    'part.moves':'会动','part.falls':'会掉','part.square':'是方块','part.player':'是玩家',
-    'tab.console':'控制台','tab.problems':'问题','tab.output':'编译输出',
-    'preview.running':'运行中 · 我的第一个游戏','preview.stop':'停止',
-    'status.rules':'7 条规则',
-    'log.ready':'Kiwi 0.1 就绪 · 基于 Bevy 0.20',
-    'log.doors':'三个入口都通了：.kiwi 脚本 / .kiwiwarp 图形 / .kiwistar 星轨',
-    'log.build':'kiwi run → 编译 2 个脚本 / 1 个图形 / 1 条星轨',
-    'log.things':'找到 4 个东西：玩家、地面、金币、分数',
-    'log.rules':'装载规则：左右移动(3) 吃金币(1) 掉出世界(1) 连跳(1) 第一关(1)',
-    'log.play':'运行中 · A / D 移动，空格跳跃',
-    'log.stopped':'已停止 · 世界冻结',
-    'log.reset':'世界已重置 · 玩家回到 (100, 100)',
-    'log.jump':'连跳 → 往上跳 560',
-    'log.coin':'吃金币 → 分数 +1 → 现在 ',
-    'log.fall':'掉出世界 → 已送回 (100, 100)',
-    'log.graph':'图形模块「连跳」编译成 1 条规则',
-    'log.graphRule':'当 按下 空格 并且 玩家.站在地上 → 玩家.往上跳 560',
-    'toast':'+1 叮',
-    'keys':'<span class="kbd">A</span><span class="kbd">D</span> 移动 · <span class="kbd">空格</span> 跳 · <span class="kbd">R</span> 重置'
+// ---------------------------------------------------------------- state
+var S = {
+  games: [],
+  open: [],
+  active: null,
+  view: 'code',
+  target: 'bevy',
+  diagnostics: [],
+  built: ''
+};
+
+var $ = function (id) { return document.getElementById(id); };
+
+function get(url) {
+  return fetch(url).then(function (r) { return r.json(); });
+}
+function send(method, url, body) {
+  return fetch(url, {
+    method: method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }).then(function (r) { return r.json(); });
+}
+
+var api = {
+  tree: function () { return get('/api/tree'); },
+  file: function (p) { return get('/api/file?path=' + encodeURIComponent(p)); },
+  save: function (p, c) { return send('PUT', '/api/file', { path: p, content: c }); },
+  build: function (g, t) { return send('POST', '/api/build', { game: g, target: t }); },
+  health: function () { return get('/api/health'); }
+};
+
+// ---------------------------------------------------------------- boot
+function boot() {
+  api.health().then(function (h) {
+    $('st-server').textContent = 'server ok · v' + h.version;
+    return api.tree();
+  }).then(function (t) {
+    S.games = (t && t.games) || [];
+    renderTree();
+    var first = null;
+    for (var i = 0; i < S.games.length; i++) {
+      if (S.games[i].files.length) { first = S.games[i].files[0]; break; }
+    }
+    if (first) openFile(first.path);
+    setView('code');
+  }).catch(function () {
+    $('st-server').textContent = 'server unreachable — run `kiwi editor`';
+  });
+}
+
+// ---------------------------------------------------------------- explorer
+function renderTree() {
+  var root = $('tree');
+  root.innerHTML = '';
+  if (!S.games.length) {
+    root.innerHTML = '<div class="file">no games yet — run `kiwi new hello`</div>';
+    return;
   }
-};
-
-function t(key){ return (STR[LANG] && STR[LANG][key]) || (STR.en[key] || key); }
-
-/* ---- the two scripts, side by side in the editor ---- */
-const CODE = {
-en: `// scene.kiwi -- only things live here. Rules live in rules.kiwi.
-// comments are //, # belongs to colours
-
-scene "My first game"
-  window 960 x 540
-  background #F2F5FB
-
-  thing Player at (100, 100)
-    moves 200
-    falls 900
-    square 32 x 32 #5B7CFA
-    player
-
-  thing Ground at (0, 460)
-    square 960 x 40 #D8DEF0
-    static
-
-  thing Coin at (620, 320)
-    square 20 x 20 #FFC94D
-    spins
-    edible
-
-  thing Score at (24, 24)
-    text "0"
-
-// ---------- rules.kiwi ----------
-rule "Steer"
-  when hold left  -> Player.speed = -200
-  when hold right -> Player.speed = 200
-  when release    -> Player.speed = 0
-
-rule "Eat coin"
-  when Player.hits Coin -> Coin.vanish, score += 1, say "pop! +1"
-
-// want real Rust? drop it in, it is copied straight through
-rust {
-    println!("this block is pure Rust");
-}`,
-zh: `// 场景.kiwi —— 这里只有「东西」。「规则」写在规则.kiwi
-// 注释用 //（和 Rust 一样），# 留给颜色
-
-场景 「我的第一个游戏」
-  窗口 960 × 540
-  背景 #F2F5FB
-
-  东西 玩家 放 (100, 100)
-    会动 200
-    会掉 900
-    是方块 32 × 32 #5B7CFA
-    是玩家
-
-  东西 地面 放 (0, 460)
-    是方块 960 × 40 #D8DEF0
-    不会动
-
-  东西 金币 放 (620, 320)
-    是方块 20 × 20 #FFC94D
-    会转
-    能吃
-
-  东西 分数 放 (24, 24)
-    是文字 "0"
-
-// ---------- 规则.kiwi ----------
-规则 「左右移动」
-  当 按住 ← → 玩家.速度 = -200
-  当 按住 → → 玩家.速度 = 200
-  当 松开 ← → 玩家.速度 = 0
-
-规则 「吃金币」
-  当 玩家.碰到 金币 → 金币.消失, 分数 + 1, 说 "叮！+1"
-
-// 想写原生 Rust？放进来，编译时原样带过去
-原生 {
-    println!("这一块就是纯 Rust");
-}`
-};
-
-/* Vocabulary of every language — the highlighter shares it with the parser. */
-const KW = new Set(('scene window background thing rule when at moves falls square player static spins edible text ' +
-  'always hold release press grounded hits offscreen and or speed jump vanish respawn say score ' +
-  'rust warp node do link star axis segment use').split(' '));
-const KW_ZH = new Set(('场景 窗口 背景 东西 规则 当 放 会动 会掉 是方块 是玩家 不会动 会转 能吃 是文字 ' +
-  '按住 松开 按下 站在地上 碰到 掉出屏幕 并且 或者 速度 往上跳 消失 回到 说 分数 原生 ' +
-  '图形 节点 做 连 星轨 轴 段 用').split(' '));
-const KEYW = new Set(['left','right','up','down','space','enter','←','→','↑','↓']);
-
-const esc = function(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
-
-function hl(line){
-  let out = '', i = 0;
-  const isCJK = function(c){ return /[\u4e00-\u9fa5]/.test(c); };
-  while(i < line.length){
-    const rest = line.slice(i);
-    if(rest.startsWith('//')){ out += '<span class="cm">' + esc(rest) + '</span>'; break; }
-    if(line[i] === '"'){
-      const j = line.indexOf('"', i + 1);
-      const end = j < 0 ? line.length : j + 1;
-      out += '<span class="st">' + esc(line.slice(i, end)) + '</span>';
-      i = end; continue;
-    }
-    const hex = /^#[0-9A-Fa-f]{6}/.exec(rest);
-    if(hex){
-      out += '<span class="sw2" style="background:' + hex[0] + '"></span><span class="st">' + hex[0] + '</span>';
-      i += 7; continue;
-    }
-    if(rest.startsWith('->')){ out += '<span class="ar">-&gt;</span>'; i += 2; continue; }
-    if(line[i] === '→'){ out += '<span class="ar">→</span>'; i++; continue; }
-    const num = /^-?\d+(\.\d+)?/.exec(rest);
-    if(num && !/[A-Za-z_]/.test(line[i-1] || '')){
-      out += '<span class="nu">' + num[0] + '</span>'; i += num[0].length; continue;
-    }
-    const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
-    if(word){
-      const w = word[0];
-      if(KW.has(w)) out += '<span class="kw">' + w + '</span>';
-      else if(KEYW.has(w)) out += '<span class="kw2">' + w + '</span>';
-      else out += esc(w);
-      i += w.length; continue;
-    }
-    if(isCJK(line[i])){
-      let j = i; while(j < line.length && isCJK(line[j])) j++;
-      const w = line.slice(i, j);
-      out += KW_ZH.has(w) ? '<span class="kw">' + w + '</span>' : esc(w);
-      i = j; continue;
-    }
-    out += esc(line[i]); i++;
-  }
-  return out;
-}
-
-function renderCode(){
-  const src = CODE[LANG];
-  document.getElementById('code').innerHTML = src.split('\n').map(function(l){
-    return '<div class="ln"><code>' + hl(l) + '</code></div>';
-  }).join('');
-}
-
-/* ============================================================
-   Concept map
-   ============================================================ */
-const MAP = {
-  en: [
-    ['Entity','entity','Thing','one object in the world: the player, the ground, a coin.'],
-    ['Component','component','Part','what it has is what it does: moves, falls, square.'],
-    ['System','system','Rule','the thing that happens every frame: when … -> do …'],
-    ['Query','query','Filter','say who you want, the engine walks the list for you.'],
-    ['Resource','resource','Setting','global values owned by nobody: score, time.'],
-    ['Schedule','schedule','Order','which rule runs first. by default, top to bottom.'],
-    ['Bundle','bundle','Part group','fit several parts in one go.'],
-    ['Event','event','Message','things talking: "coin eaten".'],
-    ['Plugin','plugin','Module','a whole bag of features.'],
-    ['World','world','Scene','every thing plus every setting.']
-  ],
-  zh: [
-    ['Entity','实体','东西','世界里的一个对象。玩家、地面、金币，都是「东西」。'],
-    ['Component','组件','部件','它有什么，就会什么。「会动」「会掉」「是方块」都是部件。'],
-    ['System','系统','规则','每一帧自动发生的事：当… → 就…'],
-    ['Query','查询','筛选','一句话说要找哪些东西，引擎自己遍历，不用写循环。'],
-    ['Resource','资源','世界设定','不属于任何东西的全局值：分数、时间、声音。'],
-    ['Schedule','调度','顺序','规则按什么次序跑。默认按你写的从上到下。'],
-    ['Bundle','打包','一组部件','一次给东西装上一串部件。'],
-    ['Event','事件','消息','东西之间打招呼，比如吃到金币喊「叮」。'],
-    ['Plugin','插件','模块','一整包功能，装上去就有。'],
-    ['World','世界','场景','所有东西 + 所有设定的总和。']
-  ]
-};
-
-function renderDoc(){
-  document.getElementById('doc-lead').innerHTML = t('doc.lead');
-  document.getElementById('map-list').innerHTML = MAP[LANG].map(function(row){
-    return '<div class="maprow">' +
-      '<div class="bevy"><b>' + row[0] + '</b><br><span style="font-size:11px;color:#98A2A8">' + row[1] + '</span></div>' +
-      '<div class="arrow">→</div>' +
-      '<div class="ours">' + row[2] + '</div>' +
-      '<div class="why">' + row[3] + '</div>' +
-    '</div>';
-  }).join('');
-}
-
-/* ============================================================
-   Views
-   ============================================================ */
-function titleOf(view){
-  return { kiwi:t('file.scene'), warp:t('file.warp'), star:t('file.star'), doc:t('file.doc') }[view];
-}
-let VIEW = 'kiwi';
-function show(view){
-  VIEW = view;
-  document.querySelectorAll('.view').forEach(function(v){ v.classList.toggle('on', v.id === 'view-' + view); });
-  document.querySelectorAll('.tab').forEach(function(tb){ tb.classList.toggle('on', tb.dataset.view === view); });
-  document.querySelectorAll('.act[data-view]').forEach(function(a){ a.classList.toggle('on', a.dataset.view === view); });
-  document.querySelectorAll('.row[data-view]').forEach(function(r){ r.classList.toggle('on', r.dataset.view === view); });
-  document.getElementById('crumb-file').textContent = titleOf(view);
-}
-document.querySelectorAll('[data-view]').forEach(function(el){
-  el.addEventListener('click', function(){ show(el.dataset.view); });
-});
-
-/* ============================================================
-   Console
-   ============================================================ */
-const logsEl = document.getElementById('logs');
-const countEl = document.getElementById('log-count');
-let logCount = 0;
-function log(type, msg){
-  const d = new Date();
-  const tm = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
-  const label = ({ ok:'ok', info:'i', warn:'!', err:'x' })[type] || '·';
-  const el = document.createElement('div');
-  el.className = 'log';
-  el.innerHTML = '<span class="tm">' + tm + '</span><span class="tp ' + type + '">' + label + '</span><span class="msg">' + msg + '</span>';
-  logsEl.appendChild(el);
-  logsEl.scrollTop = logsEl.scrollHeight;
-  countEl.textContent = ++logCount;
-}
-document.getElementById('btn-clear').onclick = function(){ logsEl.innerHTML = ''; logCount = 0; countEl.textContent = '0'; };
-
-/* ============================================================
-   Node graph
-   ============================================================ */
-const WARPS = {
-  nodes: function(){
-    return [
-      { id:'gate', kind:'when', label: LANG === 'zh' ? '按下 空格 并且 玩家.站在地上' : 'press space and Player.grounded', x: 46,  y: 78 },
-      { id:'lift', kind:'do',   label: LANG === 'zh' ? '玩家.往上跳 560' : 'Player.jump 560',                     x: 330, y: 78 },
-      { id:'say',  kind:'do',   label: LANG === 'zh' ? '说 "喵！跳了"' : 'say "meow, jumped"',                    x: 610, y: 78 }
-    ];
-  },
-  edges: [['gate','lift'], ['lift','say']]
-};
-const canvas = document.getElementById('warp-canvas');
-const wires = document.getElementById('wires');
-let nodes = [];
-
-function buildWarp(){
-  canvas.querySelectorAll('.node').forEach(function(n){ n.remove(); });
-  nodes = WARPS.nodes().map(function(n){ return Object.assign({}, n); });
-  nodes.forEach(function(n){
-    const el = document.createElement('div');
-    el.className = 'node ' + n.kind;
-    el.innerHTML =
-      '<span class="port in"></span><span class="port out"></span>' +
-      '<div class="kind">' + (n.kind === 'when' ? 'when' : 'do') + '</div>' +
-      '<div class="body">' + esc(n.label) + '</div>';
-    el.style.left = n.x + 'px';
-    el.style.top = n.y + 'px';
-    canvas.appendChild(el);
-    n.el = el;
-    dragify(el, n);
+  S.games.forEach(function (g) {
+    var wrap = document.createElement('div');
+    wrap.className = 'game';
+    var name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = '▾ ' + g.game;
+    wrap.appendChild(name);
+    g.files.forEach(function (f) {
+      var row = document.createElement('div');
+      row.className = 'file' + (S.active === f.path ? ' on' : '');
+      row.dataset.path = f.path;
+      var label = f.kind === 'kiwi' ? 'kiwi' : (f.kind === 'kiwiwarp' ? 'warp' : 'star');
+      row.innerHTML = '<span></span><span class="badge">' + label + '</span>';
+      row.firstChild.textContent = f.file;
+      row.onclick = function () { openFile(f.path); };
+      wrap.appendChild(row);
+    });
+    root.appendChild(wrap);
   });
-  drawWires();
 }
 
-function dragify(el, n){
-  let sx = 0, sy = 0, ox = 0, oy = 0, on = false;
-  el.addEventListener('pointerdown', function(e){
-    if(e.target.classList.contains('port')) return;
-    on = true;
-    el.classList.add('drag');
-    el.setPointerCapture(e.pointerId);
-    sx = e.clientX; sy = e.clientY; ox = n.x; oy = n.y;
-  });
-  el.addEventListener('pointermove', function(e){
-    if(!on) return;
-    n.x = Math.max(0, ox + e.clientX - sx);
-    n.y = Math.max(0, oy + e.clientY - sy);
-    el.style.left = n.x + 'px';
-    el.style.top = n.y + 'px';
-    drawWires();
-  });
-  function end(){ on = false; el.classList.remove('drag'); }
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
-}
-
-function drawWires(){
-  const box = canvas.getBoundingClientRect();
-  wires.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
-  let html = '<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#35C46B"/></marker></defs>';
-  WARPS.edges.forEach(function(pair){
-    const na = nodes.find(function(n){ return n.id === pair[0]; });
-    const nb = nodes.find(function(n){ return n.id === pair[1]; });
-    if(!na || !nb) return;
-    const x1 = na.x + 186, y1 = na.y + 34;
-    const x2 = nb.x, y2 = nb.y + 34;
-    const dx = Math.max(40, (x2 - x1) * 0.5);
-    html += '<path d="M' + x1 + ' ' + y1 + ' C' + (x1+dx) + ' ' + y1 + ', ' + (x2-dx) + ' ' + y2 + ', ' + (x2-6) + ' ' + y2 +
-            '" fill="none" stroke="#35C46B" stroke-width="2" marker-end="url(#ah)" opacity=".85"/>';
-  });
-  wires.innerHTML = html;
-}
-window.addEventListener('resize', drawWires);
-document.getElementById('warp-reset').onclick = buildWarp;
-document.getElementById('warp-run').onclick = function(){
-  log('info', t('log.graph'));
-  log('ok', t('log.graphRule'));
-  show('star');
-};
-
-/* ============================================================
-   Timeline
-   ============================================================ */
-const TOTAL = 12;
-const ruler = document.getElementById('ruler');
-function buildRuler(){
-  ruler.innerHTML = '';
-  for(let s = 0; s <= TOTAL; s++){
-    const tick = document.createElement('div');
-    tick.className = 'tick';
-    tick.style.left = (s / TOTAL * 100) + '%';
-    tick.textContent = s + 's';
-    ruler.appendChild(tick);
+function refreshSelection() {
+  var rows = document.querySelectorAll('.file');
+  for (var i = 0; i < rows.length; i++) {
+    rows[i].classList.toggle('on', rows[i].dataset.path === S.active);
   }
 }
-buildRuler();
 
-const track = document.getElementById('track');
-const playhead = document.getElementById('playhead');
-const clips = Array.prototype.slice.call(track.querySelectorAll('.clip')).map(function(el){
-  return { el: el, start: +el.dataset.start, end: +el.dataset.end };
-});
+// ---------------------------------------------------------------- open / save
+function openFile(path) {
+  var entry = null;
+  for (var i = 0; i < S.open.length; i++) if (S.open[i].path === path) entry = S.open[i];
 
-clips.forEach(function(c){
-  let on = false, sx = 0, s0 = 0;
-  c.el.addEventListener('pointerdown', function(e){
-    on = true; sx = e.clientX; s0 = c.start;
-    c.el.classList.add('drag');
-    c.el.setPointerCapture(e.pointerId);
+  var done = function (e) {
+    S.active = path;
+    refreshSelection();
+    renderTabs();
+    paintEditor();
+    renderView();
+  };
+
+  if (entry) { done(entry); return; }
+
+  api.file(path).then(function (res) {
+    if (!res.ok) { log('error', res.error || 'cannot open ' + path); return; }
+    var name = path.split('/').pop();
+    var e = {
+      path: path,
+      name: name,
+      kind: name.split('.').pop(),
+      content: res.content,
+      saved: res.content,
+      dirty: false
+    };
+    S.open.push(e);
+    done(e);
   });
-  c.el.addEventListener('pointermove', function(e){
-    if(!on) return;
-    const w = track.getBoundingClientRect().width;
-    const perPixel = TOTAL / w;
-    const shift = Math.round((e.clientX - sx) * perPixel);
-    const span = c.end - c.start;
-    c.start = Math.min(TOTAL - span, Math.max(0, s0 + shift));
-    c.end = c.start + span;
-    c.el.style.left = (c.start / TOTAL * 100) + '%';
-    c.el.querySelector('small').textContent = c.start + 's – ' + c.end + 's';
-  });
-  function end(){ on = false; c.el.classList.remove('drag'); }
-  c.el.addEventListener('pointerup', end);
-  c.el.addEventListener('pointercancel', end);
-});
-
-function renderHead(){
-  const now = G.time % TOTAL;
-  playhead.style.left = (now / TOTAL * 100) + '%';
-  clips.forEach(function(c){ c.el.classList.toggle('live', now >= c.start && now < c.end); });
 }
 
-/* ============================================================
-   The little game: same rules as the scripts above
-   ============================================================ */
-const W = 960, H = 540;
-const gameCanvas = document.getElementById('game');
-const ctx = gameCanvas.getContext('2d');
-const S = gameCanvas.width / W;
-const cfg = { speed: 200, gravity: 900, jump: 560 };
-
-const G = {
-  running:false, raf:0, last:0, score:0, keys:{}, fps:0, frames:0, fpsT:0, time:0,
-  player:{ x:100, y:100, w:32, h:32, vx:0, vy:0, ground:false },
-  coin:{ x:620, y:320, w:20, h:20, alive:true, spin:0 },
-  toast:null
-};
-
-function resetWorld(quiet){
-  G.player = { x:100, y:100, w:32, h:32, vx:0, vy:0, ground:false };
-  G.coin = { x:620, y:320, w:20, h:20, alive:true, spin:0 };
-  G.score = 0; G.time = 0;
-  document.getElementById('score-val').textContent = '0';
-  if(!quiet) log('info', t('log.reset'));
+function activeEntry() {
+  for (var i = 0; i < S.open.length; i++) if (S.open[i].path === S.active) return S.open[i];
+  return null;
 }
 
-function rrect(x,y,w,h,r){
-  r = Math.min(r, w/2, h/2);
+function gameOf(path) {
+  var m = /^games\/([^/]+)\//.exec(path || '');
+  if (m) return m[1];
+  return S.games.length ? S.games[0].game : '';
+}
+
+function saveActive() {
+  var f = activeEntry();
+  if (!f) return;
+  api.save(f.path, f.content).then(function (res) {
+    if (!res.ok) { log('error', res.error || 'save failed'); return; }
+    f.saved = f.content;
+    f.dirty = false;
+    markDirty();
+    renderTabs();
+    log('ok', 'saved ' + f.path);
+  });
+}
+
+function markDirty() {
+  var f = activeEntry();
+  $('dirty').classList.toggle('dirty', !!(f && f.dirty));
+  $('btn-save').disabled = !(f && f.dirty);
+}
+
+// ---------------------------------------------------------------- tabs
+function renderTabs() {
+  var box = $('tabs');
+  box.innerHTML = '';
+  S.open.forEach(function (f) {
+    var tab = document.createElement('div');
+    tab.className = 'tab' + (f.path === S.active ? ' on' : '');
+    tab.innerHTML = '<span></span><span class="x">×</span>';
+    tab.firstChild.textContent = f.name + (f.dirty ? ' •' : '');
+    tab.onclick = function (e) {
+      if (e.target.className === 'x') {
+        S.open = S.open.filter(function (x) { return x.path !== f.path; });
+        if (S.active === f.path) S.active = S.open.length ? S.open[S.open.length - 1].path : null;
+        renderTabs(); paintEditor(); renderView(); refreshSelection();
+        return;
+      }
+      S.active = f.path;
+      renderTabs(); paintEditor(); renderView(); refreshSelection();
+    };
+    box.appendChild(tab);
+  });
+}
+
+// ---------------------------------------------------------------- editor
+var ed = $('ed');
+var hl = $('hl');
+var gutter = $('gutter');
+
+function paintEditor() {
+  var f = activeEntry();
+  var text = f ? f.content : '';
+  if (ed.value !== text) ed.value = text;
+  paintHighlight();
+  $('st-path').textContent = f ? f.path : 'no file open';
+  markDirty();
+  updatePos();
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+var KEYWORDS = ['scene', 'window', 'background', 'thing', 'rule', 'when', 'rust', 'warp',
+  'node', 'link', 'star', 'axis', 'segment', 'use', 'at', 'moves', 'falls', 'square', 'player',
+  'static', 'spins', 'edible', 'text', 'always', 'hold', 'release', 'press', 'grounded', 'hits',
+  'offscreen', 'and', 'or', 'speed', 'jump', 'vanish', 'respawn', 'say', 'score', 'left',
+  'right', 'up', 'down', 'space', 'enter', 'do'];
+
+// Cosmetic only. The compiler is the authority; this just makes it readable.
+function highlight(text) {
+  var re = new RegExp(
+    '(\\/\\/[^\\n]*)' +
+    '|("(?:[^"\\\\]|\\\\.)*")' +
+    '|(#[0-9a-fA-F]{6})' +
+    '|(-?\\d+(?:\\.\\d+)?)' +
+    '|\\b(' + KEYWORDS.join('|') + ')\\b', 'g');
+  var out = '', last = 0, m;
+  while ((m = re.exec(text))) {
+    out += escapeHtml(text.slice(last, m.index));
+    if (m[1]) out += '<span class="c">' + escapeHtml(m[1]) + '</span>';
+    else if (m[2]) out += '<span class="s">' + escapeHtml(m[2]) + '</span>';
+    else if (m[3]) out += '<span class="h">' + escapeHtml(m[3]) + '</span>';
+    else if (m[4]) out += '<span class="n">' + escapeHtml(m[4]) + '</span>';
+    else out += '<span class="k">' + escapeHtml(m[5]) + '</span>';
+    last = m.index + m[0].length;
+  }
+  out += escapeHtml(text.slice(last));
+  return out + '\n';
+}
+
+function paintHighlight() {
+  hl.innerHTML = highlight(ed.value);
+  var f = activeEntry();
+  var errs = {}, warns = {};
+  if (f) {
+    S.diagnostics.forEach(function (d) {
+      if (d.file !== f.path) return;
+      if (d.severity === 'error') errs[d.line] = 1; else warns[d.line] = 1;
+    });
+  }
+  var count = Math.max(ed.value.split('\n').length, 1);
+  var g = '';
+  for (var i = 1; i <= count; i++) {
+    var cls = errs[i] ? ' class="err"' : (warns[i] ? ' class="warn"' : '');
+    g += '<div' + cls + '>' + i + '</div>';
+  }
+  gutter.innerHTML = g;
+  syncScroll();
+}
+
+function syncScroll() {
+  gutter.scrollTop = ed.scrollTop;
+  hl.scrollTop = ed.scrollTop;
+  hl.scrollLeft = ed.scrollLeft;
+}
+
+ed.addEventListener('input', function () {
+  var f = activeEntry();
+  if (!f) return;
+  f.content = ed.value;
+  f.dirty = f.content !== f.saved;
+  paintHighlight();
+  markDirty();
+  renderTabs();
+  if (f.kind !== 'kiwi') renderView();
+});
+
+ed.addEventListener('scroll', syncScroll);
+ed.addEventListener('keyup', updatePos);
+ed.addEventListener('click', updatePos);
+
+function updatePos() {
+  var upto = ed.value.slice(0, ed.selectionStart).split('\n');
+  $('st-pos').textContent = 'ln ' + upto.length + ', col ' + (upto[upto.length - 1].length + 1);
+}
+
+function jumpTo(line, col) {
+  var lines = ed.value.split('\n');
+  var pos = 0;
+  for (var i = 0; i < Math.min(line - 1, lines.length); i++) pos += lines[i].length + 1;
+  ed.focus();
+  var at = pos + Math.max(0, (col || 1) - 1);
+  ed.setSelectionRange(at, at);
+  ed.scrollTop = Math.max(0, (line - 4) * 20);
+  syncScroll();
+  updatePos();
+}
+
+// ---------------------------------------------------------------- build
+function build() {
+  var f = activeEntry();
+  var game = gameOf(f ? f.path : '');
+  if (!game) { log('error', 'no game to build'); return; }
+  $('btn-build').disabled = true;
+
+  // save every dirty tab first: building stale bytes wastes an afternoon
+  var saves = S.open.filter(function (e) { return e.dirty; }).map(function (e) {
+    return api.save(e.path, e.content).then(function (r) {
+      if (r.ok) { e.saved = e.content; e.dirty = false; }
+      return r;
+    });
+  });
+
+  Promise.all(saves).then(function () {
+    markDirty(); renderTabs();
+    return api.build(game, S.target);
+  }).then(function (res) {
+    S.diagnostics = res.diagnostics || [];
+    paintHighlight();
+    renderProblems(game, res);
+    if (res.ok) {
+      if (S.target === 'html') {
+        S.built = res.code;
+        renderPreview();
+      } else {
+        log('ok', 'built ' + game + ' → ' + res.target + ' (' + res.code.split('\n').length + ' lines)');
+      }
+    }
+  }).catch(function (e) {
+    log('error', 'build failed: ' + e.message);
+  }).then(function () {
+    $('btn-build').disabled = false;
+  });
+}
+
+function renderProblems(game, res) {
+  var box = $('log');
+  box.innerHTML = '';
+  var diags = res.diagnostics || [];
+  var errs = diags.filter(function (d) { return d.severity === 'error'; });
+  var warns = diags.filter(function (d) { return d.severity !== 'error'; });
+
+  $('count-ok').textContent = errs.length
+    ? errs.length + (errs.length === 1 ? ' error' : ' errors') + ', ' + warns.length + ' warning' + (warns.length === 1 ? '' : 's')
+    : (warns.length ? warns.length + ' warning' + (warns.length === 1 ? '' : 's') : 'no problems');
+  $('build-target').textContent = game + ' · ' + (res.target || S.target);
+
+  diags.forEach(function (d) {
+    var row = document.createElement('div');
+    row.className = 'line click ' + (d.severity === 'error' ? 'error' : 'warning');
+    var file = (d.file || '').split('/').pop();
+    row.innerHTML = '<span class="where">' + escapeHtml(file + ':' + d.line + ':' + d.col) + '</span>' +
+      '<span class="msg">' + escapeHtml(d.message) + '</span>' +
+      (d.hint ? '<span class="hint">' + escapeHtml(d.hint) + '</span>' : '');
+    row.onclick = function () {
+      var openIt = Promise.resolve();
+      if (d.file && d.file !== S.active && d.file.indexOf('<') !== 0) {
+        openIt = new Promise(function (r) { openFile(d.file); setTimeout(r, 60); });
+      }
+      openIt.then(function () {
+        setView('code');
+        jumpTo(d.line, d.col);
+      });
+    };
+    box.appendChild(row);
+  });
+}
+
+function log(kind, message) {
+  var row = document.createElement('div');
+  row.className = 'line ' + kind;
+  row.innerHTML = '<span class="msg">' + escapeHtml(message) + '</span>';
+  $('log').appendChild(row);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+// ---------------------------------------------------------------- views
+function setView(v) {
+  S.view = v;
+  $('view-code').hidden = v !== 'code';
+  $('view-warp').hidden = v !== 'warp';
+  $('view-star').hidden = v !== 'star';
+  $('view-preview').hidden = v !== 'preview';
+  var btns = document.querySelectorAll('#rail button');
+  for (var i = 0; i < btns.length; i++) btns[i].classList.toggle('on', btns[i].dataset.view === v);
+  renderView();
+}
+
+function renderView() {
+  if (S.view === 'warp') drawWarp();
+  if (S.view === 'star') drawStar();
+  if (S.view === 'preview') renderPreview();
+}
+
+function renderPreview() {
+  var frame = $('frame');
+  var empty = $('preview-empty');
+  if (!S.built) { frame.hidden = true; empty.hidden = false; return; }
+  empty.hidden = true;
+  frame.hidden = false;
+  frame.srcdoc = S.built;
+}
+
+// ---------------------------------------------------------------- warp
+// The file is the graph. Positions live in the file (`@ x y`), so dragging edits
+// the text and Save writes the text. No shadow state to drift out of sync.
+function parseWarp(text) {
+  var nodes = [], links = [];
+  text.split('\n').forEach(function (line, i) {
+    var n = /^\s*node\s+(\S+)\s+(when|do)\s+(.*?)\s+@\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*$/.exec(line);
+    if (n) { nodes.push({ id: n[1], kind: n[2], body: n[3], x: +n[4], y: +n[5], line: i }); return; }
+    var l = /^\s*link\s+(\S+)\s*->\s*(\S+)/.exec(line);
+    if (l) links.push({ from: l[1], to: l[2], line: i });
+  });
+  return { nodes: nodes, links: links };
+}
+
+function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
-  ctx.moveTo(x+r,y);
-  ctx.arcTo(x+w,y,x+w,y+h,r);
-  ctx.arcTo(x+w,y+h,x,y+h,r);
-  ctx.arcTo(x,y+h,x,y,r);
-  ctx.arcTo(x,y,x+w,y,r);
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
 
-function draw(){
-  ctx.fillStyle = '#F7FBF8';
-  ctx.fillRect(0,0,gameCanvas.width,gameCanvas.height);
+function clip(s, n) {
+  return s.length > n ? s.slice(0, n - 1) + '…' : s;
+}
 
-  ctx.strokeStyle = 'rgba(120,160,135,.12)';
-  ctx.lineWidth = 1;
-  for(let x=0;x<W;x+=40){ ctx.beginPath(); ctx.moveTo(x*S,0); ctx.lineTo(x*S,gameCanvas.height); ctx.stroke(); }
-  for(let y=0;y<H;y+=40){ ctx.beginPath(); ctx.moveTo(0,y*S); ctx.lineTo(gameCanvas.width,y*S); ctx.stroke(); }
+function fit(cv, wrap) {
+  var dpr = window.devicePixelRatio || 1;
+  var w = wrap.clientWidth, h = wrap.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr;
+  cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  var ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx: ctx, w: w, h: h };
+}
 
-  ctx.fillStyle = '#D7E3DA';
-  rrect(0, 460*S, 960*S, 40*S, 8*S);
-  ctx.fill();
+function drawWarp() {
+  var f = activeEntry();
+  var wrap = $('view-warp');
+  if (!f || wrap.hidden) return;
+  var view = fit($('warp'), wrap);
+  var ctx = view.ctx;
 
-  if(G.coin.alive){
-    const bob = Math.sin(G.coin.spin*2)*4;
-    ctx.save();
-    ctx.shadowColor = 'rgba(240,180,60,.5)';
-    ctx.shadowBlur = 14*S;
-    ctx.fillStyle = '#FFC94D';
-    rrect(G.coin.x*S,(G.coin.y+bob)*S,G.coin.w*S,G.coin.h*S,6*S);
+  if (f.kind !== 'kiwiwarp') {
+    ctx.fillStyle = '#8b97a8';
+    ctx.font = '13px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillText('Open a .kiwiwarp file to see its graph.', 24, 34);
+    return;
+  }
+
+  var g = parseWarp(f.content);
+  var byId = {};
+  g.nodes.forEach(function (n) { byId[n.id] = n; });
+
+  ctx.lineWidth = 2;
+  g.links.forEach(function (l) {
+    var a = byId[l.from], b = byId[l.to];
+    if (!a || !b) return;
+    var ax = a.x + 150, ay = a.y + 26, bx = b.x, by = b.y + 26;
+    var mid = (ax + bx) / 2;
+    ctx.strokeStyle = '#17a34a';
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.bezierCurveTo(mid, ay, mid, by, bx, by);
+    ctx.stroke();
+    ctx.fillStyle = '#17a34a';
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx - 8, by - 4.5);
+    ctx.lineTo(bx - 8, by + 4.5);
+    ctx.closePath();
     ctx.fill();
-    ctx.restore();
-    ctx.fillStyle = 'rgba(255,255,255,.6)';
-    rrect((G.coin.x+5)*S,(G.coin.y+bob+4)*S,5*S,5*S,2*S);
+  });
+
+  g.nodes.forEach(function (n) {
+    var gate = n.kind === 'when';
+    roundRect(ctx, n.x, n.y, 150, 52, 12);
+    ctx.fillStyle = gate ? '#e8f7ee' : '#eef3ff';
     ctx.fill();
-  }
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = gate ? '#17a34a' : '#3b6fe0';
+    ctx.stroke();
 
-  const p = G.player;
-  ctx.save();
-  ctx.shadowColor = 'rgba(23,163,74,.28)';
-  ctx.shadowBlur = 16*S;
-  ctx.shadowOffsetY = 4*S;
-  const g = ctx.createLinearGradient(p.x*S,p.y*S,p.x*S,(p.y+p.h)*S);
-  g.addColorStop(0,'#35C46B');
-  g.addColorStop(1,'#17A34A');
-  ctx.fillStyle = g;
-  rrect(p.x*S,p.y*S,p.w*S,p.h*S,8*S);
-  ctx.fill();
-  ctx.restore();
-
-  ctx.fillStyle = 'rgba(255,255,255,.95)';
-  rrect((p.x+8)*S,(p.y+9)*S,6*S,7*S,2.5*S); ctx.fill();
-  rrect((p.x+18)*S,(p.y+9)*S,6*S,7*S,2.5*S); ctx.fill();
-  ctx.fillStyle = '#134A28';
-  const shift = p.vx>0?1.5:p.vx<0?-1.5:0;
-  ctx.beginPath(); ctx.arc((p.x+11+shift)*S,(p.y+12.5)*S,2*S,0,Math.PI*2); ctx.fill();
-  ctx.beginPath(); ctx.arc((p.x+21+shift)*S,(p.y+12.5)*S,2*S,0,Math.PI*2); ctx.fill();
-
-  ctx.fillStyle = '#5D6B76';
-  ctx.font = '700 ' + (20*S) + 'px -apple-system,"PingFang SC",sans-serif';
-  ctx.fillText(String(G.score), 24*S, 38*S);
-
-  if(G.toast && G.toast.life>0){
-    ctx.globalAlpha = Math.min(1, G.toast.life*2);
-    const tw = ctx.measureText(G.toast.text).width;
-    ctx.fillStyle = '#17A34A';
-    rrect(G.toast.x*S-6*S,(G.toast.y-G.toast.rise)*S-26*S,tw+22*S,24*S,8*S);
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.font = '700 ' + (13*S) + 'px -apple-system,"PingFang SC",sans-serif';
-    ctx.fillText(G.toast.text,(G.toast.x)*S+5*S,(G.toast.y-G.toast.rise)*S-9*S);
-    ctx.globalAlpha = 1;
-  }
+    ctx.fillStyle = gate ? '#0f7a37' : '#2c56b8';
+    ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillText(gate ? 'WHEN' : 'DO', n.x + 12, n.y + 17);
+    ctx.fillStyle = '#16202b';
+    ctx.font = '600 12.5px ui-monospace, Menlo, monospace';
+    ctx.fillText(clip(n.id, 12), n.x + 12, n.y + 35);
+    ctx.fillStyle = '#55637a';
+    ctx.font = '11px ui-monospace, Menlo, monospace';
+    ctx.fillText(clip(n.body, 18), n.x + 58, n.y + 35);
+  });
 }
 
-function hit(a,b){
-  return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
-}
-
-function step(dt){
-  const p = G.player, k = G.keys;
-  const inWindow = function(a,b){ return G.time >= a && G.time < b; };
-
-  if(k['a']||k['arrowleft']) p.vx = -cfg.speed;
-  else if(k['d']||k['arrowright']) p.vx = cfg.speed;
-  else p.vx = 0;
-
-  if((k[' ']||k['w']||k['arrowup']) && p.ground && inWindow(0,6)){
-    p.vy = -cfg.jump;
-    p.ground = false;
-    log('ok', t('log.jump'));
+var warpHit = null;
+$('warp').addEventListener('mousedown', function (e) {
+  var f = activeEntry();
+  if (!f || f.kind !== 'kiwiwarp') return;
+  var r = e.target.getBoundingClientRect();
+  var mx = e.clientX - r.left, my = e.clientY - r.top;
+  var g = parseWarp(f.content);
+  for (var i = 0; i < g.nodes.length; i++) {
+    var n = g.nodes[i];
+    if (mx >= n.x && mx <= n.x + 150 && my >= n.y && my <= n.y + 52) {
+      warpHit = { node: n, dx: mx - n.x, dy: my - n.y };
+      return;
+    }
   }
-
-  p.vy += cfg.gravity*dt;
-  p.x += p.vx*dt;
-  p.y += p.vy*dt;
-
-  if(p.x < 0) p.x = 0;
-  if(p.x > W-p.w) p.x = W-p.w;
-
-  const groundTop = 460;
-  p.ground = false;
-  if(p.y+p.h >= groundTop && p.y+p.h <= groundTop+60 && p.vy >= 0){
-    p.y = groundTop-p.h; p.vy = 0; p.ground = true;
-  }
-
-  if(G.coin.alive && hit(p,G.coin)){
-    G.coin.alive = false;
-    G.score++;
-    document.getElementById('score-val').textContent = G.score;
-    log('ok', t('log.coin') + G.score);
-    G.toast = { text: t('toast'), x:G.coin.x+10, y:G.coin.y, life:1, rise:0 };
-  }
-  if(G.toast && G.toast.life>0){ G.toast.life -= dt; G.toast.rise += dt*26; }
-
-  G.coin.spin += dt;
-  G.time += dt;
-
-  if(p.y > H){ p.x = 100; p.y = 100; p.vy = 0; log('warn', t('log.fall')); }
-}
-
-function loop(now){
-  if(!G.running) return;
-  const dt = Math.min(0.033, (now-G.last)/1000 || 0);
-  G.last = now;
-  step(dt);
-  draw();
-  renderHead();
-
-  G.frames++;
-  G.fpsT += dt;
-  if(G.fpsT >= 0.5){
-    document.getElementById('fps-val').textContent = Math.round(G.frames/G.fpsT);
-    G.frames = 0; G.fpsT = 0;
-  }
-  G.raf = requestAnimationFrame(loop);
-}
-
-const btnRun = document.getElementById('btn-run');
-const btnLabel = document.getElementById('btn-run-label');
-const preview = document.getElementById('preview');
-const sbState = document.getElementById('sb-state');
-
-function start(){
-  if(G.running) return;
-  resetWorld(true);
-  G.running = true;
-  G.last = performance.now();
-  preview.classList.add('on');
-  btnRun.classList.add('stop');
-  btnLabel.textContent = t('stop');
-  sbState.innerHTML = '<span class="live">● ' + t('running') + '</span>';
-  log('info', t('log.build'));
-  log('info', t('log.things'));
-  log('info', t('log.rules'));
-  log('ok', t('log.play'));
-  G.raf = requestAnimationFrame(loop);
-}
-function stop(){
-  if(!G.running) return;
-  G.running = false;
-  cancelAnimationFrame(G.raf);
-  preview.classList.remove('on');
-  btnRun.classList.remove('stop');
-  btnLabel.textContent = t('run');
-  sbState.textContent = t('idle');
-  log('warn', t('log.stopped'));
-}
-btnRun.onclick = function(){ G.running ? stop() : start(); };
-document.getElementById('btn-preview-stop').onclick = stop;
-
-window.addEventListener('keydown', function(e){
-  const k = e.key.toLowerCase();
-  G.keys[k] = true;
-  if(G.running && [' ','arrowup','arrowdown','arrowleft','arrowright'].indexOf(k) >= 0) e.preventDefault();
-  if(k === 'r' && G.running){ resetWorld(); G.coin.alive = true; }
 });
-window.addEventListener('keyup', function(e){ G.keys[e.key.toLowerCase()] = false; });
-window.addEventListener('blur', function(){ G.keys = {}; });
 
-document.getElementById('s-speed').oninput = function(e){
-  cfg.speed = +e.target.value;
-  document.getElementById('v-speed').textContent = e.target.value;
-};
-document.getElementById('s-grav').oninput = function(e){
-  cfg.gravity = +e.target.value;
-  document.getElementById('v-grav').textContent = e.target.value;
-};
+window.addEventListener('mousemove', function (e) {
+  if (!warpHit) return;
+  var f = activeEntry();
+  if (!f) return;
+  var r = $('warp').getBoundingClientRect();
+  var x = Math.max(8, Math.round(e.clientX - r.left - warpHit.dx));
+  var y = Math.max(8, Math.round(e.clientY - r.top - warpHit.dy));
+  var lines = f.content.split('\n');
+  var next = lines[warpHit.node.line].replace(/@\s*-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?/, '@ ' + x + ' ' + y);
+  if (next !== lines[warpHit.node.line]) {
+    lines[warpHit.node.line] = next;
+    f.content = lines.join('\n');
+    f.dirty = f.content !== f.saved;
+    ed.value = f.content;
+    warpHit.node.x = x;
+    warpHit.node.y = y;
+    drawWarp();
+    markDirty();
+    renderTabs();
+  }
+});
 
-/* ============================================================
-   Apply a language
-   ============================================================ */
-function applyLang(lang){
-  LANG = lang;
-  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-  document.getElementById('btn-lang').textContent = lang === 'zh' ? 'EN' : '中文';
+window.addEventListener('mouseup', function () {
+  if (warpHit) { paintHighlight(); updatePos(); }
+  warpHit = null;
+  starHit = null;
+});
 
-  document.querySelectorAll('[data-i18n]').forEach(function(el){ el.textContent = t(el.dataset.i18n); });
-  document.querySelectorAll('[data-i18n-title]').forEach(function(el){ el.title = t(el.dataset.i18nTitle); });
-
-  document.getElementById('star-note').innerHTML = t('star.note');
-  document.getElementById('preview-foot').innerHTML = t('keys');
-  document.getElementById('sb-rules').textContent = t('status.rules');
-  document.getElementById('ins-name').textContent = lang === 'zh' ? '玩家' : 'Player';
-
-  renderCode();
-  renderDoc();
-  buildWarp();
-  show(VIEW);
-
-  btnLabel.textContent = G.running ? t('stop') : t('run');
-  if(!G.running) sbState.textContent = t('idle');
+// ---------------------------------------------------------------- star
+function parseStar(text) {
+  var length = 10, from = 0, segments = [];
+  text.split('\n').forEach(function (line, i) {
+    var a = /^\s*axis\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/.exec(line);
+    if (a) { from = +a[1]; length = +a[2]; return; }
+    var s = /^\s*segment\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+use\s+"([^"]*)"/.exec(line);
+    if (s) segments.push({ start: +s[1], end: +s[2], uses: s[3], line: i });
+  });
+  return { length: length, from: from, segments: segments };
 }
 
-document.getElementById('btn-lang').onclick = function(){
-  applyLang(LANG === 'en' ? 'zh' : 'en');
-  logsEl.innerHTML = ''; logCount = 0; countEl.textContent = '0';
-  log('info', t('log.ready'));
-  log('ok', t('log.doors'));
+var starHit = null;
+
+function starGeom(width, st) {
+  var padL = 56, padR = 32;
+  var trackW = Math.max(200, width - padL - padR);
+  var per = trackW / Math.max(1, st.length);
+  return {
+    padL: padL,
+    per: per,
+    from: st.from,
+    X: function (t) { return padL + (t - st.from) * per; }
+  };
+}
+
+function drawStar() {
+  var f = activeEntry();
+  var wrap = $('view-star');
+  if (!f || wrap.hidden) return;
+  var view = fit($('star'), wrap);
+  var ctx = view.ctx;
+
+  if (f.kind !== 'kiwistar') {
+    ctx.fillStyle = '#8b97a8';
+    ctx.font = '13px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillText('Open a .kiwistar file to see its timeline.', 24, 34);
+    return;
+  }
+
+  var st = parseStar(f.content);
+  var geo = starGeom(view.w, st);
+  var top = 96;
+
+  ctx.strokeStyle = '#d6dde9';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(geo.padL, top + 60);
+  ctx.lineTo(geo.X(st.length), top + 60);
+  ctx.stroke();
+
+  ctx.fillStyle = '#8b97a8';
+  ctx.font = '11px ui-monospace, Menlo, monospace';
+  var step = Math.max(1, Math.round(st.length / 12));
+  for (var t = 0; t <= st.length; t += step) {
+    var x = geo.X(t);
+    ctx.beginPath();
+    ctx.moveTo(x, top + 54);
+    ctx.lineTo(x, top + 66);
+    ctx.stroke();
+    ctx.fillText(t + 's', x - 8, top + 82);
+  }
+
+  st.segments.forEach(function (s) {
+    var x1 = geo.X(s.start), x2 = geo.X(s.end);
+    roundRect(ctx, x1 + 2, top + 6, Math.max(28, x2 - x1 - 4), 42, 12);
+    ctx.fillStyle = '#e8f7ee';
+    ctx.fill();
+    ctx.strokeStyle = '#17a34a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#0f7a37';
+    ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillText(clip(s.uses, 18), x1 + 12, top + 32);
+    ctx.fillStyle = '#17a34a';
+    ctx.fillRect(x2 - 8, top + 6, 4, 42);
+  });
+
+  var px = geo.X(0);
+  ctx.strokeStyle = '#d64545';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(px, top - 12);
+  ctx.lineTo(px, top + 60);
+  ctx.stroke();
+  ctx.fillStyle = '#d64545';
+  ctx.beginPath();
+  ctx.arc(px, top - 14, 4, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+$('star').addEventListener('mousedown', function (e) {
+  var f = activeEntry();
+  if (!f || f.kind !== 'kiwistar') return;
+  var r = e.target.getBoundingClientRect();
+  var mx = e.clientX - r.left;
+  var st = parseStar(f.content);
+  var geo = starGeom(r.width, st);
+  for (var i = 0; i < st.segments.length; i++) {
+    var s = st.segments[i];
+    var x1 = geo.X(s.start), x2 = geo.X(s.end);
+    if (mx >= x1 && mx <= x2) {
+      starHit = {
+        seg: s,
+        mode: mx > x2 - 12 ? 'end' : 'move',
+        grab: mx - x1,
+        geo: geo,
+        length: st.length
+      };
+      return;
+    }
+  }
+});
+
+window.addEventListener('mousemove', function (e) {
+  if (!starHit) return;
+  var f = activeEntry();
+  if (!f) return;
+  var r = $('star').getBoundingClientRect();
+  var mx = e.clientX - r.left;
+  var t = starHit.geo.from + (mx - (starHit.mode === 'move' ? starHit.grab : 0) - starHit.geo.padL) / starHit.geo.per;
+  var a = starHit.seg.start, b = starHit.seg.end;
+  if (starHit.mode === 'end') {
+    b = Math.max(a + 0.5, Math.round(t * 2) / 2);
+  } else {
+    var len = b - a;
+    a = Math.max(0, Math.min(starHit.length - len, Math.round(t * 2) / 2));
+    b = a + len;
+  }
+  var lines = f.content.split('\n');
+  var next = lines[starHit.seg.line].replace(/(segment\s+)-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?/, '$1' + a + ' ' + b);
+  if (next !== lines[starHit.seg.line]) {
+    lines[starHit.seg.line] = next;
+    f.content = lines.join('\n');
+    f.dirty = f.content !== f.saved;
+    ed.value = f.content;
+    starHit.seg.start = a;
+    starHit.seg.end = b;
+    drawStar();
+    markDirty();
+    renderTabs();
+  }
+});
+
+// ---------------------------------------------------------------- wiring
+$('rail').addEventListener('click', function (e) {
+  var b = e.target.closest('button');
+  if (b) setView(b.dataset.view);
+});
+
+$('targets').addEventListener('click', function (e) {
+  var b = e.target.closest('button');
+  if (!b) return;
+  S.target = b.dataset.target;
+  var all = document.querySelectorAll('#targets button');
+  for (var i = 0; i < all.length; i++) all[i].classList.toggle('on', all[i] === b);
+  $('st-target').textContent = S.target;
+});
+
+$('btn-save').onclick = saveActive;
+$('btn-build').onclick = function () {
+  build();
+  if (S.target === 'html') setView('preview');
 };
 
-applyLang('en');
-draw();
-renderHead();
-log('info', t('log.ready'));
-log('ok', t('log.doors'));
+window.addEventListener('keydown', function (e) {
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); saveActive(); }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'b') { e.preventDefault(); build(); }
+});
+
+window.addEventListener('resize', function () { renderView(); });
+
+boot();
 </script>
 </body>
 </html>

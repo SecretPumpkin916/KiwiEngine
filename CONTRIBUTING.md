@@ -20,19 +20,22 @@ something is "does this make the engine easier to explain?"
 ## Before you send a patch
 
 ```bash
-cargo test --workspace      # unit tests, including the cross-language equivalence test
+cargo test --workspace                       # includes the cross-language equivalence test
 cargo fmt --all --check
-cargo clippy --workspace -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 (cd tools/kiwiwatch && go vet ./... && go build -o /dev/null .)
-cargo run -q -p kiwi-cli -- build first-game   # generated Rust must still compile
+
+cargo run -q -p kiwi-cli -- check first-game          # no diagnostics expected
+cargo run -q -p kiwi-cli -- build first-game -t bevy  # generated Rust must compile
 cargo check -p first-game
+cargo run -q -p kiwi-cli -- build first-game -t html  # generated page
 ```
 
 CI runs exactly this. A patch that fails any line is not ready.
 
 ## Adding a language
 
-One line in `VOCAB` (`crates/kiwi-script/src/lib.rs`):
+One line in `VOCAB` (`crates/kiwi-script/src/vocab.rs`):
 
 ```rust
 ("scene", &["scene", "场景", "シーン", "escena", "szene", "scène", "tu-szene"]),
@@ -45,16 +48,28 @@ intentional, because otherwise the last writer silently wins.
 
 ## Adding a part, a condition or an action
 
-Four places, in this order:
+Six places, in this order:
 
 1. `crates/kiwi-core/src/parts.rs` — the part itself and its built-in behaviour
-2. `crates/kiwi-core/src/dsl.rs` — how the interpreter evaluates it
-3. `crates/kiwi-script/src/lib.rs` — the `When`/`Do` variant, its parser branch,
-   and its `when_expr`/`do_expr` generator branch
-4. `VOCAB` — at least the English spelling, plus any translations you are sure of
+2. `crates/kiwi-core/src/dsl.rs` — how the Rust interpreter evaluates it
+3. `crates/kiwi-script/src/ast.rs` — the `When` / `Do` / part variant
+4. `crates/kiwi-script/src/parser.rs` — the branch that parses it, with a
+   `Diagnostic` for every way the line can be wrong
+5. every backend — `gen/bevy.rs`, `gen/json.rs`, and `gen/html.rs` (which needs a
+   `case` in the runtime's `test()` or `run()` as well)
+6. `VOCAB` — at least the English spelling, plus any translations you are sure of
 
-Forgetting step 3's generator branch will compile and then silently emit nothing;
-the test suite should gain a case for it.
+Forgetting a backend compiles and then silently emits nothing, or emits a tag the
+HTML runtime ignores. Add a test that compiles the new construct for all three
+targets; the existing tests show the shape.
+
+## Style
+
+- Diagnostics are data, never `panic!`. A bad script is a user mistake, not a bug.
+- Report every error you can, not the first one.
+- Never parse twice. If the tree needs a value, put it in the tree.
+- The editor has no shadow state: every view edits the text, and the text is what
+  gets saved.
 
 ## Scripts versus Rust
 
