@@ -140,14 +140,14 @@ kiwi-core = {{ path = "../../crates/kiwi-core" }}
 
     let _ = fs::create_dir_all(dir.join("scripts"));
     let (scene_file, rules_file, scene_body, rules_body) = if lang == "zh" {
-        (
-            "场景.kiwi",
-            "规则.kiwi",
-            STARTER_SCENE_ZH,
-            STARTER_RULES_ZH,
-        )
+        ("场景.kiwi", "规则.kiwi", STARTER_SCENE_ZH, STARTER_RULES_ZH)
     } else {
-        ("scene.kiwi", "rules.kiwi", STARTER_SCENE_EN, STARTER_RULES_EN)
+        (
+            "scene.kiwi",
+            "rules.kiwi",
+            STARTER_SCENE_EN,
+            STARTER_RULES_EN,
+        )
     };
     fs::write(
         dir.join("scripts").join(scene_file),

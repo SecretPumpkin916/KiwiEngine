@@ -46,9 +46,18 @@ use std::sync::OnceLock;
 /// 3. A new language is just more strings in the same array.
 pub const VOCAB: &[(&str, &[&str])] = &[
     // ---- scene structure ----
-    ("scene", &["scene", "场景", "シーン", "escena", "szene", "scène"]),
-    ("window", &["window", "窗口", "ウインドウ", "ventana", "fenster"]),
-    ("background", &["background", "背景", "背景色", "fondo", "hintergrund"]),
+    (
+        "scene",
+        &["scene", "场景", "シーン", "escena", "szene", "scène"],
+    ),
+    (
+        "window",
+        &["window", "窗口", "ウインドウ", "ventana", "fenster"],
+    ),
+    (
+        "background",
+        &["background", "背景", "背景色", "fondo", "hintergrund"],
+    ),
     ("thing", &["thing", "东西", "对象", "モノ", "cosa", "ding"]),
     ("rule", &["rule", "规则", "ルール", "regla", "regel"]),
     ("when", &["when", "当", "如果", "とき", "cuando", "wenn"]),
@@ -58,10 +67,16 @@ pub const VOCAB: &[(&str, &[&str])] = &[
     ("moves", &["moves", "会动", "移动", "うごく", "se-mueve"]),
     ("falls", &["falls", "会掉", "重力", "おちる", "cae"]),
     ("square", &["square", "是方块", "方块", "四角", "cuadrado"]),
-    ("player", &["player", "是玩家", "玩家", "プレイヤー", "jugador"]),
+    (
+        "player",
+        &["player", "是玩家", "玩家", "プレイヤー", "jugador"],
+    ),
     ("static", &["static", "不会动", "固定", "静止", "fijo"]),
     ("spins", &["spins", "会转", "旋转", "回る", "gira"]),
-    ("edible", &["edible", "能吃", "可吃", "たべられる", "comestible"]),
+    (
+        "edible",
+        &["edible", "能吃", "可吃", "たべられる", "comestible"],
+    ),
     ("text", &["text", "是文字", "文字", "テキスト", "texto"]),
     // ---- conditions ----
     ("always", &["always", "总是", "一直", "いつも", "siempre"]),
@@ -70,14 +85,20 @@ pub const VOCAB: &[(&str, &[&str])] = &[
     ("press", &["press", "按下", "押した", "pulsar"]),
     ("grounded", &["grounded", "站在地上", "着地", "en-suelo"]),
     ("hits", &["hits", "碰到", "当たる", "toca"]),
-    ("offscreen", &["offscreen", "掉出屏幕", "掉出世界", "画面外", "fuera"]),
+    (
+        "offscreen",
+        &["offscreen", "掉出屏幕", "掉出世界", "画面外", "fuera"],
+    ),
     ("and", &["and", "且", "并且", "而且", "かつ", "y"]),
     ("or", &["or", "或", "或者", "または", "o"]),
     // ---- actions ----
     ("speed", &["speed", "速度", "速さ", "velocidad"]),
     ("jump", &["jump", "往上跳", "跳", "ジャンプ", "saltar"]),
     ("vanish", &["vanish", "消失", "消える", "desaparecer"]),
-    ("respawn", &["respawn", "回到", "重生", "復帰", "reaparecer"]),
+    (
+        "respawn",
+        &["respawn", "回到", "重生", "復帰", "reaparecer"],
+    ),
     ("say", &["say", "说", "言う", "decir"]),
     ("score", &["score", "分数", "点", "スコア", "puntos"]),
     // ---- keys ----
@@ -335,8 +356,8 @@ pub fn read_script(src: &str, project: &mut Project) -> Result<()> {
                 current = Some(project.scene.things.len() - 1);
             }
             "at" => {
-                let (x, y) = position(tail)
-                    .ok_or_else(|| err(line_no, &line, "write `at (100, 100)`"))?;
+                let (x, y) =
+                    position(tail).ok_or_else(|| err(line_no, &line, "write `at (100, 100)`"))?;
                 let t = thing_mut(&mut project.scene, &current, line_no, &line)?;
                 t.x = x;
                 t.y = y;
@@ -368,8 +389,8 @@ pub fn read_script(src: &str, project: &mut Project) -> Result<()> {
                 rule_name = quoted(tail).unwrap_or_else(|| "rule".into());
             }
             "when" => {
-                let (premise, consequence) = split_arrow(tail)
-                    .ok_or_else(|| err(line_no, &line, "missing `->`"))?;
+                let (premise, consequence) =
+                    split_arrow(tail).ok_or_else(|| err(line_no, &line, "missing `->`"))?;
                 let when = parse_when(premise.trim(), line_no, &line)?;
                 let run = parse_actions(consequence.trim(), line_no, &line)?;
                 project.scene.rules.push(RuleRow {
@@ -456,17 +477,11 @@ pub fn read_warp(src: &str, project: &mut Project) -> Result<()> {
                 }
             }
             "link" => {
-                let (a, b) = split_arrow(tail)
-                    .ok_or_else(|| err(line_no, &line, "a link needs `->`"))?;
+                let (a, b) =
+                    split_arrow(tail).ok_or_else(|| err(line_no, &line, "a link needs `->`"))?;
                 links.push((a.trim().into(), b.trim().into()));
             }
-            other => {
-                return Err(err(
-                    line_no,
-                    &line,
-                    format!("`.kiwiwarp` has no `{other}`"),
-                ))
-            }
+            other => return Err(err(line_no, &line, format!("`.kiwiwarp` has no `{other}`"))),
         }
     }
 
@@ -492,14 +507,9 @@ pub fn read_warp(src: &str, project: &mut Project) -> Result<()> {
         }
     }
 
-    project.warps.insert(
-        name.clone(),
-        vec![RuleRow {
-            name,
-            when,
-            run,
-        }],
-    );
+    project
+        .warps
+        .insert(name.clone(), vec![RuleRow { name, when, run }]);
     Ok(())
 }
 
@@ -554,13 +564,7 @@ pub fn read_star(src: &str, project: &mut Project) -> Result<()> {
                     uses: quoted(who).unwrap_or_default(),
                 });
             }
-            other => {
-                return Err(err(
-                    line_no,
-                    &line,
-                    format!("`.kiwistar` has no `{other}`"),
-                ))
-            }
+            other => return Err(err(line_no, &line, format!("`.kiwistar` has no `{other}`"))),
         }
     }
 
@@ -595,7 +599,7 @@ fn split_first(s: &str) -> (&str, &str) {
 }
 
 fn first_word(s: &str) -> &str {
-    s.trim().split_whitespace().next().unwrap_or("")
+    s.split_whitespace().next().unwrap_or("")
 }
 
 /// Split at the **rightmost** `->` or `->`-like arrow.
@@ -664,8 +668,7 @@ fn position(s: &str) -> Option<(f32, f32)> {
 }
 
 fn number(s: &str, line_no: usize, line: &str) -> Result<f32> {
-    s.trim()
-        .split_whitespace()
+    s.split_whitespace()
         .next()
         .and_then(|t| t.parse().ok())
         .ok_or_else(|| err(line_no, line, "a number goes here"))
@@ -1186,7 +1189,7 @@ rule "Fall"
         assert_eq!(p.scene.name, "测试");
         assert_eq!(p.scene.player_name(), "玩家");
         let generated = p.generate();
-        // 隐式的「玩家」被解析成场景里那一个，而不是硬编码的英文 Player
+        // The implicit "player" resolves to that scene's thing, not to a hardcoded "Player".
         assert!(generated.contains("When::Hits(\"玩家\", \"金币\")"));
         assert!(generated.contains("Do::Vanish(\"金币\")"));
     }

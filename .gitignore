@@ -3,8 +3,8 @@
 .DS_Store
 *.log
 
-# Go 哨兵的编译产物
+# Go watcher build output
 /tools/kiwiwatch/kiwiwatch
 
-# 由 .kiwi 编译生成的，别提交
+# Generated from .kiwi sources by `kiwi build`; never commit it.
 games/*/src/main.rs

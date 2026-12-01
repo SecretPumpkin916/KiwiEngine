@@ -3,7 +3,12 @@ name = "kiwi-script"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
 description = "Compiles .kiwi / .kiwiwarp / .kiwistar into Rust"
 
 [dependencies]
-# 故意一个依赖都不加：这个编译器要能在 0.1 秒内编完
+# Deliberately zero dependencies: this compiler must build in 0.1s.
+
+[lints]
+workspace = true

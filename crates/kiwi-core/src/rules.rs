@@ -1,13 +1,13 @@
-//! # 规则（Bevy: System）
+//! # Rules (Bevy: System)
 //!
-//! 一条规则 = 一件「每帧都该检查一下」的事。
+//! A rule is one thing worth checking every frame.
 //!
-//! 写规则时你不需要知道：
-//! - 有多少个东西（0 个也不会崩）
-//! - 它们按什么顺序存在内存里
-//! - 怎么多线程
+//! Writing a rule, you never need to know:
+//! - how many things there are (zero is fine)
+//! - what order they sit in memory
+//! - how any of it is threaded
 //!
-//! 你只需要说清两件事：**看谁**（筛选）和 **做什么**（动作）。
+//! You say two things: **who to look at** (the filter) and **what to do**.
 //!
 //! ```text
 //! when hold left  ->  Player.speed = -200
@@ -19,19 +19,19 @@ use bevy::prelude::*;
 use crate::parts::*;
 use crate::{Score, SpawnPoint, WorldSize};
 
-/// 一条规则。装到引擎上，它就开始每帧工作。
+/// One rule. Install it and it starts working every frame.
 pub trait Rule: Send + Sync + 'static {
-    /// 它叫什么（会打印到日志里）。
+    /// Its name (printed to the log).
     fn name(&self) -> &'static str;
-    /// 怎么装。
+    /// How to install it.
     fn install(&self, app: &mut App);
 }
 
-/// 跳一下有多高。
+/// How hard a jump pushes.
 pub const JUMP_POWER: f32 = 520.0;
 
 // ============================================================
-// 规则「左右移动」
+// Rule "Steer"
 // ============================================================
 
 /// ```text
@@ -53,7 +53,7 @@ impl Rule for LeftRight {
 
 fn left_right(
     keys: Res<ButtonInput<KeyCode>>,
-    // 筛选：我要「有 Speed 的玩家」，别的都不要
+    // Filter: the player that has Speed. Nobody else.
     mut player: Query<(&Speed, &mut Velocity), With<Player>>,
 ) {
     let Ok((speed, mut v)) = player.single_mut() else {
@@ -72,7 +72,7 @@ fn left_right(
 }
 
 // ============================================================
-// 规则「跳跃」
+// Rule "Jump"
 // ============================================================
 
 /// ```text
@@ -97,7 +97,8 @@ fn jump(
     let Ok((mut v, mut standing)) = player.single_mut() else {
         return;
     };
-    // just_pressed：只认按下去的那一下，按住不会连跳
+    // just_pressed: only the frame the key goes down, so holding it does not
+    // machine-gun jumps.
     let pressed = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::KeyW);
     if pressed && standing.0 {
         v.0.y = JUMP_POWER;
@@ -106,7 +107,7 @@ fn jump(
 }
 
 // ============================================================
-// 规则「吃金币」
+// Rule "Eat coin"
 // ============================================================
 
 /// ```text
@@ -135,7 +136,12 @@ fn eat_coins(
     };
 
     for (entity, ct, cs) in &coins {
-        if overlap(pt.translation.truncate(), ps.size, ct.translation.truncate(), cs.size) {
+        if overlap(
+            pt.translation.truncate(),
+            ps.size,
+            ct.translation.truncate(),
+            cs.size,
+        ) {
             commands.entity(entity).despawn();
             **score += 1;
             info!("+1  ->  score {}", score.0);
@@ -143,7 +149,7 @@ fn eat_coins(
     }
 }
 
-/// 分数变了，就把屏幕上的数字改掉。
+/// The score changed; rewrite the number on screen.
 fn refresh_score(score: Res<Score>, mut texts: Query<&mut Text2d>) {
     if !score.is_changed() {
         return;
@@ -153,14 +159,14 @@ fn refresh_score(score: Res<Score>, mut texts: Query<&mut Text2d>) {
     }
 }
 
-/// 两个方块撞上了没有。
+/// Do two squares overlap?
 pub fn overlap(a: Vec2, a_size: Vec2, b: Vec2, b_size: Vec2) -> bool {
     (a.x - b.x).abs() < (a_size.x + b_size.x) * 0.5
         && (a.y - b.y).abs() < (a_size.y + b_size.y) * 0.5
 }
 
 // ============================================================
-// 规则「掉出世界」
+// Rule "Fall out"
 // ============================================================
 
 /// ```text

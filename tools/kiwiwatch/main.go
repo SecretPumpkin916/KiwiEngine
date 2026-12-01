@@ -1,16 +1,18 @@
-// kiwiwatch —— Kiwi 的小哨兵
+// kiwiwatch -- Kiwi's little sentinel.
 //
-// 它只干一件 Rust 不太情愿干的事：长期蹲在那里看文件变没变。
+// It does the one job Rust is reluctant to do: sit still for hours and watch
+// whether files changed.
 //
-// 为什么这一段用 Go：
-//   - 它没有编译期依赖，不用等 cargo 拉半天下载；
-//   - 它是独立进程，改文件时重启的是游戏，不是它自己；
-//   - 标准库就够，一个二进制，没有 node_modules 那种包袱。
+// Why this part is Go:
+//   - no build-time dependencies, so no waiting on cargo to fetch anything;
+//   - it is its own process, so a file change restarts the game, not the watcher;
+//   - the standard library is enough: one binary, no node_modules baggage.
 //
-// 用法：
+// Usage:
 //   kiwiwatch --root ../.. -- cargo run -p first-game
 //
-// 改 .rs / .toml / .world / .rule 文件 → 杀掉旧进程 → 重新起。
+// Edit a .kiwi / .kiwiwarp / .kiwistar / .rs / .toml file -> kill the old
+// process -> start a new one.
 
 package main
 
@@ -67,7 +69,7 @@ func main() {
 		child.Stdout = os.Stdout
 		child.Stderr = os.Stderr
 		child.Stdin = os.Stdin
-		// 让它独占一个进程组，才能连孙子进程一起收掉
+		// Its own process group, so grandchildren can be reaped with it.
 		child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := child.Start(); err != nil {
 			fmt.Printf("x cannot start: %v\n", err)
@@ -82,7 +84,7 @@ func main() {
 		if child == nil || child.Process == nil {
 			return
 		}
-		// 整个进程组一起杀，别留孤儿
+		// Kill the whole group; leave no orphans.
 		_ = syscall.Kill(-child.Process.Pid, syscall.SIGTERM)
 		done := make(chan struct{})
 		go func() { _, _ = child.Process.Wait(); close(done) }()
@@ -96,7 +98,7 @@ func main() {
 
 	start()
 
-	// Ctrl-C 走人
+	// Ctrl-C leaves.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
@@ -127,8 +129,8 @@ func main() {
 	}
 }
 
-// scan 把目录里所有关心的文件的「路径 + 修改时间 + 大小」压成一个指纹。
-// 指纹一样就说明什么都没动，省得每次都重启。
+// scan folds path + mtime + size of every relevant file into one fingerprint.
+// Same fingerprint means nothing moved, so there is no point restarting.
 func scan(root string) string {
 	h := sha1.New()
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -154,7 +156,7 @@ func scan(root string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// diff 只为了打印一句人话，说清到底哪个文件变了。
+// diff exists only to print one readable line: which file changed.
 func diff(before, after string) []string {
 	if before == after {
 		return nil

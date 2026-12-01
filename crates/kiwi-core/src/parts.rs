@@ -1,72 +1,74 @@
-//! # 部件（Bevy: Component）
+//! # Parts (Bevy: Component)
 //!
-//! 每个部件都只做一件小事，而且只描述「它有什么」。
+//! Each part does one small thing, and only describes what a thing *has*.
 //!
-//! 部件不是类，不写方法，不搞继承。它只是一张贴纸：贴上了，那个东西就多会一件事。
+//! A part is not a class. No methods, no inheritance. It is a sticker: stick it
+//! on and that thing can suddenly do one more thing.
 //!
-//! 这就是为什么 Bevy 里你能随便给玩家加一个「会飞」——不用改任何基类。
+//! That is why, in Bevy, you can give the player a "flies" part without touching
+//! any base class.
 
 use bevy::prelude::*;
 
 use crate::{Score, SpawnPoint, WorldSize};
 
 // ============================================================
-// 贴纸本身
+// The stickers themselves
 // ============================================================
 
-/// 它叫什么。（Bevy 里叫 Name，这里加个前缀避免撞车）
+/// What it is called. (Bevy calls this `Name`; prefixed here to avoid a clash.)
 #[derive(Component)]
 pub struct ThingName(pub &'static str);
 
-/// 它长什么样：一个方块，多大、什么颜色。
+/// What it looks like: a square, this big, this colour.
 #[derive(Component)]
 pub struct BoxShape {
     pub size: Vec2,
     pub color: Color,
 }
 
-/// 部件「会动」：它愿意以多快的速度左右走。
+/// Part "moves": how fast it is willing to walk left and right.
 #[derive(Component, Deref, DerefMut)]
 pub struct Speed(pub f32);
 
-/// 部件「会掉」：重力多大。
+/// Part "falls": how strong gravity is.
 #[derive(Component)]
 pub struct Falling {
     pub gravity: f32,
 }
 
-/// 部件「是玩家」。
+/// Part "is the player".
 #[derive(Component)]
 pub struct Player;
 
-/// 部件「不会动」：别人能站在它上面。
+/// Part "does not move": others can stand on it.
 #[derive(Component)]
 pub struct Ground;
 
-/// 部件「会转」。
+/// Part "spins".
 #[derive(Component)]
 pub struct Spins;
 
-/// 部件「能吃」：被玩家碰到就消失。
+/// Part "edible": vanishes when the player touches it.
 #[derive(Component)]
 pub struct Edible;
 
-/// 它现在往哪飞。
+/// Which way it is flying right now.
 #[derive(Component, Default)]
 pub struct Velocity(pub Vec2);
 
-/// 它现在站在地上没有。
+/// Whether its feet are on the ground right now.
 #[derive(Component, Default)]
 pub struct Standing(pub bool);
 
 // ============================================================
-// 部件自带的行为
+// Built-in part behaviour
 // ============================================================
 //
-// 下面这几个不是「规则」，是引擎内建的物理常识。
-// 你不需要写它们，贴了部件它们就自动开始工作。
+// These are not rules; they are the engine's common sense. You never write
+// them. Stick the part on and they start working.
 
-/// 有「会掉」的东西，往下掉一点。
+/// Anything with "falls" drops a little each frame.
 pub fn pull_down(time: Res<Time>, mut q: Query<(&Falling, &mut Velocity)>) {
     let dt = time.delta_secs();
     for (falling, mut v) in &mut q {
@@ -74,14 +76,14 @@ pub fn pull_down(time: Res<Time>, mut q: Query<(&Falling, &mut Velocity)>) {
     }
 }
 
-/// 有「会转」的东西，转一点。
+/// Anything with "spins" turns a little each frame.
 pub fn spin(time: Res<Time>, mut q: Query<(&Spins, &mut Transform)>) {
     for (_, mut t) in &mut q {
         t.rotate_z(1.8 * time.delta_secs());
     }
 }
 
-/// 所有在飞的东西，按速度挪一点。
+/// Everything that is moving shifts by its velocity.
 pub fn go(time: Res<Time>, mut q: Query<(&mut Transform, &Velocity)>) {
     let dt = time.delta_secs();
     for (mut t, v) in &mut q {
@@ -90,7 +92,7 @@ pub fn go(time: Res<Time>, mut q: Query<(&mut Transform, &Velocity)>) {
     }
 }
 
-/// 玩家和地面碰上了，就站在地上。
+/// When the player meets the ground, it stands on the ground.
 pub fn land(
     mut player: Query<
         (&mut Transform, &mut Velocity, &mut Standing, &BoxShape),
@@ -104,7 +106,7 @@ pub fn land(
 
     let half_h = pshape.size.y * 0.5;
 
-    // 先把「站着」关掉，谁踩到地面谁再打开
+    // Clear "standing" first; whoever touches ground switches it back on.
     let was_standing = standing.0;
     standing.0 = false;
 
@@ -112,7 +114,7 @@ pub fn land(
         let top = gt.translation.y + gshape.size.y * 0.5;
         let bottom = pt.translation.y - half_h;
 
-        // 正在下落，且脚已经陷进地面
+        // Falling, and the feet have already sunk into the surface.
         if pv.0.y <= 0.0 && bottom <= top && bottom > top - 40.0 {
             pt.translation.y = top + half_h;
             pv.0.y = 0.0;
@@ -120,13 +122,13 @@ pub fn land(
         }
     }
 
-    // 刚落地的那一下
+    // The exact frame it lands.
     if standing.0 && !was_standing {
         info!("landed");
     }
 }
 
-/// 世界边界：别让东西左右飞出去。
+/// The world's edge: do not let things fly out sideways.
 pub fn keep_inside(world: Res<WorldSize>, mut q: Query<(&mut Transform, &BoxShape)>) {
     for (mut t, shape) in &mut q {
         let half_w = shape.size.x * 0.5;
@@ -135,8 +137,12 @@ pub fn keep_inside(world: Res<WorldSize>, mut q: Query<(&mut Transform, &BoxShap
     }
 }
 
-/// 掉出世界的玩家，送回出生点。
-pub fn rescue(world: Res<WorldSize>, spawn: Res<SpawnPoint>, mut q: Query<&mut Transform, With<Player>>) {
+/// A player that fell out of the world goes back to its spawn point.
+pub fn rescue(
+    world: Res<WorldSize>,
+    spawn: Res<SpawnPoint>,
+    mut q: Query<&mut Transform, With<Player>>,
+) {
     let Ok(mut t) = q.single_mut() else {
         return;
     };
@@ -147,7 +153,7 @@ pub fn rescue(world: Res<WorldSize>, spawn: Res<SpawnPoint>, mut q: Query<&mut T
     }
 }
 
-/// 加一分，并把分数写到屏幕上。
+/// Add a point, and write the score on screen.
 pub fn add_score(score: ResMut<Score>, mut q: Query<&mut Text2d, Without<ThingName>>) {
     if !score.is_changed() || score.0 == 0 {
         return;

@@ -51,7 +51,7 @@ pub use dsl::*;
 pub use parts::*;
 pub use rules::*;
 
-/// 只 `use kiwi_core::prelude::*;` 就够了，别的一律不用记。
+/// `use kiwi_core::prelude::*;` is all you need. Nothing else to memorise.
 pub mod prelude {
     pub use crate::dsl::*;
     pub use crate::parts::*;
@@ -61,26 +61,27 @@ pub mod prelude {
 }
 
 // ============================================================
-// 世界设定（Bevy: Resource）
+// Settings (Bevy: Resource)
 // ============================================================
 
-/// 屏幕有多大。所有坐标都按「左上角是 (0,0)，y 往下」来写 —— 和被教会的直觉一致。
+/// How big the screen is. Every coordinate is written "top-left is (0,0), y goes
+/// down", which matches what people are taught at school.
 #[derive(Resource, Clone, Copy)]
 pub struct WorldSize(pub Vec2);
 
-/// 分数。不属于任何东西，所以是「世界设定」。
+/// The score. It belongs to no thing, so it is a setting.
 #[derive(Resource, Default, Deref, DerefMut)]
 pub struct Score(pub u32);
 
-/// 玩家出生点，掉出世界后送回这里。
+/// Where the player starts. Falls out of the world, comes back here.
 #[derive(Resource, Clone, Copy)]
 pub struct SpawnPoint(pub Vec3);
 
 // ============================================================
-// 东西（Bevy: Entity + 部件集合）
+// Things (Bevy: Entity + a bundle of parts)
 // ============================================================
 
-/// 一个「东西」。用链式调用描述它有什么部件。
+/// A thing. Describe it with chained calls, one per part it has.
 #[derive(Clone, Debug)]
 pub struct Thing {
     name: &'static str,
@@ -99,7 +100,7 @@ pub struct Thing {
 }
 
 impl Thing {
-    /// 造一个东西，先只有名字。
+    /// Make a thing. It starts with nothing but a name.
     pub fn new(name: &'static str) -> Self {
         Self {
             name,
@@ -118,57 +119,57 @@ impl Thing {
         }
     }
 
-    /// 放在哪（左上角坐标，y 往下）。
+    /// Where it sits (top-left coordinates, y down).
     pub fn at(mut self, x: f32, y: f32) -> Self {
         self.x = x;
         self.y = y;
         self
     }
 
-    /// 部件「会动」：给它一个左右移动的速度。
+    /// Part "moves": give it a walking speed.
     pub fn moves(mut self, speed: f32) -> Self {
         self.speed = Some(speed);
         self
     }
 
-    /// 部件「会掉」：重力。
+    /// Part "falls": gravity.
     pub fn falls(mut self, gravity: f32) -> Self {
         self.gravity = Some(gravity);
         self
     }
 
-    /// 部件「是方块」。
+    /// Part "is a square".
     pub fn square(mut self, w: f32, h: f32, color: Color) -> Self {
         self.size = Some(Vec2::new(w, h));
         self.color = Some(color);
         self
     }
 
-    /// 部件「是玩家」。
+    /// Part "is the player".
     pub fn player(mut self) -> Self {
         self.is_player = true;
         self
     }
 
-    /// 部件「不会动」：地面。别人可以站在上面。
+    /// Part "does not move": ground. Others can stand on it.
     pub fn ground(mut self) -> Self {
         self.is_ground = true;
         self
     }
 
-    /// 部件「会转」。
+    /// Part "spins".
     pub fn spins(mut self) -> Self {
         self.spins = true;
         self
     }
 
-    /// 部件「能吃」：碰到就消失并加分。
+    /// Part "edible": touched, it vanishes and scores a point.
     pub fn edible(mut self) -> Self {
         self.edible = true;
         self
     }
 
-    /// 部件「是文字」。
+    /// Part "is text".
     pub fn text(mut self, content: &'static str) -> Self {
         self.text = Some(content);
         self
@@ -176,17 +177,17 @@ impl Thing {
 }
 
 // ============================================================
-// 引擎本体
+// The engine itself
 // ============================================================
 
-/// 一个能跑起来的游戏。链式描述，最后 `.run()`。
+/// A game you can run. Describe it with chained calls, finish with `.run()`.
 pub struct Kiwi {
     app: App,
     title: &'static str,
     size: Vec2,
     things: Vec<Thing>,
     rules: Vec<Box<dyn Rule>>,
-    /// Rule rows compiled from `.kiwi` / `.kiwiwarp` / `.kiwiwarp`
+    /// Rule rows compiled from `.kiwi` / `.kiwiwarp` / `.kiwistar`
     script: Vec<RuleRow>,
 }
 
@@ -202,21 +203,21 @@ impl Kiwi {
         }
     }
 
-    /// 窗口多大。
+    /// How big the window is.
     pub fn size(mut self, w: f32, h: f32) -> Self {
         self.size = Vec2::new(w, h);
         self
     }
 
-    /// 往场景里放一个东西。
+    /// Put a thing into the scene.
     pub fn thing(mut self, thing: Thing) -> Self {
         self.things.push(thing);
         self
     }
 
-    /// 装一条规则。
+    /// Install one rule.
     pub fn rule<R: Rule>(mut self, rule: R) -> Self {
-        // 规则先记下来，等 App 建好了再装进去
+        // Hold on to it; the App is not built yet.
         self.rules.push(Box::new(rule));
         self
     }
@@ -230,7 +231,7 @@ impl Kiwi {
         self
     }
 
-    /// 开始。这一句之后游戏才真正跑起来。
+    /// Start. Nothing runs until this line.
     pub fn run(mut self) {
         let (w, h) = (self.size.x, self.size.y);
 
@@ -244,30 +245,30 @@ impl Kiwi {
             ..default()
         }));
 
-        // 世界设定
+        // settings
         self.app.insert_resource(WorldSize(self.size));
         self.app.insert_resource(Score::default());
-        self.app.insert_resource(ClearColor(Color::srgb(0.949, 0.961, 0.984)));
         self.app
-            .insert_resource(ThingsToSpawn(self.things.clone()));
+            .insert_resource(ClearColor(Color::srgb(0.949, 0.961, 0.984)));
+        self.app.insert_resource(ThingsToSpawn(self.things.clone()));
 
-        // 「东西」的出生，永远是第一件事
+        // Spawning the things is always the first thing that happens.
         self.app.add_systems(Startup, born);
 
-        // 部件自带的行为，按「先算力 → 再移动 → 再碰撞」的顺序跑
+        // Built-in part behaviour, ordered: force -> move -> collide.
         self.app.add_systems(
             Update,
             (parts::pull_down, parts::spin, parts::go, parts::land).chain(),
         );
 
-        // 脚本规则：一张表，一个解释器
+        // Script rules: one table, one interpreter.
         if !self.script.is_empty() {
             info!("script rules: {}", self.script.len());
             self.app.insert_resource(RuleSet(self.script.clone()));
             self.app.add_systems(Update, dsl::run_rules);
         }
 
-        // 然后才是你写的规则
+        // Then the rules you wrote in Rust.
         for rule in self.rules.drain(..) {
             rule.install(&mut self.app);
             info!("rule installed: {}", rule.name());
@@ -276,24 +277,25 @@ impl Kiwi {
         self.app.run();
     }
 
-    /// 不跑窗口，只用来测试。
+    /// Skip the window; useful in tests.
     pub fn app(&mut self) -> &mut App {
         &mut self.app
     }
 }
 
-/// 待出生清单 —— 一个临时世界设定，出生完就丢。
+/// A temporary queue of things to spawn. Dropped once spawning is done.
 #[derive(Resource)]
 struct ThingsToSpawn(Vec<Thing>);
 
-/// 把清单上的东西逐个造出来。
+/// Build every queued thing.
 fn born(mut commands: Commands, list: Res<ThingsToSpawn>, world: Res<WorldSize>) {
     commands.spawn(Camera2d);
 
     let mut spawn_at: Option<Vec3> = None;
 
     for t in &list.0 {
-        // 左上角坐标 → 以屏幕中心为原点的坐标（y 轴翻转，只在这里做一次）
+        // Top-left coordinates -> centre-origin coordinates.
+        // This is the only place the y flip happens.
         let size = t.size.unwrap_or(Vec2::ZERO);
         let pos = Vec3::new(
             t.x + size.x * 0.5 - world.0.x * 0.5,
@@ -301,20 +303,14 @@ fn born(mut commands: Commands, list: Res<ThingsToSpawn>, world: Res<WorldSize>)
             0.0,
         );
 
-        let mut e = commands.spawn((
-            ThingName(t.name),
-            Transform::from_translation(pos),
-        ));
+        let mut e = commands.spawn((ThingName(t.name), Transform::from_translation(pos)));
 
         if let Some(s) = t.size {
             e.insert(BoxShape {
                 size: s,
                 color: t.color.unwrap_or(Color::WHITE),
             });
-            e.insert(Sprite::from_color(
-                t.color.unwrap_or(Color::WHITE),
-                s,
-            ));
+            e.insert(Sprite::from_color(t.color.unwrap_or(Color::WHITE), s));
         }
         if let Some(sp) = t.speed {
             e.insert(Speed(sp));
@@ -324,8 +320,8 @@ fn born(mut commands: Commands, list: Res<ThingsToSpawn>, world: Res<WorldSize>)
         }
         if t.is_player {
             e.insert((Player, Velocity::default(), Standing(false)));
-            // 出生点先记着，等所有东西都造完再写进世界设定
-            // （只能有一个玩家，后写的会覆盖前面的）
+            // Remember the spawn point, write it as a setting once every
+            // thing exists. Only one player; the last one wins.
             spawn_at = Some(pos);
         }
         if t.is_ground {

@@ -11,9 +11,17 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+authors = ["Kiwi contributors"]
+rust-version = "1.80"
+
+[workspace.lints.clippy]
+# A Bevy system takes one parameter per piece of world state and one filter type
+# per query. Both limits are meaningless here.
+too_many_arguments = "allow"
+type_complexity = "allow"
 
 [workspace.dependencies]
-# 只开 2D 游戏真正需要的那几块，别把整个 Bevy 拖进来
+# Only the pieces a 2D game actually needs. Do not drag all of Bevy in.
 bevy = { version = "0.20", default-features = false, features = [
     "bevy_asset",
     "bevy_core_pipeline",
@@ -28,7 +36,8 @@ bevy = { version = "0.20", default-features = false, features = [
     "multi_threaded",
 ] }
 
-# 开发时自己的代码别优化，依赖狠狠优化 —— 否则跑起来卡成幻灯片
+# Your own code unoptimised in dev; dependencies optimised hard, otherwise
+# the game runs like a slideshow.
 [profile.dev]
 opt-level = 1
 
