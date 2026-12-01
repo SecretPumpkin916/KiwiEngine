@@ -402,4 +402,4 @@ keyword in the parser, and keep the plain vocabulary.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT © 2026 SecretPumpkin. See [LICENSE](LICENSE).
