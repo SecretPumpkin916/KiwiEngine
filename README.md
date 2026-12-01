@@ -304,6 +304,13 @@ tools/kiwiwatch       file watcher that restarts your game        (Go)
 design/editor.html    the editor page (driven by the API)
 ```
 
+## What comes next
+
+`docs/PLAN.md` is the engineering plan for 0.2: 3D, model import, animation, the
+editor becoming a real application, and the checklist I am measuring against.
+It is written as a plan, with the parts I have already verified marked as
+verified and the parts that are still guesses marked as guesses.
+
 ## Roadmap
 
 - [ ] **Chinese glyphs on screen** — Bevy's default font has no CJK coverage, so
