@@ -1,38 +1,53 @@
-//! # kiwi-script — a small language for 2D games, and several ways out of it
+//! # kiwi-script — the Kiwi language, and several ways out of it
 //!
-//! | File | For people who | Looks like |
+//! ## Two trees, on purpose, for now
+//!
+//! | Module | Is | Read by |
 //! |---|---|---|
-//! | `.kiwi` | like typing | a plain-text scene + rule script |
-//! | `.kiwiwarp` | like dragging wires | nodes and links |
-//! | `.kiwistar` | like timelines | a flow chart over a time axis |
+//! | [`v3`] | the language as it is meant to be: **a slice of Rust** | [`parse_file_v3`], the editor |
+//! | [`ast`] | the v1 tree: a flat scene and a rule table | the five backends |
 //!
-//! All three parse into one tree ([`Project`]), and the tree has three backends
-//! ([`Target`]): Bevy Rust, one self-contained HTML file, or JSON for your own
-//! tools. The language is not tied to the engine — that is the point of having a
-//! tree in the middle.
+//! v3 is the future, and its lexer and parser are finished. The backends still read
+//! the v1 tree because re-pointing five generators at a tree full of real
+//! expressions is the next job, not this one. Anything new should start at
+//! [`v3::parse_file`]; `docs/LANG.md` is the specification.
 //!
-//! ## English is the canonical language
+//! ## The three files
 //!
-//! The parser never compares raw words. Every token goes through [`vocab::VOCAB`],
-//! which maps *any* language's spelling onto one canonical English key:
+//! | File | Adds | Still uses |
+//! |---|---|---|
+//! | `.kiwi` | `struct`, `const`, `fn`, `enum`, `use` | — |
+//! | `.kiwiwarp` | `graph { node … link … }` | the same expressions |
+//! | `.kiwistar` | `timeline { axis … span … }` | the same expressions |
 //!
-//! ```text
-//! "场景"  ─┐
-//! "szene" ─┼─>  "scene"
-//! "scene" ─┘
+//! ## Why braces and not indentation
+//!
+//! Because a formatter, a diff, a merge tool and a text editor have to agree about
+//! indentation for an indentation-sensitive language to work, and they never quite
+//! do. With braces the tree is explicit, so tooling is a token stream away. There
+//! is a test (`v3::tests::indentation_means_nothing`) that changes the whitespace of
+//! a file and asserts the tree does not move.
+//!
+//! ## Usage (v3)
+//!
+//! ```
+//! use kiwi_script::v3;
+//!
+//! let src = r#"
+//! #[part]
+//! struct Player { speed: f32 }
+//!
+//! #[rule("Steer")]
+//! fn steer(keys: Res<Keys>) {
+//!     if keys.held(Left) { go(-1.0); }
+//! }
+//! "#;
+//! let (file, diagnostics) = v3::parse_file(src);
+//! assert!(diagnostics.is_empty());
+//! assert_eq!(file.structs().count(), 1);
 //! ```
 //!
-//! A Chinese studio writes `场景/东西/规则`, an English studio writes
-//! `scene/thing/rule`, and both produce byte-identical output. Adding a language
-//! is adding a string to the table; the parser does not change.
-//!
-//! ## Why comments are `//` and not `#`
-//!
-//! Because `#` is reserved for colours: `#5B7CFA` has to survive as a colour, not
-//! be eaten as a comment. `//` happens to be Rust's comment too, which keeps the
-//! "it is real Rust underneath" promise.
-//!
-//! ## Usage
+//! ## Usage (v1, what the backends still take)
 //!
 //! ```
 //! use kiwi_script::{compile, Target};
@@ -51,9 +66,23 @@ pub mod diag;
 pub mod gen;
 pub mod lexer;
 pub mod parser;
+pub mod v3;
 pub mod vocab;
 
 pub use ast::*;
+
+/// Parse with the v3 language — the Rust-subset one. See [`v3`].
+pub fn parse_file_v3(path: &str, src: &str) -> (v3::File, Vec<Diagnostic>) {
+    let (file, mut diags) = v3::parse_file(src);
+    // The tree does not carry the file name; the diagnostics do, because that is
+    // what the editor needs to put a squiggle in the right file.
+    for d in &mut diags {
+        if d.file.is_empty() {
+            d.file = path.to_string();
+        }
+    }
+    (file, diags)
+}
 pub use diag::{Diagnostic, Severity};
 pub use gen::{Artifact, Target};
 

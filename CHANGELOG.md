@@ -8,6 +8,19 @@ All notable changes to this project. Format follows
 
 ### Added
 
+- **The language is now a slice of Rust** (`kiwi-script/src/v3`). Braces, never
+  indentation; Rust's tokens, Rust's statements, Rust's expressions; Bevy's own
+  names passed straight through. `#![scene(…)]` marks a file as a level,
+  `#[part]` marks a struct as a component, `#[rule("name")]` marks a function as a
+  system. Spec: `docs/LANG.md`. The lexer, the parser and the expression renderer
+  are in, with 30 tests; the five backends still read the v1 tree (`PLAN.md` §2.3 is
+  the exit test for the migration).
+- `Expr::render` — an expression puts itself back into source form, and
+  `parse → render → parse` is tested to be stable. That is the editor's write-back
+  path for graph nodes.
+- Diagnostics for the things v3 refuses: a lifetime (``'a``) is reported where it
+  stands, with the fix in the hint.
+
 - **`.KiwiCat`** — a whole project in one file. A real container (magic, version,
   JSON index, per-entry CRC-32, per-entry deflate), not a renamed zip. `kiwi pack`,
   `kiwi unpack`, and the `kiwi-cat` crate so other tools can read it.

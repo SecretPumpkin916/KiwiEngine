@@ -1,60 +1,96 @@
 # Kiwi
 
-**A game engine that speaks plainly, a compiler with five exits, and a project
-format you can hand someone.**
+**A game engine whose language is a slice of Rust, a compiler with five exits,
+and a project format you can hand someone.**
 
 Kiwi is three things that fit together:
 
-1. **A language.** Three file formats that describe a 2D game in words a person
-   already knows: things, parts, rules. A real lexer and parser, with diagnostics
-   that point at a line, a column and a length.
-2. **A compiler.** The same tree compiles to Bevy Rust, one playable HTML file,
-   a Godot 4 project, a LÖVE project, or JSON for your own tools.
+1. **A language that is Rust.** Not Rust-like — a subset of Rust. Braces, no
+   significant indentation, `fn`/`let`/`if`/`struct`/`const`, and Bevy's own names
+   passed straight through. Everything you know about Rust is true here, so there
+   is nothing new to learn and no keyword table to maintain.
+2. **A compiler.** The same tree goes to Bevy Rust, one playable HTML file, a
+   Godot 4 project, a LÖVE project, or JSON for your own tools.
 3. **A project format.** `.KiwiCat` holds a whole game — scripts, assets, name —
    in one file. And `kiwi export --os …` turns it into an executable.
 
-```text
-scene "First Level"
-  window 960 x 540
-  background #F2F5FB
+```rust
+#![scene(name = "First Level", window = (960, 540), background = "#F2F5FB")]
+use kiwi::prelude::*;
 
-  thing Player at (120, 120)
-    moves 220
-    falls 900
-    square 32 x 32 #17A34A
-    player
+#[part]
+struct Player {
+    pos: Vec2,
+    speed: f32,
+    fall: f32,
+    body: Square,
+    player: bool,
+}
 
-rule "Jump"
-  when press space and Player.grounded -> Player.jump 560
+const PLAYER: Player = Player {
+    pos: (120.0, 120.0),
+    speed: 220.0,
+    fall: 900.0,
+    body: Square { w: 32.0, h: 32.0, color: "#17A34A" },
+    player: true,
+};
 
-rule "Eat coin"
-  when Player.hits Coin -> Coin.vanish, score += 1, say "+1"
+#[rule("Jump")]
+fn jump(keys: Res<Keys>, mut q: Query<(&mut Speed, &mut Pos)>) {
+    for (mut speed, mut pos) in &mut q {
+        if keys.pressed(Space) && pos.grounded() {
+            speed.1 = -560.0;
+        }
+    }
+}
+
+#[rule("Eat coin")]
+fn eat(mut coins: Query<(&mut Alive, &Pos)>, player: Query<&Pos, With<Player>>) {
+    for (mut alive, coin) in &mut coins {
+        for p in &player {
+            if near(coin.0, p.0, 24.0) {
+                alive.0 = false;
+            }
+        }
+    }
+}
 ```
 
-No `Query`, no `Res`, no `Entity`, no `Bundle`.
+That is a real Rust file. `rustc` would parse it; Kiwi only narrows what it
+accepts and gives it a scene to live in.
 
 ---
 
-## Why
+## Why a subset, and not a new language
 
-Bevy is not hard because it is badly designed. It is hard because its vocabulary
-is written for people who think in compilers:
+The first version of Kiwi invented words — `thing`, `rule`, `when … -> …` — and
+translated Bevy into them. It read nicely and it was the wrong trade: every
+invented word is a word the highlighter, the formatter, the docs, the completion
+list and the user each have to learn separately, and it turned the compiler into a
+translator.
 
-| Bevy | Kiwi | What it actually means |
+So the language now gives things up instead of renaming them.
+
+| Removed | Because | Write this instead |
 |---|---|---|
-| `Entity` | **Thing** | an object in the world: player, ground, coin |
-| `Component` | **Part** | what it *has* decides what it *does* |
-| `System` | **Rule** | when this happens, do that — every frame |
-| `Query` | **Filter** | say who you want; the engine iterates |
-| `Resource` | **Setting** | global values: score, time |
-| `Schedule` | **Order** | rules run in the order you wrote them |
-| `Bundle` | **Part group** | fit several parts at once |
-| `World` | **Scene** | every thing + every setting |
-| `Commands` | **To-do** | "do it after this frame" |
+| lifetimes `'a` | the first wall every beginner hits | nothing — system params elide them |
+| `trait`, `impl Trait`, `dyn`, `impl` blocks | a game does not need them to ship | `#[part]` + plain functions |
+| generic declarations, `macro_rules!` | a type theory and a macro system are languages inside the language | attributes |
+| `unsafe`, `async`/`await`, `mod` | nothing to escape, nothing to await, one file | — |
 
-Kiwi keeps all of Bevy's power and changes none of its internals. Outgrow the
-plain words and write raw Rust inside the same file; `rust { ... }` is copied
-into the generated code verbatim.
+| Kept | Because |
+|---|---|
+| `struct`, `enum`, `const`, `fn`, `let`, `if`, `match`, `for`, `while` | these are how you say anything at all |
+| `Query<&mut Transform>`, `Res<Time>`, `Commands` | Bevy is the default target, not a translation of it |
+| `#[part]`, `#[rule("Steer")]`, `#![scene(…)]` | how Kiwi says what Rust needs a macro for |
+| `println!`, `vec!`, method chains, closures, `?` | so you can write ordinary Rust, not only engine code |
+
+Full spec: [`docs/LANG.md`](docs/LANG.md).
+
+> **Status.** The v3 lexer and parser are in (`crates/kiwi-script/src/v3`, 30
+> tests). The five backends still read the older tree; `docs/PLAN.md` §2.3 has the
+> exit test that marks the migration finished. Nothing here is claimed before it
+> is verified.
 
 ## Install
 
@@ -180,21 +216,24 @@ that needs a cross toolchain this machine does not have.
 ## How the compiler is built
 
 ```text
-source  ->  lexer  ->  parser  ->  Project (AST)  ->  backend  ->  files
+source  ->  lexer  ->  parser  ->  File (AST)  ->  backend  ->  files
              |          |
              +----------+--> Vec<Diagnostic>  (file, line, col, len, hint)
 ```
 
-- `lexer.rs` — one line into tokens that remember their column. `#F2F5FB` is a
-  colour, `//` is a comment, `→` and `->` are the same token.
-- `parser.rs` — tokens into `Project`. **Collects every error instead of stopping
-  at the first**, because a compiler that reports one problem per build wastes
-  your afternoon.
+- `v3/lex.rs` — the **whole file** into tokens, because v3 is not line-oriented.
+  Rust's token grammar exactly: `//` and nesting `/* */`, string escapes, char
+  literals, `1_000` / `0xFF` / `3.5f32`, `::` `->` `..=` and the rest by longest
+  match, Unicode identifiers so `玩家` is a legal name.
+- `v3/parse.rs` — tokens into `File`. Recursive descent for items and statements,
+  Pratt for expressions, so precedence is a table and not a pile of `if`s.
+  **Collects every error instead of stopping at the first**, and every recovery
+  point is chosen so one bad statement does not eat the next two.
+- `v3/syntax.rs` — the tree, and `Expr::render`, which puts an expression back into
+  source form. That is not decoration: the graph editor writes node bodies back to
+  the file with it, and a test asserts `parse → render → parse` is stable.
 - `diag.rs` — diagnostics are data, with an edit-distance "did you mean" that only
-  speaks up when something is actually close.
-- `check()` — the whole-project pass: rules naming things that do not exist,
-  graphs with no gate, timelines pointing at missing graphs, segments running
-  past the axis.
+  speaks up when something is actually close (`fnn` → `fn`).
 - `gen/*.rs` — five exits, one tree. A backend returns files, not a string,
   because "export to Godot" is a project.
 
@@ -202,67 +241,39 @@ source  ->  lexer  ->  parser  ->  Project (AST)  ->  backend  ->  files
 is emitted by hand, because a language tool you can read in one sitting is worth
 more than a grammar you cannot debug.
 
-## Three ways to say the same thing
+## Three files, one grammar
 
-Every format compiles to the same `Rule` list. That is why they mix freely.
-
-### `.kiwi` — the text script
-
-```text
-scene "Level 1"
-  thing Player at (100, 100)
-    moves 200
-    falls 900
-    square 32 x 32 #5B7CFA
-    player
-
-rule "Steer"
-  when hold left  -> Player.speed = -200
-  when hold right -> Player.speed = 200
-  when release    -> Player.speed = 0
-```
+`.kiwi` holds the game. The other two add one item each and reuse the same
+expressions — there is no second parser to keep in sync.
 
 ### `.kiwiwarp` — the node graph
 
-One line per wire you would drag. Positions after `@` are for the canvas; the
-compiler ignores them, the editor owns them.
+One line per wire you would drag. The body is a real expression, so the editor can
+complete it and the compiler can check it later. `@ (x, y)` is canvas position: the
+compiler ignores it, the editor owns it.
 
-```text
-warp "Jumping"
-  node gate when press space @ 120 80
-  node lift do Player.jump 520 @ 380 80
-  link gate -> lift
+```rust
+graph "Jumping" {
+    node gate when press(Space) @ (120.0, 80.0);
+    node lift do Player.jump(520.0) @ (380.0, 80.0);
+    link gate -> lift;
+}
 ```
 
 ### `.kiwistar` — the timeline
 
-```text
-star "Level 1"
-  axis 0 12
-  segment 0 4 use "Jumping"
-  segment 4 9 use "Steer"
+Timestamps are Rust ranges, so a span reads like a slice.
+
+```rust
+timeline "Level 1" {
+    axis 0.0 .. 12.0;
+    span 0.0 .. 4.0 { warp "Jumping"; }
+    span 4.0 .. 9.0 { warp "Steer"; }
+}
 ```
 
-Each segment becomes "in this time window **and** the graph's own condition", so
-segments are real constraints, not decoration.
-
-## Localization: English is canonical
-
-The parser never compares raw words. Every token goes through a vocabulary table
-that maps any language's spelling onto one canonical English key:
-
-```text
-"场景"  ─┐
-"szene" ─┼─>  "scene"
-"scene" ─┘
-```
-
-A Chinese studio writes `场景 / 东西 / 规则`, an English studio writes
-`scene / thing / rule`, and **both compile to byte-identical output** — there is a
-test that asserts exactly that. Adding a language means adding a string to
-`VOCAB`; the parser does not change.
-
-Shipped: English, 简体中文, 日本語, Español, Deutsch, Français.
+Each span becomes "in this time window **and** the graph's own condition", so spans
+are real constraints, not decoration.
 
 ## The editor
 
@@ -295,7 +306,7 @@ Paths are resolved and must stay inside the project; `../../etc/passwd` gets a
 ## Project layout
 
 ```text
-crates/kiwi-core      the engine: Bevy, renamed                   (Rust)
+crates/kiwi-core      the engine: a thin layer over Bevy          (Rust)
 crates/kiwi-script    lexer, parser, diagnostics, 5 backends      (Rust, zero deps)
 crates/kiwi-cat       the .KiwiCat container                      (Rust)
 crates/kiwi-cli       the `kiwi` command, export, editor server   (Rust)
@@ -313,9 +324,10 @@ verified and the parts that are still guesses marked as guesses.
 
 ## Roadmap
 
+- [ ] **Backends read the v3 tree** — the gate for everything else (`docs/PLAN.md` §2.3)
 - [ ] **Chinese glyphs on screen** — Bevy's default font has no CJK coverage, so
-      `say "你好"` logs fine but draws boxes. Needs a bundled font.
-- [ ] `when` blocks with several lines, and `else`
+      `say("你好")` logs fine but draws boxes. Needs a bundled font.
+- [ ] **3D**: camera, lights, skybox, glTF import, animation
 - [ ] Sprite sheets and animation parts
 - [ ] A language server (`kiwi check` already produces the diagnostics)
 - [ ] Verify the BSD binaries in CI instead of only generating them

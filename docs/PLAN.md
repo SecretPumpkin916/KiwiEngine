@@ -17,7 +17,7 @@ everything on the right is missing, borrowed, or a lie if I say it too loudly.
 | `.KiwiCat` container, `pack` / `unpack` | no scene hierarchy (things are a flat list) |
 | native export (`--os`), verified Mach-O on macOS | no audio, no UI, no save/load, no gamepad |
 | editor with real backend (read/write/build/drag) | editor is a page in a browser, not a window |
-| multilingual keywords, one canonical tree | no skybox, no fog, no shadows, no post-processing |
+| lexer + parser for the new Rust-subset language (30 tests) | backends still read the old tree; no skybox, no fog, no shadows, no post-processing |
 
 The user's summary was accurate: it is a game engine for rectangles. The next
 version has to stop being that.
@@ -81,90 +81,84 @@ set is genuinely pleasant to use.
 
 ---
 
-## 2. The surgery: the language cannot stay flat
+## 2. The language is now a slice of Rust
 
-This is the part I would attack first, because everything else inherits it.
+Decided after the v2 draft below was written. **v2 is dead**; it is kept at the end
+of this section as a note on why it lost, because the reason matters more than the
+plan did.
 
-Today a `.kiwi` file is a **flat list of lines**. `thing` starts a block, and the
-block ends when the next `thing` starts. There is no nesting, no lists, no way to
-say "this mesh has this material which has this texture" except by inventing a
-naming convention.
+Full spec: [`docs/LANG.md`](LANG.md). Working parser: `crates/kiwi-script/src/v3`,
+30 tests, `clippy -D warnings` clean.
 
-3D is a tree, and animation is a timeline with curves. A flat line format can
-describe neither without becoming a pile of `player_head_material_texture` names.
+### 2.1 The decision
 
-### What I want to add
+> A `.kiwi` file is a Rust file — a subset of Rust, using Rust's tokens, Rust's
+> blocks, Rust's expressions. Braces, never indentation.
 
-**Indented blocks** (2 spaces, like the current style — the language already
-looks like this, it just does not mean it):
+v1 invented its own words (`thing`, `rule`, `when … -> …`). Every invented word is
+a word that the highlighter, the formatter, the docs, the completion list and the
+user each have to learn separately — and it forced the compiler into the one job I
+did not want it to have: *translating*.
 
-```text
-scene "Harbour"
-  space 3d
-  window 1280 x 720
-  background #0F1419
+Three things fall out of the change, and all three were previous blockers:
 
-  sky "textures/dusk_sky.hdr" brightness 1.2
-
-  camera at (0, 2, -6) look at (0, 1, 0) fov 55
-
-  light "sun" direction (-0.4, -1, -0.3) colour #FFF3D6 strength 3.0 shadow on
-
-  thing Player at (0, 0, 0)
-    model "models/player.glb" scale 0.8
-    animate "idle" loop
-    collide capsule 0.4 1.6
-    falls 9.8
-    player
-
-  thing Island at (0, -1, 0)
-    model "models/island.glb"
-    collide box 20 1 20
-    static
-```
-
-**Reusable groups / prefabs** — a named block you can place more than once:
-
-```text
-group "Coin"
-  thing body
-    model "models/coin.glb"
-    spins 1.4
-    collide sphere 0.3
-    edible
-
-place "Coin" at (2, 1, 3)
-place "Coin" at (4, 1, 6)
-```
-
-**Animation as data**, so both a text person and a timeline person can edit it:
-
-```text
-track "Player"
-  at 0.0 play "idle" loop
-  at 2.4 play "jump" once
-  at 3.1 play "run" loop
-```
-
-**2D keeps working.** `space 2d` is the default; the existing example game must
-compile to byte-identical output after the change. That is the regression test
-for this whole phase.
-
-### What this costs
-
-The parser becomes a real indentation-aware parser (stack of open blocks),
-`Thing` gains children and an asset list, and every backend has to grow matching
-concepts. That is the single largest change in this plan, and it touches
-everything. I would rather do it once, properly, than bolt 3D onto a flat list.
-
-### Compatibility promise
-
-| Syntax | Fate |
+| Before | Now |
 |---|---|
-| flat `thing` blocks, current rules | kept verbatim, still the default |
-| `when … -> …` one-liners | kept |
-| multilingual keywords | kept, and extended with the new words (`camera`, `sky`, …) |
-| `rust { … }` escape hatch | kept, and becomes the documented way to do anything I did not plan for |
+| Bevy was one of five backends | Bevy is the default front door: `Query<&mut Transform>` means what it says |
+| a keyword table in 6 languages | no table; `fn` / `let` / `struct` are already in every editor and every Rust book |
+| `.kiwiwarp` / `.kiwistar` were their own languages | they add two items (`graph`, `timeline`) and reuse the same expressions |
+
+And the thing v1 truly could not do — **nesting** — now comes for free. 3D is a
+tree (mesh → material → texture), and in v3 a tree is just a struct in a struct in
+a const:
+
+```rust
+const ISLAND: Island = Island {
+    pos: (0.0, -1.0, 0.0),
+    body: Body {
+        model: Model { path: "models/island.glb", scale: 1.0 },
+        collide: Collide::Box { size: (20.0, 1.0, 20.0) },
+    },
+    fixed: true,
+};
+```
+
+No `player_head_material_texture` naming convention. No second format to keep in
+sync. That is the whole argument for braces and structs over a flat line list.
+
+### 2.2 What it costs
+
+| Piece | Work | State |
+|---|---|---|
+| lexer (Rust tokens, whole file) | rewritten | **done**, 12 tests |
+| parser (items, statements, Pratt expressions) | rewritten | **done**, 18 tests |
+| `Expr::render` (editor write-back) | new | **done**, round-trip tested |
+| gen backends read the new tree | 5 backends | **next**, gates everything |
+| name resolution (`Speed` must exist) | new pass | after backends |
+| example game migrated to v3 | 4 files | after backends |
+| delete v1 parser + keyword table | removal | last, once nothing imports it |
+
+The risky part is not the parser — it is that five backends have to be re-pointed
+at a tree with real expressions in it. The Godot and LÖVE backends cannot emit
+`for mut s in &mut q` as-is; they have to walk it. That is where the honest cost
+sits, and I would rather say so now than discover it in a week.
+
+### 2.3 Exit test for this phase
+
+The existing example game, rewritten in v3, must produce the same playable result
+on Bevy and HTML — walk, jump, land, eat the coin — and `cargo fmt --check`,
+`clippy -D warnings` and the full test suite must stay green. Until then, §2 is not
+finished, no matter how good the parser is.
+
+### 2.4 The rejected v2 plan, for the record
+
+> Indented blocks (2 spaces), `space 3d`, `group` / `place` prefabs, `track` for
+> animation, multilingual keywords extended with `camera` / `sky` / `light`.
+
+It lost on tooling, not on taste: formatters, diffs and merge tools never fully
+agree about indentation, and one stray tab becomes a syntax error nobody can see.
+It also kept the invented vocabulary alive, which kept the translator alive, which
+kept the keyword table alive. v3 deletes all three at once.
 
 ---
 
@@ -332,10 +326,12 @@ count as done.
 Ordered so that every phase leaves something demonstrable, and so the language
 change happens before five backends have to be rewritten twice.
 
-**P0 — Language v2 (blocks + 3D vocabulary)**
-Parser grows indented blocks, `group`/`place`, `space 3d`, and the 3D nouns.
-Exit: the existing 2D example compiles to byte-identical output (regression),
-and `check` reports unknown 3D words with positions.
+**P0 — Language v3 lands end to end**
+Lexer and parser are already in (`crates/kiwi-script/src/v3`, 30 tests). What is
+left: point the five backends at the new tree, add name resolution, rewrite the
+example game, delete the v1 parser and its keyword table.
+Exit: `kiwi build first-game --target bevy` and `--target html` both play from the
+v3 sources (walk, jump, land, eat), and the v1 parser is gone from the tree.
 
 **P1 — 3D core in Bevy**
 camera, lights, skybox, model, material, hierarchy, 3D collision, shadows.
