@@ -44,6 +44,7 @@ use bevy::prelude::*;
 use bevy::window::WindowResolution;
 
 pub mod dsl;
+pub mod ir;
 pub mod parts;
 pub mod rules;
 
@@ -97,6 +98,8 @@ pub struct Thing {
     edible: bool,
     text: Option<&'static str>,
     text_size: f32,
+    /// Numbers a script named, for rules to read back (`p.lives`).
+    fields: Vec<(&'static str, f64)>,
 }
 
 impl Thing {
@@ -116,6 +119,7 @@ impl Thing {
             edible: false,
             text: None,
             text_size: 22.0,
+            fields: Vec::new(),
         }
     }
 
@@ -189,6 +193,8 @@ pub struct Kiwi {
     rules: Vec<Box<dyn Rule>>,
     /// Rule rows compiled from `.kiwi` / `.kiwiwarp` / `.kiwistar`
     script: Vec<RuleRow>,
+    /// The v3 rules: lowered operations, run by one interpreter.
+    script_ir: Vec<ir::RuleIr>,
 }
 
 impl Kiwi {
@@ -200,6 +206,7 @@ impl Kiwi {
             things: Vec::new(),
             rules: Vec::new(),
             script: Vec::new(),
+            script_ir: Vec::new(),
         }
     }
 
@@ -222,7 +229,13 @@ impl Kiwi {
         self
     }
 
-    /// Install a batch of script rules (`.kiwi` and `.kiwiwarp` both compile to this).
+    /// Install v3 rules — the lowered operations a `.kiwi` rule becomes.
+    pub fn rules_ir(mut self, list: Vec<ir::RuleIr>) -> Self {
+        self.script_ir.extend(list);
+        self
+    }
+
+    /// Install a batch of v1 script rules (`.kiwi` and `.kiwiwarp` both compile to this).
     ///
     /// Difference from `.rule(...)`: `.rule()` needs a Rust system, while
     /// `.rules(...)` only fills a "when -> do" table, which a node editor can emit.
@@ -260,6 +273,15 @@ impl Kiwi {
             Update,
             (parts::pull_down, parts::spin, parts::go, parts::land).chain(),
         );
+
+        // v3 rules: one interpreter, same as the browser's.
+        if !self.script_ir.is_empty() {
+            info!("v3 rules: {}", self.script_ir.len());
+            self.app
+                .insert_resource(ir::IrRules(self.script_ir.clone()));
+            self.app
+                .add_systems(Update, (ir::stash_keys, ir::run_rules).chain());
+        }
 
         // Script rules: one table, one interpreter.
         if !self.script.is_empty() {
@@ -332,6 +354,13 @@ fn born(mut commands: Commands, list: Res<ThingsToSpawn>, world: Res<WorldSize>)
         }
         if t.edible {
             e.insert(Edible);
+        }
+        if !t.fields.is_empty() {
+            let mut map = std::collections::BTreeMap::new();
+            for (name, value) in &t.fields {
+                map.insert((*name).to_string(), *value);
+            }
+            e.insert(Extra(map));
         }
         if let Some(txt) = t.text {
             e.insert((

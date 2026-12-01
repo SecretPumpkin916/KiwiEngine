@@ -63,6 +63,7 @@
 
 pub mod ast;
 pub mod diag;
+pub mod emit;
 pub mod gen;
 pub mod lexer;
 pub mod parser;
@@ -129,6 +130,30 @@ impl Build {
 
     pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
         self.diagnostics.iter().filter(|d| d.is_error())
+    }
+}
+
+/// Compile a v3 project into one build.
+///
+/// The pipeline is: parse every file → join them (`v3::program`) → lower the
+/// statements to runtime operations (`v3::ir`) → hand that to a backend
+/// (`emit`). Each step is checked before the next one runs, so a diagnostic has
+/// the file and line it came from.
+pub fn compile_v3(files: &[(String, String)], target: Target) -> Build {
+    let (program, mut diagnostics) = v3::program::build(files);
+    let (game, mut more) = v3::ir::lower(&program);
+    diagnostics.append(&mut more);
+
+    let artifacts = emit::build(&game, target);
+    let code = artifacts
+        .first()
+        .map(|a| a.content.clone())
+        .unwrap_or_default();
+    Build {
+        target,
+        files: artifacts,
+        code,
+        diagnostics,
     }
 }
 

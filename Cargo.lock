@@ -2521,6 +2521,7 @@ name = "kiwi-core"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "kiwi-script",
 ]
 
 [[package]]

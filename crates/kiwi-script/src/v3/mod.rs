@@ -63,8 +63,10 @@
 //! compiler's job is not to translate it. The compiler's job is to *check* it, to
 //! pull the scene out of it, and to make the same tree playable in a browser.
 
+pub mod ir;
 pub mod lex;
 pub mod parse;
+pub mod program;
 pub mod syntax;
 
 pub use lex::{lex, Tok, Token};

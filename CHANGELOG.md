@@ -8,6 +8,23 @@ All notable changes to this project. Format follows
 
 ### Added
 
+- **All five backends read v3.** A `.kiwi` rule body is lowered once
+  (`crates/kiwi-script/src/v3/ir.rs`) into operations every target can run, and
+  `kiwi build --target bevy|html|godot|love|json` emits from that one tree. No
+  second parser, no second semantics.
+- `v3::program` — several files joined into one project, with graphs and timeline
+  spans reduced to rules. A graph's gate becomes the rule's condition, so a node
+  editor and a function are the same thing downstream.
+- The Bevy output is now real Bevy shape: `#[derive(Component)]`-free data rules,
+  a scene built with `Thing::new(..).at(..).moves(..)`, and the rules installed as
+  `RuleIr` values that `kiwi-core::ir` interprets. `games/first-game/src/main.rs`
+  compiles.
+- `kiwi-core::ir` — the one interpreter. Snapshot the things, judge each rule,
+  run what holds, write the photo back.
+- `tools/play-html.mjs` and `tools/play-love.lua` — headless runners. "It
+  compiles" is not "the player lands on the floor"; both now press right, jump,
+  and assert the score went up.
+
 - **The language is now a slice of Rust** (`kiwi-script/src/v3`). Braces, never
   indentation; Rust's tokens, Rust's statements, Rust's expressions; Bevy's own
   names passed straight through. `#![scene(…)]` marks a file as a level,

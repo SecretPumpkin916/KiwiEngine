@@ -53,6 +53,14 @@ pub struct Spins;
 #[derive(Component)]
 pub struct Edible;
 
+/// Numbers a script gave a thing by name: `spawn Player { lives: 3.0 }`.
+///
+/// Most fields a thing needs already have a part (`Speed`, `Falling`, `Edible`).
+/// This is the escape hatch for the rest, so a rule can say `p.lives` without the
+/// engine having to know what `lives` means.
+#[derive(Component, Default, Clone)]
+pub struct Extra(pub std::collections::BTreeMap<String, f64>);
+
 /// Which way it is flying right now.
 #[derive(Component, Default)]
 pub struct Velocity(pub Vec2);

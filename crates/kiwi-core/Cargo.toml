@@ -9,6 +9,8 @@ description = "Kiwi engine: Bevy concepts, named for people"
 
 [dependencies]
 bevy.workspace = true
+# The lowered rules are defined by the compiler; the engine executes them.
+kiwi-script = { path = "../kiwi-script" }
 
 [lints]
 workspace = true

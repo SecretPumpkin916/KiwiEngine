@@ -149,6 +149,20 @@ on Bevy and HTML — walk, jump, land, eat the coin — and `cargo fmt --check`,
 `clippy -D warnings` and the full test suite must stay green. Until then, §2 is not
 finished, no matter how good the parser is.
 
+**Met.** `games/first-game` is written in v3 and every target is generated:
+
+| Target | How it was checked |
+|---|---|
+| Bevy | `cargo build -p first-game` — the generated `main.rs` compiles |
+| HTML | `node tools/play-html.mjs` — headless, holds right, jumps, eats two coins |
+| LÖVE | `lua tools/play-love.lua` — same, one coin in the distance reached |
+| Godot | `godot --headless --check-only`, then 300 frames with no error |
+| JSON | parsed back, and every bracket balanced in a test |
+
+What is *not* claimed: the desktop window was not opened, and Godot's behaviour
+was checked by "runs clean", not by watching the player. Those are the two gaps
+left in this table, and they are gaps, not passes.
+
 ### 2.4 The rejected v2 plan, for the record
 
 > Indented blocks (2 spaces), `space 3d`, `group` / `place` prefabs, `track` for

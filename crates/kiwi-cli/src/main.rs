@@ -473,7 +473,7 @@ fn compile_game(
         }
     }
 
-    let build = kiwi_script::compile(&files, target);
+    let build = kiwi_script::compile_v3(&files, target);
     (build, dir)
 }
 

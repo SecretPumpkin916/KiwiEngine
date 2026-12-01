@@ -1,7 +1,6 @@
-// jump.kiwiwarp -- the same rule as a node graph.
-// The editor draws this; `kiwi build` reads it. Positions after @ are for the canvas only.
-
-warp "Jump"
-  node gate  when press space and Player.grounded   @ 120 96
-  node lift  do Player.jump 560                     @ 420 96
-  link gate -> lift
+// The same jump, as a graph. The edge is a real link, the nodes hold real code.
+graph "Hop" {
+    node gate when keys.pressed(Space) @ (120.0, 80.0);
+    node lift do jump(player, 600.0) @ (380.0, 80.0);
+    link gate -> lift;
+}

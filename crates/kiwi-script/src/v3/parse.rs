@@ -228,7 +228,7 @@ impl P {
             // below it, which is exactly the line Rust draws between the two.
             if self.at("#") && self.toks.get(self.i + 1).is_some_and(|t| t.text == "!") {
                 let before = self.i;
-                self.attrs(&mut attrs);
+                self.attrs(&mut attrs, true);
                 if self.i != before {
                     continue;
                 }
@@ -276,11 +276,19 @@ impl P {
 
     /// Read `#[…]` attributes. A `#![…]` is a file attribute and goes to
     /// `file_level` instead, because Rust draws the same line.
-    fn attrs(&mut self, file_level: &mut Vec<Attr>) -> Vec<Attr> {
+    /// `inner_only` is the file-level call: it may take `#![…]` and must stop at
+    /// a `#[…]`, because that one belongs to the item below it. Getting this
+    /// wrong silently strips every attribute off the first item in a file.
+    fn attrs(&mut self, file_level: &mut Vec<Attr>, inner_only: bool) -> Vec<Attr> {
         let mut out = Vec::new();
         while self.at("#") {
+            let mark = self.i;
             let start = self.bump(); // `#`
             let is_inner = self.eat("!");
+            if inner_only && !is_inner {
+                self.i = mark;
+                break;
+            }
             if !self.expect("[", "after `#`") {
                 continue;
             }
@@ -338,7 +346,7 @@ impl P {
 
     fn item(&mut self) -> Option<Item> {
         let mut stray = Vec::new();
-        let attrs = self.attrs(&mut stray);
+        let attrs = self.attrs(&mut stray, false);
         for a in stray {
             self.errs.push(
                 Diagnostic::error(
@@ -1082,12 +1090,13 @@ impl P {
 
     /// A binding pattern, as written: `x`, `mut x`, `(a, b)`, `_`.
     fn pattern(&mut self) -> Option<String> {
-        let t = self.peek().clone();
         let mut prefix = String::new();
         if self.at_word("mut") {
             self.bump();
             prefix.push_str("mut ");
         }
+        // Read the name *after* the `mut`; reading it before produced `mut mut`.
+        let t = self.peek().clone();
         if self.eat("(") {
             let mut depth = 1;
             let mut out = String::from("(");

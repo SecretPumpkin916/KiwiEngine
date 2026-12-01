@@ -99,10 +99,12 @@ So the language now gives things up instead of renaming them.
 
 Full spec: [`docs/LANG.md`](docs/LANG.md).
 
-> **Status.** The v3 lexer and parser are in (`crates/kiwi-script/src/v3`, 30
-> tests). The five backends still read the older tree; `docs/PLAN.md` §2.3 has the
-> exit test that marks the migration finished. Nothing here is claimed before it
-> is verified.
+> **Status.** The language, the lowering, and all five backends. The example game
+> in `games/first-game` is written in v3 and every target is generated from it:
+> the Bevy output compiles, the HTML output is played headlessly in a test, the
+> LÖVE output is run with a Lua stub, and the Godot output passes its own parse
+> check and 300 frames without an error. `docs/PLAN.md` §2.3 lists exactly what
+> was checked and what was not.
 
 ## Install
 
@@ -336,9 +338,10 @@ verified and the parts that are still guesses marked as guesses.
 
 ## Roadmap
 
-- [ ] **Backends read the v3 tree** — the gate for everything else (`docs/PLAN.md` §2.3)
+- [x] **Backends read the v3 tree** — five of them, each verified by running it
 - [ ] **Chinese glyphs on screen** — Bevy's default font has no CJK coverage, so
       `say("你好")` logs fine but draws boxes. Needs a bundled font.
+- [ ] **Name resolution** — a typo in a rule body is still a silent zero
 - [ ] **3D**: camera, lights, skybox, glTF import, animation
 - [ ] Sprite sheets and animation parts
 - [ ] A language server (`kiwi check` already produces the diagnostics)

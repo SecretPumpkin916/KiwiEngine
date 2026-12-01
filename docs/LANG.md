@@ -5,7 +5,9 @@
 > already know about Rust is true here, and the Bevy backend can hand your code to
 > `rustc` without translating it.
 
-Status: **lexer + parser landed** (`crates/kiwi-script/src/v3`, 58 tests).
+Status: **all five backends read v3** (`crates/kiwi-script`, 80 tests). The language
+is parsed, lowered to runtime operations, and emitted as Bevy Rust, one playable
+HTML file, a Godot 4 project, a LÖVE project, or JSON.
 Backends still consume the v1 tree; §9 lists what is left.
 
 ---
@@ -326,17 +328,32 @@ Guaranteed today, each with a test:
   and the declaration after it still parses;
 - `<T>` and `<'a>` are refused with the corrected line already written in the hint.
 
-Not done yet, in the order I would do it:
+### 9.1 What a rule body may contain
 
-1. **Gen backends read v3.** They still consume the v1 `Project` tree. This is the
-   gate for everything else.
-2. **Rust emit.** Items are emitted from the tree, not the source text, so
-   `#[part]` → `#[derive(Component)]` and `#[rule]` → `add_systems` are real
-   transformations and the output is formatted consistently.
-3. **Name resolution.** `Query<&mut Speed>` needs `Speed` to exist, `Player.jump`
-   needs `jump` on `Player`. This is the first place a diagnostic can say
-   "there is no field `speeed` on `Player`".
-4. **JS emit** for the browser target: the same tree, walked into JavaScript.
-   3D in the browser is a separate question (§PLAN 5).
-5. **`impl` blocks.** Cheap to add, and it would let people bring their own
-   methods. Not needed to ship.
+The five backends share one lowering (`v3::ir`), so a rule body has a shape that
+all of them can run. Outside that shape you get a diagnostic with a line number —
+never output that silently does nothing.
+
+| In a rule | Works everywhere | Because |
+|---|---|---|
+| `let`, assignment, `+=` | yes | every language has them |
+| `if` / `else if` / `else` | yes | — |
+| `while`, `break`, `continue` | yes | — |
+| `for p in &mut q` | yes | it is the one loop a query needs |
+| `p.field`, `p.x`, `p.on_ground` | yes | a field on a thing, read or written |
+| `keys.held(Left)`, `.pressed`, `.released` | yes | three functions with the same names |
+| `near(a, b, 20.0)`, `say`, `add_score`, `vanish`, `jump` | yes | runtime functions, one per target |
+| arithmetic and comparison, `&&`, `or`, `!` | yes | `\|\|` is spelled per target |
+| `match`, closures, macros, `?`, arrays, ranges | **no** | Rust only; each is refused with its line |
+
+That table is the honest boundary of "five targets". It is not "any Rust runs
+everywhere" — it is "the part of Rust a game rule needs runs everywhere", and the
+compiler says so at the point where you cross the line.
+
+Not done yet:
+
+1. **Name resolution.** `Query<&mut Speed>` needs `Speed` to exist, `p.sped` needs
+   `speed`. Today a typo in a rule body becomes a silent zero at run time; that is
+   the next diagnostic to write, and the most valuable one.
+2. **`impl` blocks.** Cheap once name resolution exists.
+3. **3D.** The tree has no notion of a camera or a mesh yet; `docs/PLAN.md` §5.
