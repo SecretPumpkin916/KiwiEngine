@@ -103,9 +103,17 @@ function score() {
 
 const before = score();
 
-// Walk right for a second, then jump, then keep walking into the coin.
+// Walk right, wait for the fall to end, then jump. Pressing space at 0.5s does
+// nothing, and should do nothing: the player is still 300px above the floor
+// and `on_ground` is false. A test that presses too early passes for the wrong
+// reason, which is how "the jump works" survives a broken jump.
 key('ArrowRight', true);
-tick(30);
+tick(80);
+// Where the player sits on the floor, measured over the last frame only: the
+// smallest y in the whole history would be the spawn point 300px up, and the
+// jump would look like it lifted nothing.
+const mark = translations.length;
+const rest = minY(mark - 8);
 key('Space', true);
 tick(2);
 key('Space', false);
@@ -115,13 +123,34 @@ const after = score();
 key('ArrowRight', false);
 tick(4);
 
+const apex = minY(mark);
+const lift = rest - apex;
+
 const last = translations.slice(-4).map(([x, y]) => `(${x.toFixed(0)},${y.toFixed(0)})`);
 console.log(`thing centres (last frame): ${last.join(' ')}`);
 console.log(`ran ${(seconds + 0.5).toFixed(1)}s of frames`);
 console.log(`score ${before} -> ${after}`);
-if (after > before) {
+console.log(`jump: ${lift.toFixed(0)}px up from the floor`);
+
+let ok = true;
+if (after <= before) {
+  console.error('x no score change: either the walk or `eat` is broken');
+  ok = false;
+} else {
   console.log('+ the player walked into a coin and ate it');
-  process.exit(0);
 }
-console.error('x no score change: either the walk, the jump, or `eat` is broken');
-process.exit(1);
+// Space is pressed at 0.5s on purpose: the jump lives inside a timeline span,
+// so a jump that fires only before the span, or never, shows up right here.
+if (lift < 40) {
+  console.error('x the player never left the floor: the graph, or the span that plays it, is dead');
+  ok = false;
+} else {
+  console.log('+ space lifted the player off the floor');
+}
+process.exit(ok ? 0 : 1);
+
+function minY(from) {
+  let m = Infinity;
+  for (let i = from; i < translations.length; i++) m = Math.min(m, translations[i][1]);
+  return m;
+}

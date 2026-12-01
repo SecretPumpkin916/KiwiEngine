@@ -16,7 +16,7 @@
 //! functions through to `rustc` untouched; it only needs to synthesise code for
 //! the rules that came from a graph.
 
-use crate::diag::Diagnostic;
+use crate::diag::{closest, Diagnostic};
 use crate::v3::syntax::*;
 
 /// The `#![scene(…)]`, with defaults for anything left out.
@@ -60,6 +60,9 @@ pub struct Rule {
     pub gate: Option<Expr>,
     /// What runs when the gate passes.
     pub body: Block,
+    /// `graph "Hop" for Player` — the part each body statement runs once per.
+    /// `None` for functions and for graphs without a subject.
+    pub subject: Option<String>,
     pub source: RuleSource,
     /// Present only for `RuleSource::Fn`: the function as written.
     pub decl: Option<FnDecl>,
@@ -295,6 +298,7 @@ pub fn build(files: &[(String, String)]) -> (Program, Vec<Diagnostic>) {
                         source: RuleSource::Fn,
                         decl: Some(f.clone()),
                         window: None,
+                        subject: None,
                     }),
                     None => program.helpers.push(f.clone()),
                 },
@@ -308,37 +312,31 @@ pub fn build(files: &[(String, String)]) -> (Program, Vec<Diagnostic>) {
     program.graphs = graphs.clone();
     program.timelines = timelines.clone();
 
+    // A graph that a timeline plays is *only* the timed rule. Emitting it twice
+    // — once standing, once from the span — is how a demo silently does its
+    // thing at double strength (`add_score(1)` twice a frame) while looking
+    // right in the editor.
+    let played: Vec<&str> = timelines
+        .iter()
+        .flat_map(|t| t.spans.iter())
+        .map(|s| s.warp.as_str())
+        .collect();
+
     // ---- graphs become rules -------------------------------------------
     for graph in &graphs {
-        let Some(gate) = graph.gate() else {
-            diags.push(
-                Diagnostic::error(
-                    "",
-                    graph.span.line,
-                    graph.span.col,
-                    graph.name.len().max(1),
-                    format!("graph `{}` has no `when` node", graph.name),
-                )
-                .hint("a graph needs one `node <id> when <condition>` to say when it runs"),
-            );
+        if played.contains(&graph.name.as_str()) {
             continue;
-        };
-        let body = Block {
-            stmts: graph
-                .reachable()
-                .into_iter()
-                .map(|n| Stmt::Expr(n.body.clone()))
-                .collect(),
-            span: graph.span,
-        };
-        program.rules.push(Rule {
-            name: graph.name.clone(),
-            gate: Some(gate.body.clone()),
-            body,
-            source: RuleSource::Graph,
-            decl: None,
-            window: None,
-        });
+        }
+        if let Some(rule) = rule_from_graph(
+            graph,
+            graph.name.clone(),
+            RuleSource::Graph,
+            None,
+            &program.structs,
+            &mut diags,
+        ) {
+            program.rules.push(rule);
+        }
     }
 
     // ---- timelines wrap graphs in a time window ------------------------
@@ -353,31 +351,166 @@ pub fn build(files: &[(String, String)]) -> (Program, Vec<Diagnostic>) {
                         4,
                         format!("`{}` is not a graph in this project", span.warp),
                     )
-                    .hint("a timeline span plays a graph; the name has to match a `graph` item"),
+                    .hint("a timeline span plays a graph; the name has to match a `graph` item")
+                    .hint(
+                        graph_names(&graphs)
+                            .unwrap_or_else(|| "this project has no graphs yet".into()),
+                    ),
                 );
                 continue;
             };
-            let Some(gate) = graph.gate() else { continue };
-            let body = Block {
-                stmts: graph
-                    .reachable()
-                    .into_iter()
-                    .map(|n| Stmt::Expr(n.body.clone()))
-                    .collect(),
-                span: graph.span,
-            };
-            program.rules.push(Rule {
-                name: format!("{} @ {:.1}s", graph.name, span.from),
-                gate: Some(gate.body.clone()),
-                body,
-                source: RuleSource::Timeline,
-                decl: None,
-                window: Some((span.from, span.to)),
-            });
+            if span.to > tl.length + 0.0001 {
+                diags.push(
+                    Diagnostic::warn(
+                        "",
+                        span.span.line,
+                        span.span.col,
+                        span.span.len,
+                        format!(
+                            "this span ends at {:.1}s but the timeline is {:.1}s long",
+                            span.to, tl.length
+                        ),
+                    )
+                    .hint("the tail of the span is never played; widen the `axis` or shorten the span"),
+                );
+            }
+            if let Some(rule) = rule_from_graph(
+                graph,
+                format!("{} @ {:.1}s", graph.name, span.from),
+                RuleSource::Timeline,
+                Some((span.from, span.to)),
+                &program.structs,
+                &mut diags,
+            ) {
+                program.rules.push(rule);
+            }
         }
     }
 
     (program, diags)
+}
+
+/// One `graph` item, as a rule.
+///
+/// The gate stays separate from the body here. It is the *ordering* that
+/// differs: a graph with a subject tests its gate once per thing, so `lower`
+/// puts the test inside the loop; a graph without one tests it once, against
+/// the world.
+fn rule_from_graph(
+    graph: &GraphDecl,
+    name: String,
+    source: RuleSource,
+    window: Option<(f32, f32)>,
+    structs: &[StructDecl],
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Rule> {
+    let Some(gate_node) = graph.gate() else {
+        diags.push(
+            Diagnostic::error(
+                "",
+                graph.span.line,
+                graph.span.col,
+                graph.name.len().max(1),
+                format!("graph `{}` has no `when` node", graph.name),
+            )
+            .hint("a graph needs one `node <id> when <condition>` to say when it runs"),
+        );
+        return None;
+    };
+    let NodeBody::Expr(gate) = &gate_node.body else {
+        // The parser refuses `when { … }`, so this is a shape the AST cannot
+        // have; refusing here keeps the invariant in one place.
+        return None;
+    };
+
+    let subject = match &graph.subject {
+        Some(part) => {
+            if !structs.iter().any(|s| &s.name == part) {
+                let mut d = Diagnostic::error(
+                    "",
+                    graph.span.line,
+                    graph.span.col,
+                    part.chars().count().max(1),
+                    format!("`{part}` is not a part in this project"),
+                );
+                if let Some(n) = closest(part, structs.iter().map(|s| s.name.as_str())) {
+                    d = d.hint(format!("did you mean `{n}`?"));
+                } else {
+                    d = d.hint("a `#[part]` struct is what a graph can act on");
+                }
+                diags.push(d);
+                return None;
+            }
+            Some(part.clone())
+        }
+        None => None,
+    };
+
+    let mut stmts: Vec<Stmt> = graph
+        .reachable()
+        .into_iter()
+        .flat_map(|n| n.body.stmts())
+        .collect();
+
+    if subject.is_none() {
+        // `self` is the thing the subject loop binds. Without a subject there is
+        // no thing, and a rule that quietly does nothing is worse than an error.
+        for stmt in &stmts {
+            stmt.visit_paths(&mut |name, span| {
+                if name == "self" {
+                    diags.push(
+                        Diagnostic::error(
+                            "",
+                            span.line,
+                            span.col,
+                            span.len,
+                            "`self` is the thing the graph acts on, and this graph has no `for`"
+                                .to_string(),
+                        )
+                        .hint(format!("write `graph \"{}\" for <Part>`", graph.name)),
+                    );
+                }
+            });
+        }
+    }
+
+    if stmts.is_empty() {
+        // A gate with nothing behind it is a graph that was started and not
+        // finished; say so instead of shipping an empty rule.
+        diags.push(
+            Diagnostic::warn(
+                "",
+                graph.span.line,
+                graph.span.col,
+                graph.name.len().max(1),
+                format!("graph `{}` gates on something but does nothing", graph.name),
+            )
+            .hint("connect the gate to a `do` node with `link gate -> …;`"),
+        );
+        stmts.push(Stmt::Expr(Expr::Underscore(graph.span)));
+    }
+
+    Some(Rule {
+        name,
+        gate: Some(gate.clone()),
+        subject,
+        body: Block {
+            stmts,
+            span: graph.span,
+        },
+        source,
+        decl: None,
+        window,
+    })
+}
+
+/// `try one of: "Hop", "Sprint"` — the names a person could have meant.
+fn graph_names(graphs: &[GraphDecl]) -> Option<String> {
+    if graphs.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = graphs.iter().map(|g| format!("\"{}\"", g.name)).collect();
+    Some(format!("this project's graphs: {}", names.join(", ")))
 }
 
 /// `#![scene(name = "…", window = (960, 540), background = "#…")]`
@@ -501,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn a_timeline_span_adds_a_window_to_a_graph() {
+    fn a_timeline_span_replaces_the_standing_rule_instead_of_doubling_it() {
         let files = vec![
             (
                 "jump.kiwiwarp".to_string(),
@@ -517,14 +650,92 @@ mod tests {
         ];
         let (p, errs) = build(&files);
         assert!(errs.is_empty(), "{errs:#?}");
-        // One rule from the graph, one from the timeline span.
-        assert_eq!(p.rules.len(), 2);
-        let timed = p
-            .rules
-            .iter()
-            .find(|r| r.source == RuleSource::Timeline)
-            .expect("a timeline rule");
+        // One rule, not two: a graph a timeline plays *is* the timed rule. Two
+        // would run the body twice a frame and nobody would see why.
+        assert_eq!(p.rules.len(), 1);
+        let timed = &p.rules[0];
+        assert_eq!(timed.source, RuleSource::Timeline);
         assert_eq!(timed.window, Some((0.0, 4.0)));
+    }
+
+    #[test]
+    fn a_graph_with_a_subject_keeps_its_gate_for_the_loop_to_test() {
+        let files = vec![(
+            "jump.kiwiwarp".to_string(),
+            "#[part]\nstruct Player { vy: f32 }\n\
+             graph \"Hop\" for Player {\n    node gate when press(Space);\n    \
+             node lift do { self.vy = -600.0; };\n    link gate -> lift;\n}\n"
+                .to_string(),
+        )];
+        let (p, errs) = build(&files);
+        assert!(errs.is_empty(), "{errs:#?}");
+        let r = &p.rules[0];
+        assert_eq!(r.subject.as_deref(), Some("Player"));
+        assert_eq!(r.gate.as_ref().unwrap().render(), "press(Space)");
+        assert_eq!(
+            r.body.stmts.len(),
+            1,
+            "the block contributed its statements"
+        );
+        assert!(matches!(r.body.stmts[0], Stmt::Assign { .. }));
+    }
+
+    #[test]
+    fn a_subject_that_is_not_a_part_is_an_error_that_suggests_one() {
+        let files = vec![(
+            "jump.kiwiwarp".to_string(),
+            "#[part]\nstruct Player { vy: f32 }\n\
+             graph \"Hop\" for Playr {\n    node gate when press(Space);\n    \
+             node lift do { self.vy = -600.0; };\n    link gate -> lift;\n}\n"
+                .to_string(),
+        )];
+        let (_, errs) = build(&files);
+        let e = errs.iter().find(|d| d.is_error()).expect("one error");
+        assert!(e.message.contains("not a part"), "{}", e.message);
+        assert!(e.hint.as_deref().unwrap_or("").contains("Player"), "{e:?}");
+    }
+
+    #[test]
+    fn self_without_a_subject_is_refused_rather_than_silently_nothing() {
+        let files = vec![(
+            "jump.kiwiwarp".to_string(),
+            "graph \"Hop\" {\n    node gate when press(Space);\n    \
+             node lift do { self.vy = -600.0; };\n    link gate -> lift;\n}\n"
+                .to_string(),
+        )];
+        let (_, errs) = build(&files);
+        let e = errs.iter().find(|d| d.is_error()).expect("one error");
+        assert!(e.message.contains("`self`"), "{}", e.message);
+        assert!(
+            e.hint.as_deref().unwrap_or("").contains("for <Part>"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn a_span_past_the_axis_is_a_warning_with_the_number_in_it() {
+        let files = vec![
+            (
+                "jump.kiwiwarp".to_string(),
+                "graph \"Jumping\" {\n    node gate when press(Space);\n    \
+                 node lift do Player.jump(520.0);\n    link gate -> lift;\n}\n"
+                    .to_string(),
+            ),
+            (
+                "level.kiwistar".to_string(),
+                "timeline \"Level 1\" {\n    axis 0.0 .. 4.0;\n    span 0.0 .. 9.0 { warp \"Jumping\"; }\n}\n"
+                    .to_string(),
+            ),
+        ];
+        let (_, errs) = build(&files);
+        let w = errs
+            .iter()
+            .find(|d| !d.is_error())
+            .expect("a warning, not an error");
+        assert!(
+            w.message.contains("9.0s") && w.message.contains("4.0s"),
+            "{w}"
+        );
     }
 
     #[test]

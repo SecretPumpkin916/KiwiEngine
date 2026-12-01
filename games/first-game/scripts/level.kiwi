@@ -62,15 +62,6 @@ fn steer(keys: Res<Keys>, q: Query<&mut Player>) {
     }
 }
 
-#[rule("Jump")]
-fn jump(keys: Res<Keys>, q: Query<&mut Player>) {
-    for p in &mut q {
-        if keys.pressed(Space) && p.on_ground {
-            p.vy = -600.0;
-        }
-    }
-}
-
 #[rule("Eat coin")]
 fn eat(coins: Query<&mut Coin>, players: Query<&mut Player>) {
     for coin in &mut coins {

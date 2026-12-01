@@ -111,6 +111,14 @@
   canvas{display:block;width:100%;height:100%}
   .hintbar{position:absolute;left:14px;bottom:12px;background:rgba(255,255,255,.94);
     border:1px solid var(--line);border-radius:10px;padding:6px 10px;color:var(--ink-2);font-size:11.5px}
+  .bar{position:absolute;left:12px;top:10px;display:flex;align-items:center;gap:6px;
+    flex-wrap:wrap;max-width:calc(100% - 24px)}
+  .chip{border:1px solid var(--line-2);background:rgba(255,255,255,.94);border-radius:8px;
+    padding:4px 9px;font-size:12px;color:var(--ink-2);transition:.14s}
+  .chip:hover{border-color:var(--green);color:var(--green-d)}
+  .chip.on{background:var(--green-t);border-color:var(--green);color:var(--green-d);font-weight:600}
+  .chip.act{border-style:dashed}
+  .chip.warn{border-color:var(--red);color:var(--red)}
 
   /* ---------- preview ---------- */
   .preview{position:absolute;inset:0;display:grid;place-items:center;background:#0f1419}
@@ -201,10 +209,14 @@
           </div>
         </div>
         <div class="canvas-wrap" id="view-warp" hidden><canvas id="warp"></canvas>
-          <div class="hintbar">drag a node to move it — the position is written into the <code>.kiwiwarp</code> file</div>
+          <div class="bar" id="warp-bar"></div>
+          <div class="hintbar">drag a node to move it · drag its right dot onto a node to link ·
+            double-click a node to jump to the code · the file is the graph</div>
         </div>
         <div class="canvas-wrap" id="view-star" hidden><canvas id="star"></canvas>
-          <div class="hintbar">drag a segment to move it, drag its right edge to stretch it — times are written into the <code>.kiwistar</code> file</div>
+          <div class="bar" id="star-bar"></div>
+          <div class="hintbar">drag a span to move it, drag its right edge to stretch it ·
+            drag on the empty lane to make one · double-click a span to pick its graph</div>
         </div>
         <div class="preview" id="view-preview" hidden>
           <div class="empty" id="preview-empty"><div><b>Nothing built yet</b>choose HTML as the target, then press Build.</div></div>
@@ -241,7 +253,12 @@ var S = {
   view: 'code',
   target: 'bevy',
   diagnostics: [],
-  built: ''
+  built: '',
+  // per-canvas state: which graph/timeline is showing, what is selected, what
+  // the mouse is dragging. Kept here rather than in the DOM because a redraw
+  // must not lose a drag in progress.
+  warpTab: 0, warpSel: null, warpLink: null, warpDrag: null, warpGeom: null,
+  starTab: 0, starSel: null, starDrag: null, starGeom: null
 };
 
 var $ = function (id) { return document.getElementById(id); };
@@ -263,6 +280,7 @@ var api = {
   save: function (p, c) { return send('PUT', '/api/file', { path: p, content: c }); },
   build: function (g, t) { return send('POST', '/api/build', { game: g, target: t }); },
   pack: function (g) { return send('POST', '/api/pack', { game: g }); },
+  structure: function (p, c) { return send('POST', '/api/structure', { path: p, content: c }); },
   health: function () { return get('/api/health'); }
 };
 
@@ -424,19 +442,24 @@ function escapeHtml(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-var KEYWORDS = ['scene', 'window', 'background', 'thing', 'rule', 'when', 'rust', 'warp',
-  'node', 'link', 'star', 'axis', 'segment', 'use', 'at', 'moves', 'falls', 'square', 'player',
-  'static', 'spins', 'edible', 'text', 'always', 'hold', 'release', 'press', 'grounded', 'hits',
-  'offscreen', 'and', 'or', 'speed', 'jump', 'vanish', 'respawn', 'say', 'score', 'left',
-  'right', 'up', 'down', 'space', 'enter', 'do'];
+// The words of the language, as of v3: it is a slice of Rust, so these are
+// Rust's words. The old list had `thing`, `rule` and `when … ->` in it, which is
+// a good reminder of why the language changed.
+var KEYWORDS = ['fn', 'let', 'mut', 'struct', 'enum', 'impl', 'trait', 'const', 'use', 'mod',
+  'pub', 'if', 'else', 'while', 'loop', 'for', 'in', 'return', 'break', 'continue', 'match',
+  'as', 'ref', 'move', 'dyn', 'where', 'crate', 'self', 'Self', 'super', 'true', 'false',
+  // Kiwi's share: the pieces a game needs that Rust does not have.
+  'spawn', 'at', 'graph', 'node', 'link', 'timeline', 'axis', 'span', 'warp', 'when', 'do',
+  'part', 'rule'];
 
 // Cosmetic only. The compiler is the authority; this just makes it readable.
 function highlight(text) {
   var re = new RegExp(
     '(\\/\\/[^\\n]*)' +
     '|("(?:[^"\\\\]|\\\\.)*")' +
-    '|(#[0-9a-fA-F]{6})' +
-    '|(-?\\d+(?:\\.\\d+)?)' +
+    '|(#\\[!?[^\\]\\n]*\\])' +
+    '|(#[0-9a-fA-F]{3,8}\\b)' +
+    '|(-?\\d[\\d_]*(?:\\.\\d+)?(?:[a-z]{1,3})?)' +
     '|\\b(' + KEYWORDS.join('|') + ')\\b', 'g');
   var out = '', last = 0, m;
   while ((m = re.exec(text))) {
@@ -444,8 +467,9 @@ function highlight(text) {
     if (m[1]) out += '<span class="c">' + escapeHtml(m[1]) + '</span>';
     else if (m[2]) out += '<span class="s">' + escapeHtml(m[2]) + '</span>';
     else if (m[3]) out += '<span class="h">' + escapeHtml(m[3]) + '</span>';
-    else if (m[4]) out += '<span class="n">' + escapeHtml(m[4]) + '</span>';
-    else out += '<span class="k">' + escapeHtml(m[5]) + '</span>';
+    else if (m[4]) out += '<span class="h">' + escapeHtml(m[4]) + '</span>';
+    else if (m[5]) out += '<span class="n">' + escapeHtml(m[5]) + '</span>';
+    else out += '<span class="k">' + escapeHtml(m[6]) + '</span>';
     last = m.index + m[0].length;
   }
   out += escapeHtml(text.slice(last));
@@ -478,6 +502,9 @@ function syncScroll() {
   hl.scrollLeft = ed.scrollLeft;
 }
 
+// Reparsing on every keystroke would be a request per character; 140ms is under
+// the time it takes to look at the canvas and over the time it takes to type.
+var structTimer = null;
 ed.addEventListener('input', function () {
   var f = activeEntry();
   if (!f) return;
@@ -486,7 +513,10 @@ ed.addEventListener('input', function () {
   paintHighlight();
   markDirty();
   renderTabs();
-  if (f.kind !== 'kiwi') renderView();
+  if (f.kind !== 'kiwi') {
+    clearTimeout(structTimer);
+    structTimer = setTimeout(renderView, 140);
+  }
 });
 
 ed.addEventListener('scroll', syncScroll);
@@ -604,8 +634,15 @@ function setView(v) {
 }
 
 function renderView() {
-  if (S.view === 'warp') drawWarp();
-  if (S.view === 'star') drawStar();
+  if (S.view === 'warp' || S.view === 'star') {
+    // Draw last, not first: the canvas shows what the parser returns, so it has
+    // to wait for the answer instead of painting a guess.
+    ensureStructure(activeEntry(), function () {
+      if (S.view === 'warp') drawWarp();
+      if (S.view === 'star') drawStar();
+    });
+    return;
+  }
   if (S.view === 'preview') renderPreview();
 }
 
@@ -618,20 +655,111 @@ function renderPreview() {
   frame.srcdoc = S.built;
 }
 
-// ---------------------------------------------------------------- warp
-// The file is the graph. Positions live in the file (`@ x y`), so dragging edits
-// the text and Save writes the text. No shadow state to drift out of sync.
-function parseWarp(text) {
-  var nodes = [], links = [];
-  text.split('\n').forEach(function (line, i) {
-    var n = /^\s*node\s+(\S+)\s+(when|do)\s+(.*?)\s+@\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*$/.exec(line);
-    if (n) { nodes.push({ id: n[1], kind: n[2], body: n[3], x: +n[4], y: +n[5], line: i }); return; }
-    var l = /^\s*link\s+(\S+)\s*->\s*(\S+)/.exec(line);
-    if (l) links.push({ from: l[1], to: l[2], line: i });
-  });
-  return { nodes: nodes, links: links };
+// ---------------------------------------------------------------- structure
+// These two views do not parse anything.
+//
+// They ask the Rust parser what this file contains, and draw that answer, so the
+// picture cannot disagree with the compiler: a node the compiler refuses is the
+// node the canvas paints red, on the line it came from. The first version of
+// these views had their own regular expressions, and they went stale the day the
+// language changed — that is the failure this replaces.
+
+function ensureStructure(f, then) {
+  var done = then || function () {};
+  if (!f) { done(); return; }
+  if (f.kind !== 'kiwiwarp' && f.kind !== 'kiwistar') { f.struct = null; done(); return; }
+  if (f.struct && f.structFor === f.content) { done(); return; }
+  api.structure(f.path, f.content).then(function (res) {
+    if (res && res.ok) { f.struct = res; f.structFor = f.content; }
+    done();
+  }).catch(function () { done(); });
 }
 
+function textLines(f) { return f.content.split('\n'); }
+
+// Every write goes through here: one place that keeps the textarea, the tab dot,
+// the syntax colours and the "re-parse this" flag in agreement. `quiet` is for
+// dragging, where repainting the whole file sixty times a second is wasted work.
+function commitLines(f, arr, quiet) {
+  var text = arr.join('\n');
+  if (text === f.content) return false;
+  f.content = text;
+  f.dirty = text !== f.saved;
+  f.structFor = null;
+  if (ed.value !== text) ed.value = text;
+  if (!quiet) paintHighlight();
+  markDirty();
+  renderTabs();
+  return true;
+}
+
+// `line` is 1-based and counts a trailing newline, as the parser reports it.
+function insertAfter(f, line, text) {
+  var arr = textLines(f);
+  arr.splice(line, 0, text);
+  return commitLines(f, arr);
+}
+
+function replaceLine(f, line, text, mustMatch, quiet) {
+  var arr = textLines(f);
+  var i = line - 1;
+  if (i < 0 || i >= arr.length) return false;
+  // A stale line number must not scribble on an unrelated line. The caller says
+  // what it expects to find there, and if it is not there, nothing happens.
+  if (mustMatch && !mustMatch.test(arr[i])) return false;
+  if (arr[i] === text) return false;
+  arr[i] = text;
+  return commitLines(f, arr, quiet);
+}
+
+function removeLines(f, drop) {
+  var arr = textLines(f);
+  var out = [];
+  for (var i = 0; i < arr.length; i++) if (!drop[i + 1]) out.push(arr[i]);
+  if (out.length === arr.length) return false;
+  return commitLines(f, out);
+}
+
+function indentOf(line) { return (/^[ \t]*/.exec(line) || [''])[0]; }
+
+// The 1-based line of the `}` that closes the block starting on `startLine`.
+//
+// Text truth, not model truth. After one insertion, every line number the parser
+// gave us is off by one, and an editor inserts more than once in a row — so the
+// insertion point is found by counting braces rather than by trusting a number
+// that was true a moment ago.
+function blockEnd(arr, startLine) {
+  var depth = 0, seen = false;
+  for (var i = startLine - 1; i < arr.length; i++) {
+    var s = arr[i], inStr = false;
+    for (var c = 0; c < s.length; c++) {
+      var ch = s[c];
+      if (inStr) {
+        if (ch === '\\') c++;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '/' && s[c + 1] === '/') break;
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{') { depth++; seen = true; }
+      else if (ch === '}') {
+        depth--;
+        if (seen && depth === 0) return i + 1;
+      }
+    }
+  }
+  return startLine;
+}
+
+function errorOn(f, line) {
+  var ds = (f.struct && f.struct.diagnostics) || [];
+  for (var i = 0; i < ds.length; i++) {
+    if (ds[i].line === line && ds[i].severity === 'error') return ds[i];
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- canvas bits
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -642,19 +770,137 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function clip(s, n) {
-  return s.length > n ? s.slice(0, n - 1) + '…' : s;
-}
-
+// Size the backing store to the element and the device pixel ratio, and hand
+// back a context in CSS pixels — otherwise every coordinate needs `dpr` in it.
 function fit(cv, wrap) {
   var dpr = window.devicePixelRatio || 1;
   var w = wrap.clientWidth, h = wrap.clientHeight;
-  cv.width = w * dpr; cv.height = h * dpr;
-  cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  cv.width = w * dpr;
+  cv.height = h * dpr;
+  cv.style.width = w + 'px';
+  cv.style.height = h + 'px';
   var ctx = cv.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   return { ctx: ctx, w: w, h: h };
+}
+
+function message(ctx, text) {
+  ctx.fillStyle = '#8b97a8';
+  ctx.font = '13px ui-sans-serif, system-ui, sans-serif';
+  ctx.fillText(text, 24, 34);
+}
+
+function mouseIn(cv, e) {
+  var r = cv.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+function clipTo(ctx, text, maxW) {
+  if (ctx.measureText(text).width <= maxW) return text;
+  var t = text;
+  while (t.length > 1 && ctx.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+  return t + '…';
+}
+
+function arrow(ctx, x, y) {
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x - 9, y - 5);
+  ctx.lineTo(x - 9, y + 5);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function label(ctx, text, x, y, size, color, weight) {
+  ctx.fillStyle = color;
+  ctx.font = (weight || '600') + ' ' + size + 'px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText(text, x, y);
+}
+
+function paintBar(id, items) {
+  var box = $(id);
+  var key = JSON.stringify(items.map(function (i) { return [i.label, !!i.on, i.cls || '']; }));
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML = '';
+  items.forEach(function (it) {
+    var b = document.createElement('button');
+    b.className = 'chip' + (it.on ? ' on' : '') + (it.cls ? ' ' + it.cls : '');
+    b.textContent = it.label;
+    b.onclick = it.fn;
+    box.appendChild(b);
+  });
+}
+
+function tabItems(names, current, pick) {
+  var out = [];
+  names.forEach(function (name, i) {
+    out.push({
+      label: name, on: i === current,
+      fn: function () { pick(i); }
+    });
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------- warp
+// The file is the graph. A position lives in the file (`@ (x, y)`), a link is a
+// `link` line, so dragging edits text and Save writes text. No shadow model to
+// drift out of sync with the buffer.
+var NODE_W = 208, NODE_H = 66, PORT_R = 7;
+
+function warpGraph(f) {
+  var gs = (f.struct && f.struct.graphs) || [];
+  if (!gs.length) return null;
+  if (S.warpTab >= gs.length) S.warpTab = 0;
+  return gs[S.warpTab];
+}
+
+function nodeRect(n, i) {
+  return {
+    node: n,
+    x: n.x == null ? 48 + (i % 3) * 256 : n.x,
+    y: n.y == null ? 88 + Math.floor(i / 3) * 128 : n.y,
+    w: NODE_W, h: NODE_H
+  };
+}
+
+function warpRects(g) {
+  return g.nodes.map(function (n, i) { return nodeRect(n, i); });
+}
+
+function hitWarp(g, p) {
+  var rects = warpRects(g);
+  var i;
+  for (i = 0; i < rects.length; i++) {
+    var r = rects[i];
+    var px = r.x + r.w, py = r.y + r.h / 2;
+    if ((p.x - px) * (p.x - px) + (p.y - py) * (p.y - py) <= (PORT_R + 5) * (PORT_R + 5)) {
+      return { kind: 'port', node: r.node, rect: r };
+    }
+  }
+  for (i = 0; i < rects.length; i++) {
+    var q = rects[i];
+    if (p.x >= q.x && p.x <= q.x + q.w && p.y >= q.y && p.y <= q.y + q.h) {
+      return { kind: 'node', node: q.node, rect: q };
+    }
+  }
+  for (i = 0; i < g.links.length; i++) {
+    var l = g.links[i];
+    var a = byId(rects, l.from), b = byId(rects, l.to);
+    if (!a || !b) continue;
+    var mx = (a.x + a.w + b.x) / 2, my = (a.y + a.h / 2 + b.y + b.h / 2) / 2;
+    if ((p.x - mx) * (p.x - mx) + (p.y - my) * (p.y - my) <= 14 * 14) {
+      return { kind: 'link', link: l };
+    }
+  }
+  return { kind: 'none' };
+}
+
+function byId(rects, id) {
+  for (var i = 0; i < rects.length; i++) if (rects[i].node.id === id) return rects[i];
+  return null;
 }
 
 function drawWarp() {
@@ -665,124 +911,217 @@ function drawWarp() {
   var ctx = view.ctx;
 
   if (f.kind !== 'kiwiwarp') {
-    ctx.fillStyle = '#8b97a8';
-    ctx.font = '13px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText('Open a .kiwiwarp file to see its graph.', 24, 34);
+    paintBar('warp-bar', []);
+    message(ctx, 'Open a .kiwiwarp file to see its graph.');
     return;
   }
 
-  var g = parseWarp(f.content);
-  var byId = {};
-  g.nodes.forEach(function (n) { byId[n.id] = n; });
+  var gs = (f.struct && f.struct.graphs) || [];
+  var g = warpGraph(f);
+  var items = tabItems(gs.map(function (x) { return x.name; }), S.warpTab, function (i) {
+    S.warpTab = i; S.warpSel = null; drawWarp();
+  });
+  items.push({ label: '+ graph', cls: 'act', fn: function () { addGraph(f); } });
+  if (g) items.push({ label: '+ node', cls: 'act', fn: function () { addNode(f, g); } });
+  paintBar('warp-bar', items);
 
-  ctx.lineWidth = 2;
+  if (!g) {
+    message(ctx, f.struct ? 'This file has no graph yet — press + graph.' : 'Reading the file…');
+    return;
+  }
+
+  var rects = warpRects(g);
+  var warn = f.struct.diagnostics || [];
+
   g.links.forEach(function (l) {
-    var a = byId[l.from], b = byId[l.to];
+    var a = byId(rects, l.from), b = byId(rects, l.to);
     if (!a || !b) return;
-    var ax = a.x + 150, ay = a.y + 26, bx = b.x, by = b.y + 26;
-    var mid = (ax + bx) / 2;
-    ctx.strokeStyle = '#17a34a';
+    var ax = a.x + a.w, ay = a.y + a.h / 2;
+    var bx = b.x, by = b.y + b.h / 2;
+    var sel = S.warpSel && S.warpSel.link === l;
+    var bad = warn.some(function (d) { return d.line === l.line && d.severity === 'error'; });
+    ctx.strokeStyle = sel || bad ? '#d64545' : '#17a34a';
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.lineWidth = sel ? 3 : 2;
+    var mid = Math.max(36, Math.abs(bx - ax) / 2);
     ctx.beginPath();
     ctx.moveTo(ax, ay);
-    ctx.bezierCurveTo(mid, ay, mid, by, bx, by);
+    ctx.bezierCurveTo(ax + mid, ay, bx - mid, by, bx, by);
     ctx.stroke();
-    ctx.fillStyle = '#17a34a';
-    ctx.beginPath();
-    ctx.moveTo(bx, by);
-    ctx.lineTo(bx - 8, by - 4.5);
-    ctx.lineTo(bx - 8, by + 4.5);
-    ctx.closePath();
-    ctx.fill();
+    arrow(ctx, bx, by);
   });
 
-  g.nodes.forEach(function (n) {
-    var gate = n.kind === 'when';
-    roundRect(ctx, n.x, n.y, 150, 52, 12);
+  rects.forEach(function (r) {
+    var n = r.node, gate = n.kind === 'when';
+    var bad = errorOn(f, n.line);
+    var sel = S.warpSel && S.warpSel.node === n;
+
+    ctx.save();
+    if (sel) { ctx.shadowColor = 'rgba(23,163,74,.28)'; ctx.shadowBlur = 14; }
+    roundRect(ctx, r.x, r.y, r.w, r.h, 12);
     ctx.fillStyle = gate ? '#e8f7ee' : '#eef3ff';
     ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = gate ? '#17a34a' : '#3b6fe0';
+    ctx.restore();
+
+    ctx.lineWidth = sel ? 2.5 : 1.5;
+    ctx.strokeStyle = bad ? '#d64545' : (gate ? '#17a34a' : '#3b6fe0');
     ctx.stroke();
 
-    ctx.fillStyle = gate ? '#0f7a37' : '#2c56b8';
-    ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(gate ? 'WHEN' : 'DO', n.x + 12, n.y + 17);
-    ctx.fillStyle = '#16202b';
-    ctx.font = '600 12.5px ui-monospace, Menlo, monospace';
-    ctx.fillText(clip(n.id, 12), n.x + 12, n.y + 35);
-    ctx.fillStyle = '#55637a';
-    ctx.font = '11px ui-monospace, Menlo, monospace';
-    ctx.fillText(clip(n.body, 18), n.x + 58, n.y + 35);
-  });
-}
+    label(ctx, gate ? 'WHEN' : 'DO', r.x + 12, r.y + 18, 9,
+      gate ? '#0f7a37' : '#2c56b8');
+    label(ctx, n.id, r.x + 52, r.y + 18, 12, '#16202b', '700');
+    if (g.subject && gate) {
+      label(ctx, 'for ' + g.subject, r.x + r.w - 12 - ctx.measureText('for ' + g.subject).width,
+        r.y + 18, 9, '#8b97a8', '500');
+    }
 
-var warpHit = null;
-$('warp').addEventListener('mousedown', function (e) {
-  var f = activeEntry();
-  if (!f || f.kind !== 'kiwiwarp') return;
-  var r = e.target.getBoundingClientRect();
-  var mx = e.clientX - r.left, my = e.clientY - r.top;
-  var g = parseWarp(f.content);
-  for (var i = 0; i < g.nodes.length; i++) {
-    var n = g.nodes[i];
-    if (mx >= n.x && mx <= n.x + 150 && my >= n.y && my <= n.y + 52) {
-      warpHit = { node: n, dx: mx - n.x, dy: my - n.y };
-      return;
+    var body = n.body.replace(/\s+/g, ' ').trim();
+    label(ctx, clipTo(ctx, body, r.w - 24), r.x + 12, r.y + 44, 11, '#55637a', '500');
+
+    // Port: the thing you grab to draw a link.
+    ctx.beginPath();
+    ctx.arc(r.x + r.w, r.y + r.h / 2, PORT_R, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.strokeStyle = gate ? '#17a34a' : '#3b6fe0';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
+
+  if (S.warpLink) {
+    var fr = byId(rects, S.warpLink.from);
+    if (fr) {
+      ctx.strokeStyle = '#17a34a';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(fr.x + fr.w, fr.y + fr.h / 2);
+      ctx.lineTo(S.warpLink.x, S.warpLink.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
   }
-});
-
-window.addEventListener('mousemove', function (e) {
-  if (!warpHit) return;
-  var f = activeEntry();
-  if (!f) return;
-  var r = $('warp').getBoundingClientRect();
-  var x = Math.max(8, Math.round(e.clientX - r.left - warpHit.dx));
-  var y = Math.max(8, Math.round(e.clientY - r.top - warpHit.dy));
-  var lines = f.content.split('\n');
-  var next = lines[warpHit.node.line].replace(/@\s*-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?/, '@ ' + x + ' ' + y);
-  if (next !== lines[warpHit.node.line]) {
-    lines[warpHit.node.line] = next;
-    f.content = lines.join('\n');
-    f.dirty = f.content !== f.saved;
-    ed.value = f.content;
-    warpHit.node.x = x;
-    warpHit.node.y = y;
-    drawWarp();
-    markDirty();
-    renderTabs();
-  }
-});
-
-window.addEventListener('mouseup', function () {
-  if (warpHit) { paintHighlight(); updatePos(); }
-  warpHit = null;
-  starHit = null;
-});
-
-// ---------------------------------------------------------------- star
-function parseStar(text) {
-  var length = 10, from = 0, segments = [];
-  text.split('\n').forEach(function (line, i) {
-    var a = /^\s*axis\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/.exec(line);
-    if (a) { from = +a[1]; length = +a[2]; return; }
-    var s = /^\s*segment\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+use\s+"([^"]*)"/.exec(line);
-    if (s) segments.push({ start: +s[1], end: +s[2], uses: s[3], line: i });
-  });
-  return { length: length, from: from, segments: segments };
 }
 
-var starHit = null;
+// --- warp edits ---
 
-function starGeom(width, st) {
-  var padL = 56, padR = 32;
-  var trackW = Math.max(200, width - padL - padR);
-  var per = trackW / Math.max(1, st.length);
+function setNodePos(f, n, x, y, quiet) {
+  var line = '    @ (' + Math.round(x) + ', ' + Math.round(y) + ')';
+  var arr = textLines(f);
+  var cur = arr[n.line - 1];
+  if (cur == null) return false;
+  var next;
+  if (/@\s*\(?\s*-?\d+(?:\.\d+)?\s*,?\s*-?\d+(?:\.\d+)?\s*\)?/.test(cur)) {
+    next = cur.replace(/@\s*\(?\s*-?\d+(?:\.\d+)?\s*,?\s*-?\d+(?:\.\d+)?\s*\)?/, line.trim());
+  } else {
+    var m = /;\s*$/.exec(cur);
+    next = (m ? cur.slice(0, m.index) : cur) + ' ' + line.trim() + ';';
+  }
+  if (next === cur) return false;
+  arr[n.line - 1] = next;
+  return commitLines(f, arr, quiet);
+}
+
+function addNode(f, g) {
+  var arr = textLines(f);
+  var end = blockEnd(arr, g.line);
+  var indent = indentOf(arr[end - 1] || '') + '    ';
+  // Ids come from the text, not from the last parse: two edits in a row would
+  // both read the same stale model and both pick `n1`.
+  var ids = {};
+  arr.forEach(function (line) {
+    var m = /^\s*node\s+([A-Za-z_]\w*)/.exec(line);
+    if (m) ids[m[1]] = 1;
+  });
+  var id = 'n1';
+  for (var i = 2; ids[id]; i++) id = 'n' + i;
+  var y = 88;
+  g.nodes.forEach(function (n) { if (n.y != null && n.y + 128 > y) y = n.y + 128; });
+  arr.splice(end - 1, 0, indent + 'node ' + id + ' do { } @ (48, ' + y + ');');
+  commitLines(f, arr);
+  drawWarp();
+}
+
+function addGraph(f) {
+  var arr = textLines(f);
+  var names = ((f.struct && f.struct.known) || []).slice();
+  var name = 'New';
+  for (var i = 2; names.indexOf(name) >= 0; i++) name = 'New ' + i;
+  var block = [
+    '',
+    'graph "' + name + '" {',
+    '    node gate when keys.pressed(Space);',
+    '    node act do { say("new graph"); };',
+    '    link gate -> act;',
+    '}',
+    ''
+  ];
+  arr = arr.concat(block);
+  commitLines(f, arr);
+  if (f.struct) f.struct = null;
+  ensureStructure(f, function () { S.warpTab = Math.max(0, ((f.struct && f.struct.graphs) || []).length - 1); drawWarp(); });
+}
+
+function addLink(f, g, from, to) {
+  if (from === to) return false;
+  var arr = textLines(f);
+  var dup = arr.some(function (line) {
+    var m = /^\s*link\s+([A-Za-z_]\w*)\s*->\s*([A-Za-z_]\w*)/.exec(line);
+    return m && m[1] === from && m[2] === to;
+  });
+  if (dup) return false;
+  var end = blockEnd(arr, g.line);
+  var indent = indentOf(arr[end - 1] || '') + '    ';
+  arr.splice(end - 1, 0, indent + 'link ' + from + ' -> ' + to + ';');
+  return commitLines(f, arr);
+}
+
+function deleteWarpSel(f) {
+  var g = warpGraph(f);
+  if (!g || !S.warpSel) return;
+  if (S.warpSel.link) {
+    removeLines(f, (function () { var d = {}; d[S.warpSel.link.line] = 1; return d; })());
+    S.warpSel = null;
+    log('ok', 'removed a link');
+    drawWarp();
+    return;
+  }
+  var node = S.warpSel.node;
+  if (g.nodes.length === 1) { log('error', 'a graph needs at least one node; delete the file instead'); return; }
+  var drop = {};
+  drop[node.line] = 1;
+  g.links.forEach(function (l) {
+    if (l.from === node.id || l.to === node.id) drop[l.line] = 1;
+  });
+  S.warpSel = null;
+  removeLines(f, drop);
+  log('ok', 'removed node ' + node.id + (Object.keys(drop).length > 1 ? ' and the links to it' : ''));
+  drawWarp();
+}
+
+// ---------------------------------------------------------------- star
+// Same idea: the axis, the spans and their times are read from the parser, and
+// every drag writes the numbers back into the `.kiwistar` file.
+
+function starTimeline(f) {
+  var ts = (f.struct && f.struct.timelines) || [];
+  if (!ts.length) return null;
+  if (S.starTab >= ts.length) S.starTab = 0;
+  return ts[S.starTab];
+}
+
+var TRACK_TOP = 96, SPAN_H = 44;
+
+function starGeom(width, t) {
+  var padL = 64, padR = 40;
+  var trackW = Math.max(160, width - padL - padR);
+  var per = trackW / Math.max(0.5, t.length);
   return {
     padL: padL,
     per: per,
-    from: st.from,
-    X: function (t) { return padL + (t - st.from) * per; }
+    length: t.length,
+    X: function (s) { return padL + s * per; },
+    S: function (x) { return (x - padL) / per; }
   };
 }
 
@@ -794,113 +1133,345 @@ function drawStar() {
   var ctx = view.ctx;
 
   if (f.kind !== 'kiwistar') {
-    ctx.fillStyle = '#8b97a8';
-    ctx.font = '13px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText('Open a .kiwistar file to see its timeline.', 24, 34);
+    paintBar('star-bar', []);
+    message(ctx, 'Open a .kiwistar file to see its timeline.');
     return;
   }
 
-  var st = parseStar(f.content);
-  var geo = starGeom(view.w, st);
-  var top = 96;
+  var ts = (f.struct && f.struct.timelines) || [];
+  var items = tabItems(ts.map(function (t) { return t.name; }), S.starTab, function (i) {
+    S.starTab = i; S.starSel = null; drawStar();
+  });
+  items.push({ label: '+ timeline', cls: 'act', fn: function () { addTimeline(f); } });
+  paintBar('star-bar', items);
 
+  if (!ts.length) {
+    message(ctx, f.struct ? 'This file has no timeline yet — press + timeline.' : 'Reading the file…');
+    return;
+  }
+
+  var t = starTimeline(f);
+  var geo = starGeom(view.w, t);
+  S.starGeo = geo;
+
+  // ruler
+  var step = 1;
+  while (t.length / step > 12) step *= 2;
   ctx.strokeStyle = '#d6dde9';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(geo.padL, top + 60);
-  ctx.lineTo(geo.X(st.length), top + 60);
+  ctx.moveTo(geo.X(0), TRACK_TOP + SPAN_H / 2);
+  ctx.lineTo(geo.X(t.length), TRACK_TOP + SPAN_H / 2);
   ctx.stroke();
 
-  ctx.fillStyle = '#8b97a8';
   ctx.font = '11px ui-monospace, Menlo, monospace';
-  var step = Math.max(1, Math.round(st.length / 12));
-  for (var t = 0; t <= st.length; t += step) {
-    var x = geo.X(t);
+  for (var s = 0; s <= t.length + 0.0001; s += step) {
+    var x = geo.X(s);
+    ctx.strokeStyle = '#d6dde9';
     ctx.beginPath();
-    ctx.moveTo(x, top + 54);
-    ctx.lineTo(x, top + 66);
+    ctx.moveTo(x, TRACK_TOP - 6);
+    ctx.lineTo(x, TRACK_TOP + SPAN_H + 6);
     ctx.stroke();
-    ctx.fillText(t + 's', x - 8, top + 82);
+    ctx.fillStyle = '#8b97a8';
+    ctx.fillText(s.toFixed(s % 1 ? 1 : 0) + 's', x - 8, TRACK_TOP + SPAN_H + 24);
   }
 
-  st.segments.forEach(function (s) {
-    var x1 = geo.X(s.start), x2 = geo.X(s.end);
-    roundRect(ctx, x1 + 2, top + 6, Math.max(28, x2 - x1 - 4), 42, 12);
-    ctx.fillStyle = '#e8f7ee';
+  t.spans.forEach(function (sp) {
+    var x1 = geo.X(sp.from), x2 = geo.X(sp.to);
+    var w = Math.max(30, x2 - x1);
+    var over = sp.to > t.length + 0.0001;
+    var sel = S.starSel === sp;
+    var bad = !!errorOn(f, sp.line);
+
+    ctx.save();
+    if (sel) { ctx.shadowColor = 'rgba(23,163,74,.28)'; ctx.shadowBlur = 14; }
+    roundRect(ctx, x1 + 2, TRACK_TOP, w - 4, SPAN_H, 12);
+    ctx.fillStyle = sel ? '#d6f3e2' : '#e8f7ee';
     ctx.fill();
-    ctx.strokeStyle = '#17a34a';
-    ctx.lineWidth = 1.5;
+    ctx.restore();
+
+    ctx.lineWidth = sel ? 2.5 : 1.5;
+    ctx.strokeStyle = bad || over ? '#d64545' : '#17a34a';
     ctx.stroke();
-    ctx.fillStyle = '#0f7a37';
-    ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
-    ctx.fillText(clip(s.uses, 18), x1 + 12, top + 32);
-    ctx.fillStyle = '#17a34a';
-    ctx.fillRect(x2 - 8, top + 6, 4, 42);
+
+    label(ctx, clipTo(ctx, sp.warp || '(no graph)', w - 24), x1 + 12, TRACK_TOP + 27, 12, '#0f7a37');
+
+    // the right edge, where a drag means "make it longer"
+    ctx.fillStyle = bad || over ? '#d64545' : '#17a34a';
+    ctx.fillRect(x2 - 7, TRACK_TOP + 4, 4, SPAN_H - 8);
+
+    label(ctx, (sp.to - sp.from).toFixed(1) + 's', x1 + 12, TRACK_TOP - 8, 10, '#8b97a8', '500');
   });
 
-  var px = geo.X(0);
-  ctx.strokeStyle = '#d64545';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(px, top - 12);
-  ctx.lineTo(px, top + 60);
-  ctx.stroke();
-  ctx.fillStyle = '#d64545';
-  ctx.beginPath();
-  ctx.arc(px, top - 14, 4, 0, Math.PI * 2);
-  ctx.fill();
+  if (S.starDrag && S.starDrag.mode === 'new') {
+    var a = Math.min(S.starDrag.from, S.starDrag.to);
+    var b = Math.max(S.starDrag.from, S.starDrag.to);
+    roundRect(ctx, geo.X(a), TRACK_TOP, Math.max(4, geo.X(b) - geo.X(a)), SPAN_H, 12);
+    ctx.fillStyle = 'rgba(23,163,74,.16)';
+    ctx.fill();
+    ctx.strokeStyle = '#17a34a';
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 }
+
+// --- star edits ---
+
+function snap(v, geo) {
+  var t = Math.round(v * 4) / 4; // quarter-second
+  return Math.max(0, Math.min(geo.length, t));
+}
+
+function setSpanTimes(f, sp, a, b, quiet) {
+  var arr = textLines(f);
+  var cur = arr[sp.line - 1];
+  if (cur == null) return false;
+  var next = cur.replace(/(span\s+)-?\d+(?:\.\d+)?\s*\.\.\s*-?\d+(?:\.\d+)?/,
+    '$1' + a.toFixed(2) + ' .. ' + b.toFixed(2));
+  if (next === cur) return false;
+  arr[sp.line - 1] = next;
+  return commitLines(f, arr, quiet);
+}
+
+function addTimeline(f) {
+  var known = (f.struct && f.struct.known) || [];
+  var arr = textLines(f);
+  var name = 'Timeline';
+  arr = arr.concat([
+    '',
+    'timeline "' + name + '" {',
+    '    axis 0.0 .. 12.0;',
+    known.length ? '' : '    // a span plays a graph; add one in a .kiwiwarp file first',
+    known.length ? '    span 0.0 .. 4.0 { warp "' + known[0] + '"; }' : '',
+    '}',
+    ''
+  ]).filter(function (l) { return l !== '' || true; });
+  commitLines(f, arr);
+  f.struct = null;
+  ensureStructure(f, function () { drawStar(); });
+}
+
+function addSpan(f, t, a, b) {
+  var known = (f.struct && f.struct.known) || [];
+  if (!known.length) {
+    log('error', 'this project has no .kiwiwarp graph, so a span would have nothing to play');
+    return;
+  }
+  var arr = textLines(f);
+  var end = blockEnd(arr, t.line);
+  var indent = indentOf(arr[end - 1] || '') + '    ';
+  arr.splice(end - 1, 0,
+    indent + 'span ' + a.toFixed(2) + ' .. ' + b.toFixed(2) + ' { warp "' + known[0] + '"; }');
+  commitLines(f, arr);
+  drawStar();
+}
+
+function deleteStarSel(f, t) {
+  if (!S.starSel) return;
+  var drop = {};
+  drop[S.starSel.line] = 1;
+  S.starSel = null;
+  removeLines(f, drop);
+  log('ok', 'removed a span');
+  drawStar();
+}
+
+// ---------------------------------------------------------------- canvas input
+// One rule for all of it: a gesture writes text, and the picture is redrawn from
+// the text. Nothing is stored in the canvas, so nothing can get out of sync.
+
+function refreshCanvas(f) {
+  if (!f) return;
+  f.struct = null;
+  ensureStructure(f, function () {
+    if (S.view === 'warp') drawWarp();
+    if (S.view === 'star') drawStar();
+  });
+}
+
+$('warp').addEventListener('mousedown', function (e) {
+  var f = activeEntry();
+  if (!f || f.kind !== 'kiwiwarp' || !f.struct) return;
+  var g = warpGraph(f);
+  if (!g) return;
+  var p = mouseIn($('warp'), e);
+  var hit = hitWarp(g, p);
+
+  if (hit.kind === 'port') {
+    S.warpSel = { node: hit.node };
+    S.warpLink = { from: hit.node.id, x: p.x, y: p.y };
+    drawWarp();
+    return;
+  }
+  if (hit.kind === 'node') {
+    S.warpSel = { node: hit.node };
+    S.warpDrag = { node: hit.node, dx: p.x - hit.rect.x, dy: p.y - hit.rect.y };
+    drawWarp();
+    return;
+  }
+  if (hit.kind === 'link') { S.warpSel = { link: hit.link }; drawWarp(); return; }
+  S.warpSel = null;
+  drawWarp();
+});
+
+$('warp').addEventListener('dblclick', function (e) {
+  var f = activeEntry();
+  if (!f || f.kind !== 'kiwiwarp' || !f.struct) return;
+  var g = warpGraph(f);
+  if (!g) return;
+  var hit = hitWarp(g, mouseIn($('warp'), e));
+  if (hit.kind === 'node') { setView('code'); jumpTo(hit.node.line, 5); }
+  else if (hit.kind === 'link') { setView('code'); jumpTo(hit.link.line, 5); }
+});
 
 $('star').addEventListener('mousedown', function (e) {
   var f = activeEntry();
-  if (!f || f.kind !== 'kiwistar') return;
-  var r = e.target.getBoundingClientRect();
-  var mx = e.clientX - r.left;
-  var st = parseStar(f.content);
-  var geo = starGeom(r.width, st);
-  for (var i = 0; i < st.segments.length; i++) {
-    var s = st.segments[i];
-    var x1 = geo.X(s.start), x2 = geo.X(s.end);
-    if (mx >= x1 && mx <= x2) {
-      starHit = {
-        seg: s,
-        mode: mx > x2 - 12 ? 'end' : 'move',
-        grab: mx - x1,
-        geo: geo,
-        length: st.length
-      };
+  if (!f || f.kind !== 'kiwistar' || !f.struct) return;
+  var t = starTimeline(f);
+  if (!t) return;
+  var p = mouseIn($('star'), e);
+  var geo = starGeom($('star').getBoundingClientRect().width, t);
+  var lane = p.y >= TRACK_TOP - 8 && p.y <= TRACK_TOP + SPAN_H + 8;
+
+  if (lane) {
+    for (var i = t.spans.length - 1; i >= 0; i--) {
+      var sp = t.spans[i];
+      var x1 = geo.X(sp.from), x2 = geo.X(sp.to);
+      if (p.x >= x1 && p.x <= x2) {
+        S.starSel = sp;
+        S.starDrag = p.x > x2 - 14
+          ? { mode: 'end', span: sp }
+          : { mode: 'move', span: sp, grab: p.x - x1 };
+        drawStar();
+        return;
+      }
+    }
+    var at = snap(geo.S(p.x), geo);
+    S.starSel = null;
+    S.starDrag = { mode: 'new', from: at, to: at, timeline: t };
+    drawStar();
+  }
+});
+
+$('star').addEventListener('dblclick', function (e) {
+  var f = activeEntry();
+  if (!f || f.kind !== 'kiwistar' || !f.struct) return;
+  var t = starTimeline(f);
+  if (!t) return;
+  var p = mouseIn($('star'), e);
+  var geo = starGeom($('star').getBoundingClientRect().width, t);
+  for (var i = t.spans.length - 1; i >= 0; i--) {
+    var sp = t.spans[i];
+    if (p.x >= geo.X(sp.from) && p.x <= geo.X(sp.to) &&
+        p.y >= TRACK_TOP - 8 && p.y <= TRACK_TOP + SPAN_H + 8) {
+      var known = (f.struct && f.struct.known) || [];
+      if (!known.length) { log('error', 'there are no graphs to play yet'); return; }
+      var pick = window.prompt('which graph does this span play?\n' + known.join(', '), sp.warp);
+      if (pick == null) return;
+      pick = pick.trim();
+      if (known.indexOf(pick) < 0) { log('error', '`' + pick + '` is not a graph in this project'); return; }
+      var arr = textLines(f);
+      var next = arr[sp.line - 1].replace(/warp\s+"[^"]*"/, 'warp "' + pick + '"');
+      if (next === arr[sp.line - 1]) {
+        // the span was written without a graph; put one in
+        next = arr[sp.line - 1].replace(/\{\s*\}\s*$/, '{ warp "' + pick + '"; }');
+      }
+      arr[sp.line - 1] = next;
+      commitLines(f, arr);
+      refreshCanvas(f);
       return;
     }
   }
 });
 
 window.addEventListener('mousemove', function (e) {
-  if (!starHit) return;
   var f = activeEntry();
   if (!f) return;
-  var r = $('star').getBoundingClientRect();
-  var mx = e.clientX - r.left;
-  var t = starHit.geo.from + (mx - (starHit.mode === 'move' ? starHit.grab : 0) - starHit.geo.padL) / starHit.geo.per;
-  var a = starHit.seg.start, b = starHit.seg.end;
-  if (starHit.mode === 'end') {
-    b = Math.max(a + 0.5, Math.round(t * 2) / 2);
-  } else {
-    var len = b - a;
-    a = Math.max(0, Math.min(starHit.length - len, Math.round(t * 2) / 2));
-    b = a + len;
+
+  if (S.warpDrag) {
+    var p = mouseIn($('warp'), e);
+    var x = Math.max(8, p.x - S.warpDrag.dx);
+    var y = Math.max(8, p.y - S.warpDrag.dy);
+    if (setNodePos(f, S.warpDrag.node, x, y, true)) {
+      // Move the local copy too, or the node is painted where it used to be and
+      // the drag looks like it is stuttering.
+      S.warpDrag.node.x = Math.round(x);
+      S.warpDrag.node.y = Math.round(y);
+      drawWarp();
+    }
+    return;
   }
-  var lines = f.content.split('\n');
-  var next = lines[starHit.seg.line].replace(/(segment\s+)-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?/, '$1' + a + ' ' + b);
-  if (next !== lines[starHit.seg.line]) {
-    lines[starHit.seg.line] = next;
-    f.content = lines.join('\n');
-    f.dirty = f.content !== f.saved;
-    ed.value = f.content;
-    starHit.seg.start = a;
-    starHit.seg.end = b;
-    drawStar();
-    markDirty();
-    renderTabs();
+  if (S.warpLink) {
+    var q = mouseIn($('warp'), e);
+    S.warpLink.x = q.x;
+    S.warpLink.y = q.y;
+    drawWarp();
+    return;
+  }
+  if (S.starDrag) {
+    var geo = S.starGeo;
+    if (!geo) return;
+    var r = mouseIn($('star'), e);
+    var s = geo.S(r.x);
+    if (S.starDrag.mode === 'new') {
+      S.starDrag.to = snap(s, geo);
+      drawStar();
+    } else if (S.starDrag.mode === 'end') {
+      var sp = S.starDrag.span;
+      var b = Math.max(sp.from + 0.25, snap(s, geo));
+      if (b !== sp.to) {
+        sp.to = b;
+        setSpanTimes(f, sp, sp.from, sp.to, true);
+        drawStar();
+      }
+    } else if (S.starDrag.mode === 'move') {
+      var m = S.starDrag.span;
+      var len = m.to - m.from;
+      var a = Math.max(0, Math.min(geo.length - len, snap(geo.S(r.x - S.starDrag.grab), geo)));
+      if (a !== m.from) {
+        m.from = a;
+        m.to = a + len;
+        setSpanTimes(f, m, m.from, m.to, true);
+        drawStar();
+      }
+    }
+  }
+});
+
+window.addEventListener('mouseup', function (e) {
+  var f = activeEntry();
+  if (!f) { S.warpDrag = S.warpLink = S.starDrag = null; return; }
+
+  if (S.warpLink) {
+    var g = warpGraph(f);
+    var drop = g ? hitWarp(g, mouseIn($('warp'), e)) : { kind: 'none' };
+    var from = S.warpLink.from;
+    S.warpLink = null;
+    if (g && drop.kind === 'node' && drop.node.id !== from) addLink(f, g, from, drop.node.id);
+    refreshCanvas(f);
+  }
+
+  if (S.warpDrag) {
+    S.warpDrag = null;
+    paintHighlight();
+    refreshCanvas(f);
+  }
+
+  if (S.starDrag) {
+    var drag = S.starDrag;
+    S.starDrag = null;
+    if (drag.mode === 'new') {
+      var t = drag.timeline;
+      var a = Math.min(drag.from, drag.to);
+      var b = Math.max(drag.from, drag.to);
+      if (b - a >= 0.25) addSpan(f, t, a, b);
+      else drawStar();
+    } else {
+      paintHighlight();
+      refreshCanvas(f);
+    }
   }
 });
 
@@ -935,6 +1506,14 @@ $('btn-build').onclick = function () {
 window.addEventListener('keydown', function (e) {
   if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); saveActive(); }
   if ((e.metaKey || e.ctrlKey) && e.key === 'b') { e.preventDefault(); build(); }
+  // On a canvas the textarea is hidden, so Delete is free to mean "delete the
+  // thing I selected". In the code view it stays the textarea's key.
+  if (S.view !== 'code' && (e.key === 'Delete' || e.key === 'Backspace')) {
+    var f = activeEntry();
+    if (S.view === 'warp' && S.warpSel) { e.preventDefault(); deleteWarpSel(f); }
+    if (S.view === 'star' && S.starSel) { e.preventDefault(); deleteStarSel(f, starTimeline(f)); }
+  }
+  if (e.key === 'Escape') { S.warpSel = null; S.starSel = null; renderView(); }
 });
 
 window.addEventListener('resize', function () { renderView(); });

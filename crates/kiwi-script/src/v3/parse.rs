@@ -89,6 +89,21 @@ impl P {
     }
 
     /// Consume `s` or report where it should have been.
+    /// Consume the closing `}`, and remember where it was.
+    ///
+    /// The editor needs this one number to know where "inside this block" ends,
+    /// so a new node or link can be inserted without re-parsing anything.
+    fn closer(&mut self, why: &str) -> Span {
+        if self.at("}") {
+            let t = self.bump();
+            Span::new(t.line, t.col, t.width())
+        } else {
+            let t = self.peek().clone();
+            self.expect("}", why);
+            Span::new(t.line, t.col, t.width())
+        }
+    }
+
     fn expect(&mut self, s: &str, why: &str) -> bool {
         if self.eat(s) {
             return true;
@@ -631,8 +646,17 @@ impl P {
     fn graph_decl(&mut self, start: Token) -> Option<Item> {
         self.bump(); // graph
         let name = self.string("for the graph name")?;
+        // `graph "Hop" for Player` — the part every node body acts on. Without
+        // it the graph is a condition on the world and may not touch a thing.
+        let subject = if self.at_word("for") {
+            self.bump();
+            self.ident("for the part the graph acts on")
+        } else {
+            None
+        };
         let mut nodes = Vec::new();
         let mut links = Vec::new();
+        let mut end = Span::new(start.line, start.col, start.width());
         if self.expect("{", "to open the graph") {
             while !self.at("}") && !self.eof() {
                 let t = self.peek().clone();
@@ -690,13 +714,15 @@ impl P {
                     }
                 }
             }
-            self.expect("}", "to close the graph");
+            end = self.closer("to close the graph");
         }
         Some(Item::Graph(GraphDecl {
             name,
+            subject,
             nodes,
             links,
             span: Span::new(start.line, start.col, start.width()),
+            end,
         }))
     }
 
@@ -726,8 +752,30 @@ impl P {
             return None;
         };
 
+        // A `do` node may hold a block, because "what happens" is usually more
+        // than one statement. A `when` node is a condition, so it stays one
+        // expression: `when { … }` would have no truth value to test.
+        let body = if kind == NodeKind::Do && self.at("{") {
+            NodeBody::Block(self.block())
+        } else if kind == NodeKind::When && self.at("{") {
+            let b = self.block();
+            self.eat(";");
+            self.errs.push(
+                Diagnostic::error(
+                    "",
+                    b.span.line,
+                    b.span.col,
+                    b.span.len.max(1),
+                    "a `when` node is a condition, so it is one expression",
+                )
+                .hint("`node gate when keys.pressed(Space) && self.on_ground`"),
+            );
+            return None;
+        } else {
+            let e = self.expr(0, true)?;
+            NodeBody::Expr(e)
+        };
         // `@ (x, y)` is canvas position, and only the editor reads it.
-        let body = self.expr(0, true)?;
         let at = if self.eat("@") {
             if self.eat("(") {
                 let x = self.number().unwrap_or(0.0);
@@ -760,6 +808,7 @@ impl P {
         let name = self.string("for the timeline name")?;
         let mut length = 10.0f32;
         let mut spans = Vec::new();
+        let mut end = Span::new(start.line, start.col, start.width());
         if self.expect("{", "to open the timeline") {
             while !self.at("}") && !self.eof() {
                 let t = self.peek().clone();
@@ -878,13 +927,14 @@ impl P {
                     }
                 }
             }
-            self.expect("}", "to close the timeline");
+            end = self.closer("to close the timeline");
         }
         Some(Item::Timeline(TimelineDecl {
             name,
             length,
             spans,
             span: Span::new(start.line, start.col, start.width()),
+            end,
         }))
     }
 

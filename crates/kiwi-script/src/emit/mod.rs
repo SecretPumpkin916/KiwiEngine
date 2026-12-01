@@ -55,6 +55,19 @@ pub enum Flavor {
 ///
 /// The shapes are so close that one function with three switches beats three
 /// near-identical ones; the switches are exactly the places the languages differ.
+/// What a local is called in the target language.
+///
+/// `self` is a keyword in GDScript — `for self in query(...)` is a parse error,
+/// not a warning, and the whole file stops loading. Kiwi's `self` means "the
+/// thing this loop is about", so the rename is mechanical, and both the loop
+/// header and every use of it go through here, which is what keeps them agreeing.
+pub fn local_name(name: &str, f: Flavor) -> String {
+    match (name, f) {
+        ("self", Flavor::Gd) => "_self".to_string(),
+        _ => name.to_string(),
+    }
+}
+
 pub fn val(v: &Val, f: Flavor) -> String {
     match v {
         Val::Num(n) => crate::v3::ir::num(*n),
@@ -63,11 +76,7 @@ pub fn val(v: &Val, f: Flavor) -> String {
             (true, _) => "true".into(),
             (false, _) => "false".into(),
         },
-        Val::Var(v) => match (v.as_str(), f) {
-            // `keys` is a built-in in every runtime, so a rule can say `keys.held`.
-            ("clock", Flavor::C) => "clock".into(),
-            (name, _) => name.to_string(),
-        },
+        Val::Var(v) => local_name(v, f),
         // A key is a string in every runtime; the case is the runtime's own.
         Val::Enum(e) => format!("\"{}\"", e.to_lowercase()),
         Val::Field(r, name) => format!("{}.{name}", val(r, f)),

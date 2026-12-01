@@ -187,3 +187,97 @@ fn a_written_rule_that_cannot_be_lowered_says_where() {
     assert!(e.message.contains("vec"), "{}", e.message);
     assert_eq!(e.line, 5);
 }
+
+// ============================================================
+// The two Kiwi-specific files, in every target
+// ============================================================
+
+const HOP_LEVEL: &str = r##"
+#![scene(name = "Hop Test", window = (800, 600))]
+
+#[part]
+struct Player { pos: Vec2, fall: f32, vy: f32, on_ground: bool, body: Square, player: bool }
+
+spawn Player at (40.0, 40.0) {
+    fall: 800.0,
+    body: Square { w: 24.0, h: 24.0, color: "#17A34A" },
+    player: true,
+};
+"##;
+
+const HOP_GRAPH: &str = r##"
+graph "Hop" for Player {
+    node gate when keys.pressed(Space) && self.on_ground @ (120.0, 80.0);
+    node lift do { self.vy = -600.0; } @ (380.0, 80.0);
+    link gate -> lift;
+}
+"##;
+
+const HOP_STAR: &str = r##"
+timeline "Act 1" {
+    axis 0.0 .. 12.0;
+    span 0.0 .. 12.0 { warp "Hop"; }
+}
+"##;
+
+#[test]
+fn a_graph_for_a_part_reaches_every_target_as_one_loop() {
+    let files = vec![
+        ("level.kiwi".to_string(), HOP_LEVEL.to_string()),
+        ("hop.kiwiwarp".to_string(), HOP_GRAPH.to_string()),
+        ("act1.kiwistar".to_string(), HOP_STAR.to_string()),
+    ];
+
+    let bevy = compile_v3(&files, Target::Bevy);
+    assert!(bevy.ok(), "{:#?}", bevy.diagnostics);
+    assert!(
+        bevy.code.contains("var: \"self\".into()"),
+        "bevy lost the loop variable:\n{}",
+        bevy.code
+    );
+    // One rule, not a standing one plus a timed one: that would run the jump
+    // twice a frame and nothing in the source would say why.
+    assert_eq!(
+        bevy.code.matches("name: \"Hop").count(),
+        1,
+        "the graph became more than one rule:\n{}",
+        bevy.code
+    );
+
+    let godot = compile_v3(&files, Target::Godot);
+    assert!(godot.ok(), "{:#?}", godot.diagnostics);
+    let gd = &godot
+        .files
+        .iter()
+        .find(|f| f.path.ends_with("main.gd"))
+        .expect("main.gd")
+        .content;
+    assert!(
+        gd.contains("for _self in"),
+        "`self` is a GDScript keyword; the loop variable has to be renamed:\n{gd}"
+    );
+    assert!(
+        !gd.contains("for self in"),
+        "GDScript will not parse `for self in`"
+    );
+
+    let html = compile_v3(&files, Target::Html);
+    assert!(html.ok(), "{:#?}", html.diagnostics);
+    assert!(
+        html.code.contains("\"as\":\"self\""),
+        "html lost the loop binding"
+    );
+
+    let love = compile_v3(&files, Target::Love);
+    assert!(love.ok(), "{:#?}", love.diagnostics);
+    let lua = &love
+        .files
+        .iter()
+        .find(|f| f.path.ends_with("main.lua"))
+        .expect("main.lua")
+        .content;
+    assert!(
+        lua.contains("for _, self in ipairs(query(\"Player\"))"),
+        "lua lost the loop"
+    );
+}

@@ -1,6 +1,10 @@
-// The same jump, as a graph. The edge is a real link, the nodes hold real code.
-graph "Hop" {
-    node gate when keys.pressed(Space) @ (120.0, 80.0);
-    node lift do jump(player, 600.0) @ (380.0, 80.0);
+// The same jump, as a graph. `for Player` is the loop the nodes run in, and
+// `self` is the player — exactly what `for p in &mut q` means one file over.
+//
+// This graph is what jumps. There is no `#[rule("Jump")]` in level.kiwi: two
+// rules doing the same thing would be twice the jump, and nobody would see why.
+graph "Hop" for Player {
+    node gate when keys.pressed(Space) && self.on_ground @ (120.0, 80.0);
+    node lift do { self.vy = -600.0; } @ (380.0, 80.0);
     link gate -> lift;
 }

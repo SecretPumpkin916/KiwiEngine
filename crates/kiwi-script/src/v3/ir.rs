@@ -319,6 +319,31 @@ fn lower_rule(rule: &Rule) -> (RuleIr, Vec<Diagnostic>) {
         lw.val(g)
     });
 
+    // A graph with a subject runs once per thing, and its gate is a test *on
+    // that thing* — `self.on_ground` cannot be asked once for the whole world.
+    // So the gate moves inside the loop, and the rule itself has no `when`:
+    // the loop is the rule. Same shape as `for p in &mut q { if … { … } }`,
+    // which is what all five runtimes already know how to run.
+    let (when, body) = match &rule.subject {
+        Some(part) => {
+            let mut inner = body;
+            if let Some(cond) = when {
+                inner = vec![Op::If {
+                    cond,
+                    then: inner,
+                    other: Vec::new(),
+                }];
+            }
+            let looped = vec![Op::ForEach {
+                part: part.clone(),
+                var: "self".into(),
+                body: inner,
+            }];
+            (None, looped)
+        }
+        None => (when, body),
+    };
+
     // A timeline window is a condition too, and it must not be lost.
     let when = match rule.window {
         Some((from, to)) => {
@@ -919,6 +944,39 @@ fn steer(keys: Res<Keys>, mut q: Query<&mut Player>) {
         assert!(text.contains("clock >= 2.0"), "{text}");
         assert!(text.contains("clock < 4.0"), "{text}");
         assert!(text.contains("keys.pressed(\"space\")"), "{text}");
+    }
+
+    #[test]
+    fn a_graphs_gate_is_tested_inside_the_loop_it_declares() {
+        let files = vec![(
+            "jump.kiwiwarp".to_string(),
+            "#[part]\nstruct Player { vy: f32, on_ground: bool }\n\
+             graph \"Hop\" for Player {\n    node gate when keys.pressed(Space) && self.on_ground;\n    \
+             node lift do { self.vy = -600.0; };\n    link gate -> lift;\n}\n"
+                .to_string(),
+        )];
+        let (program, errs) = crate::v3::program::build(&files);
+        assert!(errs.is_empty(), "{errs:#?}");
+        let (game, d) = lower(&program);
+        assert!(d.is_empty(), "{d:#?}");
+        let r = &game.rules[0];
+        // The gate cannot be a rule-wide condition: `self.on_ground` is a
+        // question about one player, and asking it once for the world is wrong.
+        assert!(r.when.is_none(), "the loop is the rule, not the gate");
+        let Op::ForEach { part, var, body } = &r.body[0] else {
+            panic!("expected a loop, got {:?}", r.body[0]);
+        };
+        assert_eq!(part, "Player");
+        assert_eq!(var, "self");
+        let Op::If { cond, then, .. } = &body[0] else {
+            panic!("expected the gate inside the loop");
+        };
+        assert!(cond.c().contains("self.on_ground"), "{}", cond.c());
+        let Op::Set { target, value, .. } = &then[0] else {
+            panic!("expected the jump");
+        };
+        assert_eq!(target.c(), "self.vy");
+        assert_eq!(value.num(), Some(-600.0));
     }
 
     #[test]

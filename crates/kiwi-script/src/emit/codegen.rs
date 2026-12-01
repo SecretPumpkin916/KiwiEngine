@@ -107,7 +107,8 @@ fn stmt(op: &Op, f: Flavor, level: usize, out: &mut String) {
                 let _ = writeln!(out, "{p}}}");
             }
             Flavor::Gd => {
-                let _ = writeln!(out, "{p}for {var} in query(\"{part}\"):");
+                let v = crate::emit::local_name(var, f);
+                let _ = writeln!(out, "{p}for {v} in query(\"{part}\"):");
                 body(inner, f, level + 1, out);
             }
             Flavor::Lua => {

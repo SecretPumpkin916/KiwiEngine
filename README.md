@@ -267,12 +267,17 @@ complete it and the compiler can check it later. `@ (x, y)` is canvas position: 
 compiler ignores it, the editor owns it.
 
 ```rust
-graph "Jumping" {
-    node gate when press(Space) @ (120.0, 80.0);
-    node lift do Player.jump(520.0) @ (380.0, 80.0);
+graph "Hop" for Player {
+    node gate when keys.pressed(Space) && self.on_ground @ (120.0, 80.0);
+    node lift do { self.vy = -600.0; } @ (380.0, 80.0);
     link gate -> lift;
 }
 ```
+
+`for Player` is the loop the nodes run in, and `self` is the player — the same
+thing `for p in &mut q` says in a function, said once for the graph. A `do` node
+may hold a block, so a jump is one node and not three. The gate is tested *inside*
+the loop, because `self.on_ground` is a question about one player.
 
 ### `.kiwistar` — the timeline
 
@@ -281,13 +286,14 @@ Timestamps are Rust ranges, so a span reads like a slice.
 ```rust
 timeline "Level 1" {
     axis 0.0 .. 12.0;
-    span 0.0 .. 4.0 { warp "Jumping"; }
-    span 4.0 .. 9.0 { warp "Steer"; }
+    span 0.0 .. 12.0 { warp "Hop"; }
 }
 ```
 
 Each span becomes "in this time window **and** the graph's own condition", so spans
-are real constraints, not decoration.
+are real constraints, not decoration. A graph a timeline plays is *only* the timed
+rule — it is not also a standing rule, because that would run its body twice a
+frame and nothing in the file would explain why.
 
 ## The editor
 
@@ -306,13 +312,22 @@ and an editor that cannot save is a drawing.
 | `POST /api/build` | compile, return `{ok, files[], code, diagnostics[]}` |
 | `POST /api/pack` | write `dist/<game>.KiwiCat` |
 | `POST /api/new` | scaffold a game |
+| `POST /api/structure` | graphs and timelines in one file, as the parser sees them |
 | `GET /api/health` | server version and root |
 
 Four views, all 18px radii, VSCode-shaped: **Script** (highlighted, gutter
-markers, clickable problems that jump to the column), **KiwiWarp** (drag a node,
-the `@ x y` in the file changes), **KiwiStar** (drag a segment, the times in the
-file change), **Play** (the HTML build runs in an iframe). Pick any of the five
-targets in the title bar; **Pack** writes a `.KiwiCat`.
+markers, clickable problems that jump to the column), **KiwiWarp**, **KiwiStar**,
+**Play** (the HTML build runs in an iframe). Pick any of the five targets in the
+title bar; **Pack** writes a `.KiwiCat`.
+
+The two canvases do not parse anything. They ask the server for
+`POST /api/structure` — which is the real parser — and draw that, so a node the
+compiler rejects is a node the canvas paints red, on the line it came from. Drag a
+node and the `@ (x, y)` changes; drag its right-hand dot onto another node and a
+`link` line appears; double-click and the code opens at that line. On the timeline
+a drag moves or stretches a span, a drag on the empty lane makes one, and a
+double-click picks which graph it plays. Every gesture edits text, which is the
+only state there is, so nothing can drift out of sync with the file.
 
 Paths are resolved and must stay inside the project; `../../etc/passwd` gets a
 403, and there are tests for it.
@@ -326,6 +341,7 @@ crates/kiwi-cat       the .KiwiCat container                      (Rust)
 crates/kiwi-cli       the `kiwi` command, export, editor server   (Rust)
 games/first-game      example game, scripts only
 tools/kiwiwatch       file watcher that restarts your game        (Go)
+tools/test-editor.mjs exercises the canvas code without a browser  (Node)
 design/editor.html    the editor page (driven by the API)
 ```
 

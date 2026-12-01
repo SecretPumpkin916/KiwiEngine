@@ -8,6 +8,36 @@ All notable changes to this project. Format follows
 
 ### Added
 
+- **KiwiWarp and KiwiStar are real now.** `graph "Hop" for Player` names the part
+  the nodes act on and binds `self`, so a graph can move a thing and not only ask
+  about the world. A `do` node may hold a block (`do { self.vy = -600.0; }`), so a
+  jump is one node. The gate is lowered *inside* the declared loop — `self.on_ground`
+  is a question about one player, and asking it once for the world answers a
+  different question.
+- The two editor canvases were rewritten against the parser instead of against a
+  regular expression. New endpoint `POST /api/structure` returns nodes, links,
+  spans and canvas positions exactly as the compiler sees them; the canvas draws
+  that, so it cannot disagree with the build. Drag a node, drag its port onto
+  another node to make a link, double-click to jump to the code; on the timeline,
+  drag to move, drag the edge to stretch, drag the empty lane to make a span,
+  double-click to choose its graph. `Delete` removes what is selected.
+- `kiwi structure <file>` — the same JSON on stdout, so the canvas can be tested
+  without a browser. `tools/test-editor.mjs` runs the real page's script against a
+  stubbed DOM and 26 assertions, including "the drawing code runs and draws".
+- Three new diagnostics, each with a test: `for Part` that is not a part
+  (did-you-mean), `self` in a graph with no `for` (instead of a rule that quietly
+  does nothing), and a span that ends past its axis (warning, both numbers named).
+- `tools/play-html.mjs` now measures the jump: it presses space once the player has
+  landed and asserts the player left the floor. The old check pressed space at
+  0.5s, while the player was still 300px in the air, and passed because a coin
+  happened to be at head height — a test that passes for the wrong reason.
+
+### Fixed
+
+- A graph played by a timeline used to emit **two** rules, one standing and one
+  timed, so its body ran twice a frame. It is now one rule: the timed one.
+- `tools/play-html.mjs` pressed jump before the player had landed.
+
 - **All five backends read v3.** A `.kiwi` rule body is lowered once
   (`crates/kiwi-script/src/v3/ir.rs`) into operations every target can run, and
   `kiwi build --target bevy|html|godot|love|json` emits from that one tree. No

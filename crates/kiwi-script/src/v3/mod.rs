@@ -373,6 +373,27 @@ spawn P { speed: 1.0, speed: 2.0 };
     }
 
     #[test]
+    fn a_graph_may_name_the_part_it_acts_on_and_hold_blocks() {
+        let (file, errs) = parse(
+            "graph \"Hop\" for Player {\n    node gate when keys.pressed(Space);\n    \
+             node lift do { self.vy = -600.0; } @ (300.0, 80.0);\n    link gate -> lift;\n}\n",
+        );
+        assert!(errs.is_empty(), "{errs:#?}");
+        let g = file.graphs().next().unwrap();
+        assert_eq!(g.subject.as_deref(), Some("Player"));
+        let lift = g.node("lift").unwrap();
+        assert_eq!(lift.body.render(), "{\n    self.vy = -600.0;\n}");
+        assert_eq!(lift.at, Some((300.0, 80.0)));
+    }
+
+    #[test]
+    fn a_when_node_cannot_be_a_block_because_a_block_is_not_true() {
+        let (_, errs) = parse("graph \"G\" {\n    node gate when { a(); };\n}\n");
+        let e = errs.iter().find(|d| d.is_error()).expect("one error");
+        assert!(e.message.contains("condition"), "{}", e.message);
+    }
+
+    #[test]
     fn a_timeline_is_spans_over_an_axis() {
         let (file, errs) = parse(STAR);
         assert!(errs.is_empty(), "{errs:#?}");

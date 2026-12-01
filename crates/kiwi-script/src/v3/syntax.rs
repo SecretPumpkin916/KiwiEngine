@@ -303,6 +303,52 @@ pub enum Stmt {
 }
 
 impl Stmt {
+    pub fn visit_paths(&self, f: &mut dyn FnMut(&str, Span)) {
+        match self {
+            Stmt::Let { init, .. } => {
+                if let Some(e) = init {
+                    e.visit_paths(f);
+                }
+            }
+            Stmt::Assign { target, value, .. } => {
+                target.visit_paths(f);
+                value.visit_paths(f);
+            }
+            Stmt::Expr(e) => e.visit_paths(f),
+            Stmt::If {
+                cond, then, other, ..
+            } => {
+                cond.visit_paths(f);
+                visit_block_paths(then, f);
+                if let Some(o) = other {
+                    o.visit_paths(f);
+                }
+            }
+            Stmt::While { cond, body, .. } => {
+                cond.visit_paths(f);
+                visit_block_paths(body, f);
+            }
+            Stmt::For { iter, body, .. } => {
+                iter.visit_paths(f);
+                visit_block_paths(body, f);
+            }
+            Stmt::Loop { body, .. } => visit_block_paths(body, f),
+            Stmt::Match { value, arms, .. } => {
+                value.visit_paths(f);
+                for a in arms {
+                    a.body.visit_paths(f);
+                }
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(e) = value {
+                    e.visit_paths(f);
+                }
+            }
+            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Block(b) => visit_block_paths(b, f),
+        }
+    }
+
     pub fn span(&self) -> Span {
         match self {
             Stmt::Let { span, .. }
@@ -424,8 +470,71 @@ impl Expr {
         }
     }
 
-    /// Put the expression back into source form.
+    /// Every bare name in the expression, with the span it was written at.
     ///
+    /// The one question this answers today is "does this say `self`?", and it is
+    /// answered here rather than by matching on the type of every node so that
+    /// the walk cannot fall out of date when a variant is added: the match below
+    /// is exhaustive, so a new `Expr` will not compile until it is visited.
+    pub fn visit_paths(&self, f: &mut dyn FnMut(&str, Span)) {
+        match self {
+            Expr::Path(name, span) => f(name, *span),
+            Expr::Number(..) | Expr::Text(..) | Expr::Char(..) | Expr::Bool(..) => {}
+            Expr::Unary { rhs, .. } | Expr::Try(rhs, _) => rhs.visit_paths(f),
+            Expr::Binary { lhs, rhs, .. } => {
+                lhs.visit_paths(f);
+                rhs.visit_paths(f);
+            }
+            Expr::Call { callee, args, .. } => {
+                callee.visit_paths(f);
+                for a in args {
+                    a.visit_paths(f);
+                }
+            }
+            Expr::Method { recv, args, .. } => {
+                recv.visit_paths(f);
+                for a in args {
+                    a.visit_paths(f);
+                }
+            }
+            Expr::Field { recv, .. } => recv.visit_paths(f),
+            Expr::Index { recv, index, .. } => {
+                recv.visit_paths(f);
+                index.visit_paths(f);
+            }
+            Expr::Tuple(items, _) | Expr::Array(items, _) => {
+                for i in items {
+                    i.visit_paths(f);
+                }
+            }
+            Expr::StructLit { fields, base, .. } => {
+                for (_, v) in fields {
+                    v.visit_paths(f);
+                }
+                if let Some(b) = base {
+                    b.visit_paths(f);
+                }
+            }
+            Expr::Block(b) => visit_block_paths(b, f),
+            Expr::Range { from, to, .. } => {
+                if let Some(v) = from {
+                    v.visit_paths(f);
+                }
+                if let Some(v) = to {
+                    v.visit_paths(f);
+                }
+            }
+            Expr::Closure { body, .. } => body.visit_paths(f),
+            Expr::Macro { args, .. } => {
+                for a in args {
+                    a.visit_paths(f);
+                }
+            }
+            Expr::Underscore(_) => {}
+        }
+    }
+
+    /// Put the expression back into source form.
     /// This is not pretty-printing for humans — it is the editor's write-back
     /// path for graph nodes, so it has to round-trip: parse, render, parse again
     /// and get the same tree. There is a test for that.
@@ -551,6 +660,12 @@ fn join(items: &[Expr], out: &mut String) {
     }
 }
 
+fn visit_block_paths(b: &Block, f: &mut dyn FnMut(&str, Span)) {
+    for s in &b.stmts {
+        s.visit_paths(f);
+    }
+}
+
 fn render_block(b: &Block, out: &mut String) {
     out.push_str("{\n");
     for stmt in &b.stmts {
@@ -667,13 +782,55 @@ pub enum NodeKind {
     Do,
 }
 
+/// What a node holds.
+///
+/// A `when` node is a condition, so it is one expression. A `do` node may be a
+/// single expression (`keys.pressed(Space)`), or a block — `do { self.vy = -600.0; }`
+/// — because "what happens" is usually more than one thing, and making people
+/// chain three nodes to say it would be an editor limitation leaking into the
+/// language. A block reuses `Stmt`, so there is no second grammar for it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NodeBody {
+    Expr(Expr),
+    Block(Block),
+}
+
+impl NodeBody {
+    pub fn span(&self) -> Span {
+        match self {
+            NodeBody::Expr(e) => e.span(),
+            NodeBody::Block(b) => b.span,
+        }
+    }
+
+    /// The body as statements, which is what a rule body is made of.
+    pub fn stmts(&self) -> Vec<Stmt> {
+        match self {
+            NodeBody::Expr(e) => vec![Stmt::Expr(e.clone())],
+            NodeBody::Block(b) => b.stmts.clone(),
+        }
+    }
+
+    /// Back to source, for the editor and for round-trip tests.
+    pub fn render(&self) -> String {
+        match self {
+            NodeBody::Expr(e) => e.render(),
+            NodeBody::Block(b) => {
+                let mut out = String::new();
+                render_block(b, &mut out);
+                out
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeDecl {
     pub id: String,
     pub kind: NodeKind,
     /// `press(Space)` or `Player.jump(520.0)` — a real expression, not a string,
     /// so the editor gets completion and the compiler gets type checking later.
-    pub body: Expr,
+    pub body: NodeBody,
     /// Canvas position. Only the editor reads it; the compiler ignores it.
     pub at: Option<(f32, f32)>,
     pub span: Span,
@@ -689,9 +846,18 @@ pub struct LinkDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphDecl {
     pub name: String,
+    /// `graph "Hop" for Player` — the part the nodes act on.
+    ///
+    /// Without it a graph is a condition on the world (`keys.pressed(Space)`)
+    /// and its nodes may not touch an entity: there is no entity. With it, every
+    /// node body runs once per matching thing and `self` is that thing, which is
+    /// the same one-line meaning `for p in &mut q` has in a function.
+    pub subject: Option<String>,
     pub nodes: Vec<NodeDecl>,
     pub links: Vec<LinkDecl>,
     pub span: Span,
+    /// The closing `}`. The editor inserts new nodes and links here.
+    pub end: Span,
 }
 
 impl GraphDecl {
@@ -741,6 +907,8 @@ pub struct TimelineDecl {
     pub length: f32,
     pub spans: Vec<SpanDecl>,
     pub span: Span,
+    /// The closing `}`. The editor inserts new spans here.
+    pub end: Span,
 }
 
 // ============================================================

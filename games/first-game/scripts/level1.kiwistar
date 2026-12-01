@@ -1,5 +1,8 @@
 // A timeline is ranges and graphs — nothing new to learn.
+//
+// The span below is why `Hop` runs at all: a graph a timeline plays is the
+// timeline's rule, not a rule of its own. Delete the span and the jump is gone.
 timeline "Level 1" {
     axis 0.0 .. 12.0;
-    span 0.0 .. 4.0 { warp "Hop"; }
+    span 0.0 .. 12.0 { warp "Hop"; }
 }

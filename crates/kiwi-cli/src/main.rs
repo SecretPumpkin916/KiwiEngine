@@ -112,6 +112,7 @@ fn main() {
         ),
         "list" => list_games(&root),
         "editor" => editor(&root),
+        "structure" => structure(&root, rest.as_deref()),
         "doctor" => doctor(&root),
         "help" | "-h" | "--help" => help(),
         other => fail(&format!("unknown command `{other}`. try `kiwi help`")),
@@ -634,6 +635,27 @@ fn editor(root: &Path) {
         fail("design/editor.html is missing");
     }
     server::serve(root.to_path_buf(), &format!("127.0.0.1:{PORT}"));
+}
+
+// ============================================================
+// kiwi structure
+// ============================================================
+//
+// The same JSON the editor's canvases are drawn from. It exists as a command
+// because a picture nobody can inspect is a picture nobody can test: this is what
+// `tools/test-editor.mjs` feeds the canvas code.
+
+fn structure(root: &Path, rel: Option<&str>) {
+    let Some(rel) = rel else {
+        fail("usage: kiwi structure <file>");
+    };
+    let full = root.join(rel);
+    let text = match std::fs::read_to_string(&full) {
+        Ok(t) => t,
+        Err(e) => fail(&format!("cannot read {rel}: {e}")),
+    };
+    let v = server::structure(root, rel, &text);
+    println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
 }
 
 // ============================================================

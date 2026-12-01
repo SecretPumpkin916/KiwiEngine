@@ -17,7 +17,9 @@ everything on the right is missing, borrowed, or a lie if I say it too loudly.
 | `.KiwiCat` container, `pack` / `unpack` | no scene hierarchy (things are a flat list) |
 | native export (`--os`), verified Mach-O on macOS | no audio, no UI, no save/load, no gamepad |
 | editor with real backend (read/write/build/drag) | editor is a page in a browser, not a window |
-| lexer + parser for the new Rust-subset language (30 tests) | backends still read the old tree; no skybox, no fog, no shadows, no post-processing |
+| lexer + parser for the new Rust-subset language (77 tests) | no name resolution: a misspelled field writes 0 in silence |
+| all five backends read the v3 tree | no skybox, no fog, no shadows, no post-processing |
+| graphs and timelines compile to rules, and to one rule each | the v1 parser and keyword table are still in the tree, unused |
 
 The user's summary was accurate: it is a game engine for rectangles. The next
 version has to stop being that.
@@ -51,6 +53,7 @@ I am measuring against, not "more features".
 | Area | What other engines hand you | Kiwi now |
 |---|---|---|
 | 3D | camera (perspective/orbit), directional + point + spot lights, shadows, ambient, skybox, fog | ✗ |
+| Graphs + timelines | a node canvas and a track view that cannot drift from the build | ✅ as of this pass |
 | Models | glTF/OBJ import, sub-mesh selection, node hierarchy, instancing | ✗ |
 | Materials | PBR, textures (albedo/normal/roughness), emissive, transparency | ✗ |
 | Animation | imported clips, playback, looping, blend, animation state | ✗ |
@@ -132,15 +135,18 @@ sync. That is the whole argument for braces and structs over a flat line list.
 | lexer (Rust tokens, whole file) | rewritten | **done**, 12 tests |
 | parser (items, statements, Pratt expressions) | rewritten | **done**, 18 tests |
 | `Expr::render` (editor write-back) | new | **done**, round-trip tested |
-| gen backends read the new tree | 5 backends | **next**, gates everything |
-| name resolution (`Speed` must exist) | new pass | after backends |
-| example game migrated to v3 | 4 files | after backends |
+| gen backends read the new tree | 5 backends | **done** |
+| `graph … for Part`, block node bodies, one rule per graph | semantics | **done** |
+| the two canvases read the parser, not a regex | editor | **done** |
+| name resolution (`Speed` must exist) | new pass | **next** |
+| example game migrated to v3 | 4 files | **done** |
 | delete v1 parser + keyword table | removal | last, once nothing imports it |
 
-The risky part is not the parser — it is that five backends have to be re-pointed
-at a tree with real expressions in it. The Godot and LÖVE backends cannot emit
-`for mut s in &mut q` as-is; they have to walk it. That is where the honest cost
-sits, and I would rather say so now than discover it in a week.
+The risky part was not the parser — it was that five backends had to be re-pointed
+at a tree with real expressions in it. It cost what I said it would: the Godot and
+LÖVE backends walk the lowered tree instead of emitting it verbatim, and Godot
+needed `self` renamed because it is a keyword there (`for self in` is a parse
+error, found by running `--check-only`, not by reading).
 
 ### 2.3 Exit test for this phase
 

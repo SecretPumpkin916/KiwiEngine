@@ -254,22 +254,49 @@ over a `const` you could have written yourself.
 ## 6. `.kiwiwarp` — graphs
 
 ```rust
-graph "Jumping" {
-    node gate when press(Space) @ (120.0, 80.0);
-    node lift do Player.jump(520.0) @ (380.0, 80.0);
+graph "Hop" for Player {
+    node gate when keys.pressed(Space) && self.on_ground @ (120.0, 80.0);
+    node lift do { self.vy = -600.0; } @ (380.0, 80.0);
     link gate -> lift;
 }
 ```
 
 - `node <id> when <expr>` is a gate; `node <id> do <expr>` is a lever.
+- A `do` node may hold a block instead of one expression, because "what happens"
+  is usually more than one statement. A `when` node may not: a block is not true
+  or false.
 - `@ (x, y)` is canvas position. Only the editor reads it; the compiler ignores it.
 - `link a -> b;` joins two nodes by id. `->` is Rust's arrow, so it reads the way
   it looks.
-- The body is an expression, so the editor gets completion and the compiler can
-  type-check it later.
+- `for <Part>` is the part the graph acts on, and `self` is that thing. This is the
+  same sentence `for p in &mut q` is in a function, said once for the whole graph.
 
-Semantics are unchanged from v1: the first `when` node is the trigger, and every
-`do` node reachable from it becomes an action.
+### 6.1 What a graph means
+
+A graph compiles to exactly one rule:
+
+```
+gate → if (gate) { every do node reachable through links }
+```
+
+With `for Player`, the gate moves *inside* the loop:
+
+```
+for self in &mut Player { if (gate) { … } }
+```
+
+That placement is the whole reason `for` exists. `self.on_ground` is a question
+about one player; asking it once for the world would answer a different question,
+and the answer would be "no" for a level with two players.
+
+`self` in a graph with no `for` is an error rather than a silent nothing.
+
+### 6.2 A graph a timeline plays is not also a rule
+
+If any span names a graph, that graph's *only* rule is the timed one. Emitting
+both would run the body twice a frame — `add_score(1)` twice, a jump applied
+twice — and nothing in the file would explain why. The editor shows this: the
+graph appears on the canvas, and its rule appears in the timeline, once.
 
 ---
 
@@ -278,14 +305,25 @@ Semantics are unchanged from v1: the first `when` node is the trigger, and every
 ```rust
 timeline "Level 1" {
     axis 0.0 .. 12.0;
-    span 0.0 .. 4.0 { warp "Jumping"; }
-    span 6.0 .. 9.0 { warp "Jumping"; }
+    span 0.0 .. 4.0 { warp "Hop"; }
+    span 6.0 .. 9.0 { warp "Hop"; }
 }
 ```
 
 `0.0 .. 4.0` is a Rust range expression, so a span reads like a slice, not like
-`segment 0 4 use "X"`. A span plays a graph for that slice of time; the compiler
-wraps the graph's rule in an "and we are between these seconds" condition.
+`segment 0 4 use "X"`. A span plays a graph for that slice of time: the graph's
+rule gets "and we are between these seconds" added to its condition, and the
+runtime also skips the rule outside the window.
+
+Two things are checked, because both are the kind of mistake you cannot see:
+
+- a span that names a graph that does not exist is an error, and the message lists
+  the graphs the project does have;
+- a span that ends after the axis is a warning with both numbers in it — the tail
+  is never played, and that is the sort of thing you find out by playing.
+
+The axis is the level's clock. `kiwi` does not restart it; a game that wants
+"second act" behaviour builds it out of spans.
 
 ---
 
@@ -326,7 +364,11 @@ Guaranteed today, each with a test:
 - a `spawn` is checked against its struct, and `at` needs a `pos` field to land in;
 - one broken signature is one error, not one per token — the item is dropped whole
   and the declaration after it still parses;
-- `<T>` and `<'a>` are refused with the corrected line already written in the hint.
+- `<T>` and `<'a>` are refused with the corrected line already written in the hint;
+- `graph "X" for Part` is checked against the parts that exist, with a suggestion;
+- `self` in a graph without `for` is an error, not a rule that quietly does nothing;
+- a graph a timeline plays produces one rule, never two;
+- a span past the end of its axis warns with both numbers in it.
 
 ### 9.1 What a rule body may contain
 

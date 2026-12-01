@@ -11,6 +11,7 @@
 //! GET  /design/<file>        static assets
 //! GET  /api/tree             every game and the scripts inside it
 //! GET  /api/file?path=...    read one file
+//! GET  /api/structure?path=  graphs and timelines in one file, as the parser sees them
 //! PUT  /api/file             {path, content} -> writes, returns ok
 //! POST /api/build            {game, target} -> {ok, code, diagnostics[]}
 //! POST /api/new              {name, lang}  -> scaffold a game
@@ -27,6 +28,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+
+use kiwi_script::v3::{Item, NodeKind};
 
 use crate::{fail, games};
 
@@ -146,6 +149,29 @@ fn route(req: &Request, root: &Path) -> (&'static str, &'static str, Vec<u8>) {
             "root": root.display().to_string(),
         })),
         ("GET", "/api/tree") => json_ok(tree(root)),
+        ("GET", "/api/structure") => match req.param("path") {
+            Some(rel) => match resolve(root, &rel) {
+                Some(full) if full.is_file() => match std::fs::read_to_string(&full) {
+                    Ok(text) => json_ok(structure(root, &rel, &text)),
+                    Err(e) => json_err(500, format!("cannot read {rel}: {e}")),
+                },
+                Some(_) => json_err(404, format!("{rel} is not a file")),
+                None => json_err(403, "that path is outside the project"),
+            },
+            None => json_err(400, "missing ?path="),
+        },
+        // The same question about unsaved text, so the canvas can draw what is in
+        // the buffer rather than what is on disk. Without this the picture lags a
+        // keystroke behind, which is exactly when it is least useful.
+        ("POST", "/api/structure") => {
+            let v = req.json();
+            let rel = v.get("path").and_then(Value::as_str).unwrap_or("");
+            let text = v.get("content").and_then(Value::as_str).unwrap_or("");
+            if rel.is_empty() {
+                return json_err(400, "missing path");
+            }
+            json_ok(structure(root, rel, text))
+        }
         ("GET", "/api/file") => match req.param("path") {
             Some(rel) => match resolve(root, &rel) {
                 Some(full) if full.is_file() => match std::fs::read_to_string(&full) {
@@ -363,6 +389,14 @@ fn tree(root: &Path) -> Value {
 }
 
 fn compile_game(root: &Path, game: &str, target: kiwi_script::Target) -> kiwi_script::Build {
+    kiwi_script::compile(&scripts(root, game), target)
+}
+
+/// Every script in a game, sorted, as `(path, text)`.
+///
+/// Sorted because the compiler's rule order is file order, and "the same project
+/// twice" must not depend on what order the filesystem felt like today.
+fn scripts(root: &Path, game: &str) -> Vec<(String, String)> {
     let dir = root.join("games").join(game).join("scripts");
     let mut files = Vec::new();
     if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -383,7 +417,91 @@ fn compile_game(root: &Path, game: &str, target: kiwi_script::Target) -> kiwi_sc
             }
         }
     }
-    kiwi_script::compile(&files, target)
+    files
+}
+
+/// `games/first-game/scripts/jump.kiwiwarp` → `first-game`.
+fn game_of(rel: &str) -> String {
+    rel.strip_prefix("games/")
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// One file, as the parser sees it: nodes with their canvas positions, links with
+/// their endpoints, spans with their times, and the diagnostics that belong here.
+///
+/// The editor used to re-parse `.kiwiwarp` and `.kiwistar` with regular
+/// expressions, which meant the canvas could disagree with the compiler and
+/// nobody would find out. Now the canvas draws what the parser returned, so a
+/// node the compiler rejects is a node the canvas can paint red — on the line it
+/// came from.
+pub(crate) fn structure(root: &Path, rel: &str, src: &str) -> Value {
+    let game = game_of(rel);
+    let (program, project_diags) = kiwi_script::v3::program::build(&scripts(root, &game));
+    let (file, mut diags) = kiwi_script::parse_file_v3(rel, src);
+    for d in project_diags {
+        if d.file == rel {
+            diags.push(d);
+        }
+    }
+
+    let mut graphs = Vec::new();
+    let mut timelines = Vec::new();
+    for item in &file.items {
+        match item {
+            Item::Graph(g) => graphs.push(json!({
+                "name": g.name,
+                "subject": g.subject,
+                "line": g.span.line,
+                "end": g.end.line,
+                "nodes": g.nodes.iter().map(|n| json!({
+                    "id": n.id,
+                    "kind": if n.kind == NodeKind::When { "when" } else { "do" },
+                    "body": n.body.render(),
+                    "x": n.at.map(|a| a.0),
+                    "y": n.at.map(|a| a.1),
+                    "line": n.span.line,
+                })).collect::<Vec<_>>(),
+                "links": g.links.iter().map(|l| json!({
+                    "from": l.from,
+                    "to": l.to,
+                    "line": l.span.line,
+                })).collect::<Vec<_>>(),
+            })),
+            Item::Timeline(t) => timelines.push(json!({
+                "name": t.name,
+                "length": t.length,
+                "line": t.span.line,
+                "end": t.end.line,
+                "spans": t.spans.iter().map(|s| json!({
+                    "from": s.from,
+                    "to": s.to,
+                    "warp": s.warp,
+                    "line": s.span.line,
+                })).collect::<Vec<_>>(),
+            })),
+            _ => {}
+        }
+    }
+
+    json!({
+        "ok": true,
+        "path": rel,
+        "graphs": graphs,
+        "timelines": timelines,
+        "parts": program.structs.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+        "known": program.graphs.iter().map(|g| g.name.clone()).collect::<Vec<_>>(),
+        "diagnostics": diags.iter().map(|d| json!({
+            "file": d.file,
+            "line": d.line,
+            "col": d.col,
+            "len": d.len,
+            "severity": if d.is_error() { "error" } else { "warning" },
+            "message": d.message,
+            "hint": d.hint,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 fn percent_decode(s: &str) -> String {
