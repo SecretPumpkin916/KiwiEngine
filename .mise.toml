@@ -11,11 +11,11 @@ RUST_BACKTRACE = "1"
 
 [tasks.dev]
 description = "跑游戏（默认 first-game）"
-run = "cargo run -p ${1:-first-game}"
+run = "cargo run -q -p kiwi-cli -- run ${1:-first-game}"
 
 [tasks.game]
 description = "跑指定游戏：mise run game -- 名字"
-run = "cargo run -p $1"
+run = "cargo run -q -p kiwi-cli -- run $1"
 
 [tasks.check]
 description = "只检查能不能编译，不出二进制（快）"

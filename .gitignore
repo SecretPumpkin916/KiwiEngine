@@ -5,3 +5,6 @@
 
 # Go 哨兵的编译产物
 /tools/kiwiwatch/kiwiwatch
+
+# 由 .kiwi 编译生成的，别提交
+games/*/src/main.rs

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/kiwi-core",
     "crates/kiwi-cli",
+    "crates/kiwi-script",
     "games/first-game",
 ]
 

@@ -8,3 +8,6 @@ description = "Kiwi 的命令行：new / run / editor / doctor"
 [[bin]]
 name = "kiwi"
 path = "src/main.rs"
+
+[dependencies]
+kiwi-script = { path = "../kiwi-script" }

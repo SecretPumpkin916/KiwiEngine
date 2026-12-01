@@ -41,6 +41,7 @@ fn main() {
             None => eprintln!("用法：kiwi new <名字>"),
         },
         "run" => run_game(&root, rest.as_deref()),
+        "build" => build_game(&root, rest.as_deref()),
         "list" => list_games(&root),
         "editor" => editor(&root),
         "doctor" => doctor(&root),
@@ -59,7 +60,8 @@ fn help() {
 
   用法
     kiwi new  <名字>     新建一个游戏（会帮你放进 games/）
-    kiwi run  [名字]     跑起来；不给名字就先问你
+    kiwi run  [名字]     编译 + 跑起来
+    kiwi build [名字]    只把 .kiwi / .kiwiwarp / .kiwistar 编译成 Rust
     kiwi list            看看有哪些游戏
     kiwi editor          打开编辑器（像 VSCode，全 18px 圆角）
     kiwi doctor          检查环境
@@ -115,8 +117,13 @@ kiwi-core = {{ path = "../../crates/kiwi-core" }}
     );
     fs::write(dir.join("Cargo.toml"), manifest).expect("写 Cargo.toml 失败");
 
-    fs::write(dir.join("src/main.rs"), STARTER.replace("{名字}", name))
-        .expect("写 main.rs 失败");
+    let _ = fs::create_dir_all(dir.join("scripts"));
+    fs::write(
+        dir.join("scripts/场景.kiwi"),
+        STARTER_SCENE.replace("{名字}", name),
+    )
+    .expect("写 场景.kiwi 失败");
+    fs::write(dir.join("scripts/规则.kiwi"), STARTER_RULES).expect("写 规则.kiwi 失败");
 
     // 加进 workspace
     let ws = root.join("Cargo.toml");
@@ -136,40 +143,40 @@ kiwi-core = {{ path = "../../crates/kiwi-core" }}
         }
     }
 
+    // 立刻编一次，让 src/main.rs 有个能看的样子
+    build_one(root, name);
+
     println!("✓ 建好了 games/{name}");
-    println!("  kiwi run {name}");
+    println!("  改 scripts/*.kiwi，然后 kiwi run {name}");
 }
 
-const STARTER: &str = r#"//! {名字}
-//!
-//! 从上往下读就是全部逻辑。没有引擎术语。
+const STARTER_SCENE: &str = r#"// 场景.kiwi —— 这里只有「东西」
+// 注释用 //，# 留给颜色
 
-use kiwi_core::prelude::*;
+场景 「{名字}」
+  窗口 960 × 540
+  背景 #F2F5FB
 
-fn main() {
-    Kiwi::new("{名字}")
-        .size(960.0, 540.0)
-        // ---- 东西 ----
-        .thing(
-            Thing::new("玩家")
-                .at(100.0, 100.0)
-                .moves(200.0)   // 会动
-                .falls(900.0)   // 会掉
-                .square(32.0, 32.0, Color::srgb(0.36, 0.49, 0.98))
-                .player(),      // 是玩家
-        )
-        .thing(
-            Thing::new("地面")
-                .at(0.0, 460.0)
-                .square(960.0, 40.0, Color::srgb(0.84, 0.87, 0.93))
-                .ground(),      // 不会动
-        )
-        // ---- 规则 ----
-        .rule(LeftRight)        // 左右移动
-        .rule(Jump)             // 跳跃
-        .rule(FallOut)          // 掉出世界
-        .run();
-}
+  东西 玩家 放 (100, 100)
+    会动 200
+    会掉 900
+    是方块 32 × 32 #5B7CFA
+    是玩家
+
+  东西 地面 放 (0, 460)
+    是方块 960 × 40 #D8DEF0
+    不会动
+"#;
+
+const STARTER_RULES: &str = r#"// 规则.kiwi —— 当什么成立 → 就做什么
+
+规则 「左右移动」
+  当 按住 ← → 玩家.速度 = -200
+  当 按住 → → 玩家.速度 = 200
+  当 松开 ← → 玩家.速度 = 0
+
+规则 「跳跃」
+  当 按下 空格 → 玩家.往上跳 520
 "#;
 
 // ============================================================
@@ -209,6 +216,10 @@ fn run_game(root: &Path, name: Option<&str>) {
         std::process::exit(1);
     }
 
+    if !build_one(root, &target) {
+        return;
+    }
+
     println!("▶ 跑 games/{target} …");
     let status = Command::new("cargo")
         .args(["run", "-p", &target])
@@ -220,6 +231,108 @@ fn run_game(root: &Path, name: Option<&str>) {
         Err(e) => eprintln!("✕ 起不来：{e}"),
         _ => {}
     }
+}
+
+fn build_game(root: &Path, name: Option<&str>) {
+    let list = games(root);
+    let targets: Vec<String> = match name {
+        Some(n) => vec![n.to_string()],
+        None => list,
+    };
+    if targets.is_empty() {
+        eprintln!("✕ 还没有游戏。先 kiwi new 我的游戏");
+        return;
+    }
+    for t in targets {
+        build_one(root, &t);
+    }
+}
+
+/// 把 games/<名字>/scripts 下的三种文件，编成 games/<名字>/src/main.rs。
+fn build_one(root: &Path, name: &str) -> bool {
+    use kiwi_script::{读图形, 读星轨, 读脚本, 工程};
+
+    let dir = root.join("games").join(name);
+    let 脚本目录 = dir.join("scripts");
+    if !脚本目录.exists() {
+        println!("· games/{name} 没有 scripts/，跳过编译");
+        return true;
+    }
+
+    // 先 .kiwi（场景），再 .kiwiwarp（图形），最后 .kiwistar（时间轴引用 warp）
+    let 顺序 = ["kiwi", "kiwiwarp", "kiwistar"];
+    let mut 文件: Vec<PathBuf> = match fs::read_dir(&脚本目录) {
+        Ok(rd) => rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect(),
+        Err(e) => {
+            eprintln!("✕ 读不了 scripts/：{e}");
+            return false;
+        }
+    };
+    文件.sort_by_key(|p| {
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+        顺序.iter().position(|o| *o == ext).unwrap_or(99)
+    });
+
+    if 文件.is_empty() {
+        println!("· games/{name}/scripts 是空的");
+        return true;
+    }
+
+    let mut 档 = 工程::default();
+    let mut 数 = (0, 0, 0);
+
+    for f in & 文件 {
+        let 源 = match fs::read_to_string(f) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("✕ 读不了 {}：{e}", f.display());
+                return false;
+            }
+        };
+        let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let r = match ext {
+            "kiwi" => {
+                数.0 += 1;
+                读脚本(&源, &mut 档)
+            }
+            "kiwiwarp" => {
+                数.1 += 1;
+                读图形(&源, &mut 档)
+            }
+            "kiwistar" => {
+                数.2 += 1;
+                读星轨(&源, &mut 档)
+            }
+            _ => continue,
+        };
+        if let Err(e) = r {
+            eprintln!("✕ {}\n  {}", f.file_name().and_then(|s| s.to_str()).unwrap_or("?"), e);
+            return false;
+        }
+    }
+
+    let rust = 档.生成();
+    let out = dir.join("src/main.rs");
+    if let Some(parent) = out.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Err(e) = fs::write(&out, &rust) {
+        eprintln!("✕ 写不进 {}：{e}", out.display());
+        return false;
+    }
+
+    println!(
+        "✓ {name} 编译完成 · {} 个脚本 / {} 个图形 / {} 条星轨 → src/main.rs（{} 行）",
+        数.0,
+        数.1,
+        数.2,
+        rust.lines().count()
+    );
+    true
 }
 
 fn list_games(root: &Path) {

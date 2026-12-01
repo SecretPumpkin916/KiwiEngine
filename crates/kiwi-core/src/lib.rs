@@ -44,14 +44,17 @@
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 
+pub mod dsl;
 pub mod parts;
 pub mod rules;
 
+pub use dsl::*;
 pub use parts::*;
 pub use rules::*;
 
 /// 只 `use kiwi_core::prelude::*;` 就够了，别的一律不用记。
 pub mod prelude {
+    pub use crate::dsl::*;
     pub use crate::parts::*;
     pub use crate::rules::{EatCoins, FallOut, Jump, LeftRight, Rule};
     pub use crate::{Kiwi, Score, SpawnPoint, Thing, WorldSize};
@@ -184,6 +187,8 @@ pub struct Kiwi {
     size: Vec2,
     things: Vec<Thing>,
     rules: Vec<Box<dyn Rule>>,
+    /// `.kiwi` / `.kiwiwarp` 编译出来的规则表
+    script: Vec<规则表>,
 }
 
 impl Kiwi {
@@ -194,6 +199,7 @@ impl Kiwi {
             size: Vec2::new(960.0, 540.0),
             things: Vec::new(),
             rules: Vec::new(),
+            script: Vec::new(),
         }
     }
 
@@ -213,6 +219,15 @@ impl Kiwi {
     pub fn rule<R: Rule>(mut self, rule: R) -> Self {
         // 规则先记下来，等 App 建好了再装进去
         self.rules.push(Box::new(rule));
+        self
+    }
+
+    /// 装一组脚本规则（`.kiwi` 和 `.kiwiwarp` 都编译成这个）。
+    ///
+    /// 和 `.rule(...)` 的区别：`.rule()` 要写 Rust 系统，
+    /// `.rules(...)` 只填一张「条件 → 动作」表，图形编辑器也能生成。
+    pub fn rules(mut self, list: Vec<规则表>) -> Self {
+        self.script.extend(list);
         self
     }
 
@@ -245,6 +260,13 @@ impl Kiwi {
             Update,
             (parts::pull_down, parts::spin, parts::go, parts::land).chain(),
         );
+
+        // 脚本规则：一张表，一个解释器
+        if !self.script.is_empty() {
+            info!("脚本规则 {} 条", self.script.len());
+            self.app.insert_resource(规则集(self.script.clone()));
+            self.app.add_systems(Update, dsl::跑规则);
+        }
 
         // 然后才是你写的规则
         for rule in self.rules.drain(..) {
