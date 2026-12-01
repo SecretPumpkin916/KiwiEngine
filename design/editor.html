@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiwi · 我的第一个游戏</title>
+<style>
+  :root{
+    --r: 18px;
+    --r-sm: 12px;
+    --r-xs: 9px;
+    --bg: #eef1f6;
+    --card: #ffffff;
+    --panel: #f6f8fb;
+    --line: #e4e8f0;
+    --line-soft: #eef1f6;
+    --ink: #1e2430;
+    --ink2: #59616f;
+    --ink3: #8b93a3;
+    --blue: #5b7cfa;
+    --blue-soft: #eaefff;
+    --green: #2fa36b;
+    --green-soft: #e6f6ee;
+    --amber: #d08a1e;
+    --amber-soft: #fdf3e0;
+    --red: #dd5f5e;
+    --red-soft: #fdeceb;
+    --purple: #8a6cf0;
+    --shadow: 0 1px 2px rgba(24,32,56,.04), 0 10px 30px rgba(24,32,56,.05);
+    --mono: "SF Mono", "JetBrains Mono", "Menlo", "Consolas", monospace;
+    --ui: -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  *{ box-sizing: border-box; margin:0; padding:0; }
+  html,body{ height:100%; }
+  body{
+    background: var(--bg);
+    font-family: var(--ui);
+    color: var(--ink);
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button{ font-family: inherit; font-size: inherit; border:0; background:none; cursor:pointer; color: inherit; }
+  ::-webkit-scrollbar{ width:9px; height:9px; }
+  ::-webkit-scrollbar-thumb{ background:#d3d9e5; border-radius:9px; border:2px solid transparent; background-clip:padding-box; }
+  ::-webkit-scrollbar-thumb:hover{ background:#bcc4d4; background-clip:padding-box; }
+  ::-webkit-scrollbar-track{ background:transparent; }
+
+  .app{
+    height:100vh;
+    display:grid;
+    grid-template-rows: 46px 1fr 30px;
+    gap:10px;
+    padding:10px;
+  }
+
+  /* ---------- 标题栏 ---------- */
+  .titlebar{
+    background: var(--card);
+    border-radius: var(--r);
+    box-shadow: var(--shadow);
+    display:flex; align-items:center;
+    padding: 0 8px 0 16px;
+    gap: 14px;
+    border: 1px solid var(--line-soft);
+  }
+  .dots{ display:flex; gap:7px; }
+  .dots i{ width:11px; height:11px; border-radius:50%; display:block; }
+  .dots i:nth-child(1){ background:#f0a3a1; }
+  .dots i:nth-child(2){ background:#f2cd8d; }
+  .dots i:nth-child(3){ background:#a9d9b5; }
+  .brand{ display:flex; align-items:center; gap:8px; font-weight:600; letter-spacing:.2px; }
+  .brand .mark{
+    width:22px; height:22px; border-radius:7px;
+    background: linear-gradient(140deg, #7b95ff, #5b7cfa);
+    display:grid; place-items:center; color:#fff; font-size:12px; font-weight:700;
+  }
+  .brand small{ font-weight:500; color:var(--ink3); font-size:11px; }
+  .sep{ width:1px; height:18px; background:var(--line); }
+  .crumb{ color:var(--ink2); font-size:12px; display:flex; align-items:center; gap:6px;}
+  .crumb b{ color:var(--ink); font-weight:500; }
+  .spacer{ flex:1; }
+  .runbar{ display:flex; align-items:center; gap:8px; padding-right:6px; }
+  .btn-run{
+    background: linear-gradient(180deg,#6a88ff,#5b7cfa);
+    color:#fff; font-weight:600; font-size:12.5px;
+    padding: 0 16px; height:30px; border-radius: 10px;
+    display:flex; align-items:center; gap:7px;
+    box-shadow: 0 2px 6px rgba(91,124,250,.32);
+    transition: transform .12s ease, box-shadow .12s ease, filter .12s;
+  }
+  .btn-run:hover{ filter:brightness(1.04); box-shadow:0 4px 12px rgba(91,124,250,.4); }
+  .btn-run:active{ transform: translateY(1px) scale(.985); }
+  .btn-run.stop{ background: linear-gradient(180deg,#ec7473,#dd5f5e); box-shadow:0 2px 6px rgba(221,95,94,.3); }
+
+  /* ---------- 主体 ---------- */
+  .body{
+    display:grid;
+    grid-template-columns: 58px 232px 1fr 272px;
+    gap:10px;
+    min-height:0;
+  }
+  .card{
+    background: var(--card);
+    border-radius: var(--r);
+    border:1px solid var(--line-soft);
+    box-shadow: var(--shadow);
+    min-height:0;
+    overflow:hidden;
+  }
+
+  /* ---------- 活动栏 ---------- */
+  .activity{
+    display:flex; flex-direction:column; align-items:center;
+    gap:6px; padding:10px 0;
+  }
+  .act{
+    width:38px; height:38px; border-radius: var(--r-sm);
+    display:grid; place-items:center; color:var(--ink3);
+    transition: background .14s, color .14s;
+  }
+  .act:hover{ background: var(--panel); color: var(--ink2); }
+  .act.on{ background: var(--blue-soft); color: var(--blue); }
+  .act svg{ width:19px; height:19px; }
+  .activity .grow{ flex:1; }
+  .avatar{
+    width:32px; height:32px; border-radius:50%;
+    background: linear-gradient(140deg,#ffd39b,#f8a66b);
+    display:grid; place-items:center; font-size:12px; font-weight:700; color:#fff;
+  }
+
+  /* ---------- 资源管理器 ---------- */
+  .explorer{ display:flex; flex-direction:column; }
+  .pane-head{
+    height:40px; display:flex; align-items:center; justify-content:space-between;
+    padding: 6px 8px 6px 16px;
+    font-size:11px; font-weight:700; letter-spacing:.8px; color:var(--ink3);
+    text-transform: uppercase;
+  }
+  .pane-head .acts{ display:flex; gap:2px; }
+  .pane-head .acts button{ width:26px; height:26px; border-radius:8px; display:grid; place-items:center; color:var(--ink3); }
+  .pane-head .acts button:hover{ background:var(--panel); color:var(--ink); }
+  .tree{ padding: 0 8px 12px; overflow:auto; flex:1; }
+  .row{
+    display:flex; align-items:center; gap:7px;
+    height:28px; padding: 0 8px; border-radius: 9px;
+    color: var(--ink2); cursor:pointer; user-select:none;
+    white-space:nowrap; font-size:12.5px;
+    transition: background .12s;
+  }
+  .row:hover{ background: var(--panel); }
+  .row.on{ background: var(--blue-soft); color: var(--blue); font-weight:600; }
+  .row .chev{ width:10px; color:var(--ink3); font-size:9px; }
+  .row.folder{ font-weight:600; color:var(--ink); }
+  .row .gl{ width:14px; text-align:center; opacity:.85; font-size:11px; }
+  .row .tag{
+    margin-left:auto; font-size:9.5px; padding:1px 6px; border-radius:6px;
+    background: var(--line-soft); color: var(--ink3); font-weight:600;
+  }
+
+  /* ---------- 工作台 ---------- */
+  .workbench{ display:grid; grid-template-rows: 1fr 152px; gap:10px; min-height:0; }
+
+  .editor-card{ display:flex; flex-direction:column; position:relative; min-height:0; }
+  .tabs{
+    display:flex; align-items:flex-end; gap:6px;
+    padding: 8px 10px; border-bottom:1px solid var(--line-soft);
+    flex-shrink:0;
+  }
+  .tab{
+    display:flex; align-items:center; gap:7px;
+    height:30px; padding: 0 12px; border-radius: 10px;
+    color: var(--ink2); font-size:12.5px; white-space:nowrap;
+    transition: background .12s, color .12s;
+  }
+  .tab:hover{ background: var(--panel); }
+  .tab.on{ background: var(--blue-soft); color: var(--blue); font-weight:600; }
+  .tab .x{ font-size:11px; opacity:.45; }
+  .tab .x:hover{ opacity:1; }
+  .tabs .right{ margin-left:auto; display:flex; gap:6px; align-items:center; }
+  .chip{
+    font-size:11px; padding: 3px 9px; border-radius:8px;
+    background: var(--panel); color: var(--ink3); font-weight:600;
+  }
+  .chip.g{ background: var(--green-soft); color: var(--green); }
+
+  .code{ display:none; overflow:auto; padding: 14px 0 40px; flex:1; font-family: var(--mono); font-size:12.5px; line-height:1.85; }
+  .code.on{ display:block; }
+  .ln{ display:flex; padding-right:24px; counter-increment: l; }
+  .ln::before{
+    content: counter(l);
+    width:46px; flex:0 0 46px; text-align:right; padding-right:16px;
+    color:#c3cad8; font-size:11px; user-select:none;
+  }
+  .ln code{ white-space: pre; color: var(--ink); }
+  .ln:hover{ background:#fafbfe; }
+  .code{ counter-reset: l; }
+
+  .cm{ color:#a9b1c1; font-style:italic; }
+  .kw{ color:#8a6cf0; font-weight:600; }
+  .kw2{ color:#d0733d; font-weight:600; }
+  .nm{ color:#2f6fd0; }
+  .nu{ color:#1f9c6c; }
+  .st{ color:#c9563f; }
+  .ar{ color: var(--red); font-weight:700; }
+
+  /* 概念对照表 */
+  .doc{ display:none; overflow:auto; padding: 20px 26px 40px; flex:1; }
+  .doc.on{ display:block; }
+  .doc h2{ font-size:15px; margin-bottom:4px; }
+  .doc p.lead{ color:var(--ink3); font-size:12.5px; margin-bottom:18px; line-height:1.7; }
+  .maprow{
+    display:grid; grid-template-columns: 150px 26px 120px 1fr;
+    align-items:center; gap:12px;
+    padding: 11px 14px; border-radius: var(--r-xs);
+    border:1px solid var(--line-soft); margin-bottom:8px;
+    background: #fdfefe;
+  }
+  .maprow:hover{ background: var(--panel); }
+  .maprow .bevy{ font-family:var(--mono); font-size:12px; color:var(--ink2); }
+  .maprow .bevy b{ color:var(--ink); font-weight:600; }
+  .maprow .arrow{ color:#c9d0de; text-align:center; }
+  .maprow .ours{
+    font-weight:700; color:var(--blue); background: var(--blue-soft);
+    padding: 3px 10px; border-radius:9px; justify-self:start; font-size:12.5px;
+  }
+  .maprow .why{ color: var(--ink2); font-size:12px; line-height:1.6; }
+
+  /* 控制台 */
+  .console{ display:flex; flex-direction:column; min-height:0; }
+  .console-head{
+    display:flex; align-items:center; gap:4px; padding: 8px 10px; flex-shrink:0;
+  }
+  .console-head .t{
+    padding: 4px 11px; border-radius:9px; font-size:11.5px; color:var(--ink3); font-weight:600;
+  }
+  .console-head .t.on{ background:var(--panel); color:var(--ink); }
+  .console-head .t b{ font-weight:600; }
+  .console-head .right{ margin-left:auto; display:flex; gap:4px; }
+  .console-head .right button{ width:28px;height:28px;border-radius:9px; color:var(--ink3); display:grid;place-items:center; }
+  .console-head .right button:hover{ background:var(--panel); }
+  .logs{ flex:1; overflow:auto; padding: 0 16px 12px; font-family: var(--mono); font-size:11.5px; line-height:1.9; }
+  .log{ display:flex; gap:10px; }
+  .log .tm{ color:#bfc7d6; flex:0 0 52px; }
+  .log .tp{ flex:0 0 46px; font-weight:600; }
+  .log .tp.ok{ color: var(--green); }
+  .log .tp.warn{ color: var(--amber); }
+  .log .tp.info{ color: var(--blue); }
+  .log .tp.err{ color: var(--red); }
+  .log .msg{ color: var(--ink2); }
+
+  /* 预览窗 */
+  .preview{
+    position:absolute; right:16px; bottom:16px;
+    width: 396px;
+    background: var(--card);
+    border-radius: var(--r);
+    border:1px solid var(--line);
+    box-shadow: 0 12px 40px rgba(24,32,56,.16);
+    overflow:hidden;
+    display:none;
+    transform-origin: bottom right;
+    animation: pop .22s cubic-bezier(.2,.9,.3,1.2);
+  }
+  @keyframes pop{ from{ opacity:0; transform: scale(.94) translateY(8px); } to{ opacity:1; transform:none; } }
+  .preview.on{ display:block; }
+  .preview .bar{
+    display:flex; align-items:center; gap:8px;
+    padding: 9px 14px; border-bottom:1px solid var(--line-soft);
+    font-size:11.5px; color: var(--ink2); font-weight:600;
+  }
+  .preview .bar .dotl{ width:7px;height:7px;border-radius:50%;background:var(--green); box-shadow:0 0 0 3px var(--green-soft); }
+  .preview .bar .sp{ flex:1; }
+  .preview .bar button{ font-size:11px; color:var(--red); font-weight:600; padding:2px 8px; border-radius:7px; }
+  .preview .bar button:hover{ background: var(--red-soft); }
+  .preview canvas{ display:block; margin:10px; border-radius:var(--r-sm); background:#f2f5fb; width: 376px; height:212px; }
+  .preview .foot{
+    display:flex; gap:6px; padding: 0 10px 10px; font-size:10.5px; color:var(--ink3);
+  }
+  .preview .kbd{
+    font-family:var(--mono); background:var(--panel); border:1px solid var(--line);
+    border-radius:6px; padding:1px 6px; font-size:10px; color:var(--ink2);
+  }
+
+  /* ---------- 检查器 ---------- */
+  .inspector{ display:flex; flex-direction:column; }
+  .ins-body{ padding: 4px 14px 20px; overflow:auto; flex:1; }
+  .sec-title{
+    font-size:10.5px; font-weight:700; letter-spacing:.7px; color:var(--ink3);
+    text-transform:uppercase; margin: 14px 0 8px;
+  }
+  .thing-card{
+    border:1px solid var(--line); border-radius: var(--r-sm);
+    padding: 12px; margin-bottom:10px; background:#fdfefe;
+  }
+  .thing-card .hd{ display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+  .thing-card .hd .ic{
+    width:26px;height:26px;border-radius:8px;display:grid;place-items:center;
+    background:var(--blue-soft); color:var(--blue); font-size:12px;
+  }
+  .thing-card .hd b{ font-size:13px; }
+  .thing-card .hd .kind{ margin-left:auto; font-size:10px; color:var(--ink3); background:var(--panel); padding:2px 7px; border-radius:6px; }
+  .field{ margin-bottom:11px; }
+  .field:last-child{ margin-bottom:0; }
+  .field .lab{ display:flex; justify-content:space-between; font-size:11.5px; color:var(--ink2); margin-bottom:5px; }
+  .field .lab b{ color:var(--ink); font-family:var(--mono); font-size:11px; }
+  input[type=range]{
+    -webkit-appearance:none; width:100%; height:5px; border-radius:5px;
+    background: var(--line); outline:none;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none; width:15px; height:15px; border-radius:50%;
+    background:#fff; border:2.5px solid var(--blue); cursor:pointer;
+    box-shadow:0 1px 4px rgba(91,124,250,.4);
+  }
+  .pillrow{ display:flex; gap:6px; flex-wrap:wrap; }
+  .pill{
+    font-size:11px; padding: 4px 10px; border-radius: 8px;
+    background: var(--panel); color: var(--ink2); border:1px solid var(--line);
+    display:flex; align-items:center; gap:5px;
+  }
+  .pill .sw{ width:9px;height:9px;border-radius:3px; }
+  .pill.on{ background: var(--blue-soft); border-color:#d6e0ff; color: var(--blue); font-weight:600; }
+  .addbtn{
+    width:100%; height:34px; border-radius: var(--r-sm);
+    border:1.5px dashed #d5dcea; color: var(--ink3); font-size:12px; font-weight:600;
+    transition: all .14s;
+  }
+  .addbtn:hover{ border-color: var(--blue); color: var(--blue); background: var(--blue-soft); }
+
+  .score-card{
+    display:flex; align-items:center; justify-content:space-between;
+    border:1px solid var(--line); border-radius: var(--r-sm); padding: 12px 14px;
+    background: linear-gradient(180deg,#fdfefe,#f8faff);
+  }
+  .score-card .n{ font-size:22px; font-weight:700; font-family:var(--mono); color: var(--ink); letter-spacing:-.5px; }
+  .score-card .l{ font-size:11px; color:var(--ink3); }
+
+  /* ---------- 状态栏 ---------- */
+  .statusbar{
+    display:flex; align-items:center; gap:16px; padding: 0 16px;
+    font-size:11px; color: var(--ink3);
+  }
+  .statusbar .it{ display:flex; align-items:center; gap:5px; }
+  .statusbar .it b{ color: var(--ink2); font-weight:600; }
+  .statusbar .grow{ flex:1; }
+  .statusbar .live{ color: var(--green); font-weight:700; }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- 标题栏 -->
+  <header class="titlebar">
+    <div class="dots"><i></i><i></i><i></i></div>
+    <div class="brand">
+      <span class="mark">🥝</span>
+      <span>Kiwi <small>人话引擎</small></span>
+    </div>
+    <div class="sep"></div>
+    <div class="crumb">我的第一个游戏 <span style="color:#c9d0de">/</span> <b id="crumb-file">场景.世界</b></div>
+    <div class="spacer"></div>
+    <div class="runbar">
+      <button class="btn-run" id="btn-run">
+        <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><path d="M2.5 1.6v8.8c0 .5.5.8 1 .6l7-4.4c.4-.3.4-.9 0-1.2l-7-4.4c-.5-.3-1 0-1 .6z"/></svg>
+        <span id="btn-run-label">运行</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="body">
+
+    <!-- 活动栏 -->
+    <nav class="card activity">
+      <button class="act on" title="资源管理器">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a2 2 0 0 1 2-2h3l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>
+      </button>
+      <button class="act" title="场景">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+      </button>
+      <button class="act" title="规则">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4.5 13.5H11l-1 8.5L19.5 10H13z"/></svg>
+      </button>
+      <button class="act" title="部件库">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+      </button>
+      <div class="grow"></div>
+      <button class="act" title="设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 9 19.4a1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 4.6 9a1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg>
+      </button>
+      <div class="avatar">你</div>
+    </nav>
+
+    <!-- 资源管理器 -->
+    <aside class="card explorer">
+      <div class="pane-head">
+        资源管理器
+        <div class="acts">
+          <button title="新建"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button title="更多"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
+        </div>
+      </div>
+      <div class="tree">
+        <div class="row folder"><span class="chev">▾</span><span class="gl">📁</span>我的第一个游戏</div>
+
+        <div class="row folder" style="padding-left:22px"><span class="chev">▾</span><span class="gl">🎬</span>场景</div>
+        <div class="row file on" data-file="scene" style="padding-left:40px"><span class="gl">🌍</span>场景.世界</div>
+
+        <div class="row folder" style="padding-left:22px"><span class="chev">▾</span><span class="gl">⚡</span>规则</div>
+        <div class="row file" data-file="rules" style="padding-left:40px"><span class="gl">📜</span>规则.游戏<span class="tag">4</span></div>
+
+        <div class="row folder" style="padding-left:22px"><span class="chev">▾</span><span class="gl">🧩</span>部件</div>
+        <div class="row file" data-file="scene" style="padding-left:40px"><span class="gl">🏃</span>会动</div>
+        <div class="row file" data-file="scene" style="padding-left:40px"><span class="gl">🍎</span>会掉</div>
+        <div class="row file" data-file="scene" style="padding-left:40px"><span class="gl">⬛</span>是方块</div>
+
+        <div class="row folder" style="padding-left:22px"><span class="chev">▾</span><span class="gl">📖</span>帮助</div>
+        <div class="row file" data-file="doc" style="padding-left:40px"><span class="gl">🔁</span>概念对照.md</div>
+      </div>
+    </aside>
+
+    <!-- 工作台 -->
+    <main class="workbench">
+
+      <section class="card editor-card">
+        <div class="tabs">
+          <button class="tab on" data-file="scene">🌍 场景.世界</button>
+          <button class="tab" data-file="rules">📜 规则.游戏</button>
+          <button class="tab" data-file="doc">🔁 概念对照.md</button>
+          <div class="right"><span class="chip">人话语法 v0.1</span></div>
+        </div>
+
+        <!-- 场景 -->
+        <div class="code on" id="code-scene">
+<div class="ln"><code><span class="cm"># 场景.世界 —— 这里只有「东西」，没有别的</span></code></div>
+<div class="ln"><code><span class="cm"># 每个东西下面列的是它的「部件」：它有什么，它就会什么</span></code></div>
+<div class="ln"><code></code></div>
+<div class="ln"><code><span class="kw">场景</span> 「我的第一个游戏」</code></div>
+<div class="ln"><code></code></div>
+<div class="ln"><code>  <span class="kw">东西</span> <span class="nm">玩家</span>   <span class="kw2">放</span> (<span class="nu">100</span>, <span class="nu">100</span>)</code></div>
+<div class="ln"><code>    <span class="kw">部件</span> <span class="nm">会动</span>     速度 <span class="nu">200</span></code></div>
+<div class="ln"><code>    <span class="kw">部件</span> <span class="nm">会掉</span>     重力 <span class="nu">900</span></code></div>
+<div class="ln"><code>    <span class="kw">部件</span> <span class="nm">是方块</span>   <span class="nu">32</span> × <span class="nu">32</span>   颜色 <span class="st">蓝</span></code></div>
+<div class="ln"><code>    <span class="kw">部件</span> <span class="nm">是玩家</span></code></div>
+<div class="ln"><code></code></div>
+<div class="ln"><code>  <span class="kw">东西</span> <span class="nm">地面</span>   <span class="kw2">放</span> (<span class="nu">0</span>, <span class="nu">460</span>)</code></div>
+<div class="ln"><code>    <span class="kw">部件</span> <span class="nm">是方块</span>   <span class="nu">960</span> × <span class="nu">40</span>  颜色 <span class="st">灰</span></code></div>
+<div class="ln"><code>    <span class="kw">部件</span> <span class="nm">不会动</span></code></div>
+<div class="ln"><code></code></div>
+<div class="ln"><code>  <span class="kw">东西</span> <span class="nm">金币</span>   <span class="kw2">放</span> (<span class="nu">620</span>, <span class="nu">320</span>)</code></div>
+<div class="ln"><code>    <span class="kw">部件</span> <span class="nm">是方块</span>   <span class="nu">20</span> × <span class="nu">20</span>   颜色 <span class="st">金</span></code></div>
+<div class="ln"><code>    <span class="kw">部件</span> <span class="nm">会转</span></code></div>
+<div class="ln"><code>    <span class="kw">部件</span> <span class="nm">能吃</span></code></div>
+<div class="ln"><code></code></div>
+<div class="ln"><code>  <span class="kw">东西</span> <span class="nm">分数</span>   <span class="kw2">放</span> (<span class="nu">24</span>, <span class="nu">24</span>)</code></div>
+<div class="ln"><code>    <span class="kw">部件</span> <span class="nm">是文字</span>   <span class="st">"0"</span></code></div>
+        </div>
+
+        <!-- 规则 -->
+        <div class="code" id="code-rules">
+<div class="ln"><code><span class="cm"># 规则.游戏 —— 规则 = 每一帧「哪些东西该发生什么」</span></code></div>
+<div class="ln"><code><span class="cm"># 你只写「条件 → 动作」，谁去遍历、谁去匹配，引擎管</span></code></div>
+<div class="ln"><code></code></div>
+<div class="ln"><code><span class="kw">规则</span> 「左右移动」</code></div>
+<div class="ln"><code>  <span class="kw2">当</span> 按住 <span class="nm">←</span>   <span class="ar">→</span>   <span class="nm">玩家</span>.速度 = <span class="nu">-200</span></code></div>
+<div class="ln"><code>  <span class="kw2">当</span> 按住 <span class="nm">→</span>   <span class="ar">→</span>   <span class="nm">玩家</span>.速度 =  <span class="nu">200</span></code></div>
+<div class="ln"><code>  <span class="kw2">当</span> 松开        <span class="ar">→</span>   <span class="nm">玩家</span>.速度 =  <span class="nu">0</span></code></div>
+<div class="ln"><code></code></div>
+<div class="ln"><code><span class="kw">规则</span> 「跳跃」</code></div>
+<div class="ln"><code>  <span class="kw2">当</span> 按下 <span class="nm">空格</span> <span class="kw">且</span> <span class="nm">玩家</span>.站在地上  <span class="ar">→</span>  <span class="nm">玩家</span>.往上跳 <span class="nu">520</span></code></div>
+<div class="ln"><code>  <span class="kw2">当</span> <span class="nm">玩家</span>.向下速度 &gt; <span class="nu">0</span>       <span class="ar">→</span>  <span class="nm">玩家</span>.正在下落</code></div>
+<div class="ln"><code></code></div>
+<div class="ln"><code><span class="kw">规则</span> 「吃金币」</code></div>
+<div class="ln"><code>  <span class="kw2">当</span> <span class="nm">玩家</span> 碰到 <span class="nm">金币</span></code></div>
+<div class="ln"><code>    <span class="ar">→</span>  <span class="nm">金币</span>.消失</code></div>
+<div class="ln"><code>    <span class="ar">→</span>  <span class="nm">分数</span> + <span class="nu">1</span></code></div>
+<div class="ln"><code>    <span class="ar">→</span>  说 <span class="st">"叮！+1"</span></code></div>
+<div class="ln"><code></code></div>
+<div class="ln"><code><span class="kw">规则</span> 「掉出世界」</code></div>
+<div class="ln"><code>  <span class="kw2">当</span> <span class="nm">玩家</span>.y &gt; <span class="nu">540</span></code></div>
+<div class="ln"><code>    <span class="ar">→</span>  <span class="nm">玩家</span>.回到 (<span class="nu">100</span>, <span class="nu">100</span>)</code></div>
+<div class="ln"><code>    <span class="ar">→</span>  说 <span class="st">"摔了，再来"</span></code></div>
+        </div>
+
+        <!-- 概念对照 -->
+        <div class="doc" id="code-doc">
+          <h2>Bevy 的词汇，翻译成人话</h2>
+          <p class="lead">左边是你会在 Bevy 文档里看到的东西，右边是这层引擎里唯一需要你记住的东西。<br>不是删掉概念 —— 是把名字换成人本来就懂的名字。</p>
+          <div id="map-list"></div>
+        </div>
+
+        <!-- 预览窗 -->
+        <div class="preview" id="preview">
+          <div class="bar">
+            <span class="dotl"></span>
+            <span>运行中 · 我的第一个游戏</span>
+            <span class="sp"></span>
+            <button id="btn-preview-stop">停止</button>
+          </div>
+          <canvas id="game" width="752" height="424"></canvas>
+          <div class="foot">
+            <span class="kbd">A</span><span class="kbd">D</span> 移动 ·
+            <span class="kbd">空格</span> 跳 ·
+            <span class="kbd">R</span> 重置
+          </div>
+        </div>
+      </section>
+
+      <!-- 控制台 -->
+      <section class="card console">
+        <div class="console-head">
+          <div class="t on">控制台 <b id="log-count" style="color:var(--ink3);font-weight:500">0</b></div>
+          <div class="t">问题 <b style="color:var(--green)">0</b></div>
+          <div class="t">引擎日志</div>
+          <div class="right">
+            <button id="btn-clear" title="清空">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="logs" id="logs"></div>
+      </section>
+
+    </main>
+
+    <!-- 检查器 -->
+    <aside class="card inspector">
+      <div class="pane-head">
+        检查器
+        <div class="acts"><button title="更多"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button></div>
+      </div>
+      <div class="ins-body">
+
+        <div class="sec-title">正在看</div>
+        <div class="thing-card">
+          <div class="hd">
+            <span class="ic">🏃</span>
+            <b>玩家</b>
+            <span class="kind">东西</span>
+          </div>
+          <div class="field">
+            <div class="lab"><span>速度</span><b id="v-speed">200</b></div>
+            <input type="range" id="s-speed" min="40" max="500" step="10" value="200">
+          </div>
+          <div class="field">
+            <div class="lab"><span>重力</span><b id="v-grav">900</b></div>
+            <input type="range" id="s-grav" min="0" max="2200" step="50" value="900">
+          </div>
+        </div>
+
+        <div class="sec-title">它有哪些部件</div>
+        <div class="pillrow" style="margin-bottom:10px">
+          <span class="pill on">🏃 会动</span>
+          <span class="pill on">🍎 会掉</span>
+          <span class="pill on"><span class="sw" style="background:#5b7cfa"></span>是方块</span>
+          <span class="pill on">⭐ 是玩家</span>
+        </div>
+        <button class="addbtn">+ 添加部件</button>
+
+        <div class="sec-title">运行状态</div>
+        <div class="score-card">
+          <div>
+            <div class="n" id="score-val">0</div>
+            <div class="l">分数</div>
+          </div>
+          <div style="text-align:right">
+            <div class="n" id="fps-val" style="font-size:15px;color:var(--ink2)">—</div>
+            <div class="l">帧率</div>
+          </div>
+        </div>
+
+        <div class="sec-title">世界设定</div>
+        <div class="pillrow">
+          <span class="pill">🕹 按键</span>
+          <span class="pill">⏱ 时间</span>
+          <span class="pill">🔊 声音</span>
+          <span class="pill">📦 资源</span>
+        </div>
+
+      </div>
+    </aside>
+
+  </div>
+
+  <!-- 状态栏 -->
+  <footer class="statusbar">
+    <div class="it"><span style="color:var(--blue)">⑂</span> <b>main</b></div>
+    <div class="it" id="sb-state">就绪</div>
+    <div class="grow"></div>
+    <div class="it">4 个东西 · 4 条规则</div>
+    <div class="it">UTF-8</div>
+    <div class="it">人话语法</div>
+    <div class="it"><b>Kiwi</b> 0.1</div>
+  </footer>
+
+</div>
+
+<script>
+/* ============ 概念对照表 ============ */
+const MAP = [
+  ['Entity', '实体', '东西', '世界里的一个对象。玩家、地面、金币，都是「东西」。'],
+  ['Component', '组件', '部件', '它有什么，就会什么。「会动」「会掉」「是方块」都是部件。'],
+  ['System', '系统', '规则', '每一帧自动发生的事。写成人话就是「条件 → 动作」。'],
+  ['Query', '查询', '筛选', '一句话描述你要找哪些东西，引擎自己遍历，你不用写循环。'],
+  ['Resource', '资源', '世界设定', '不属于任何东西的全局值，比如分数、时间、音量。'],
+  ['Schedule', '调度', '顺序', '规则按什么次序跑。默认就按你写的从上到下。'],
+  ['Event', '事件', '消息', '东西之间打招呼。比如吃到金币喊一声「叮」。'],
+  ['Bundle', '打包', '一组部件', '一次给东西装上一串部件，省得写很多行。'],
+  ['Plugin', '插件', '模块', '一整包功能，装上去就有。不装就不占地方。'],
+  ['World', '世界', '场景', '所有东西 + 所有设定的总和。'],
+  ['Commands', '命令', '待办', '「等这一帧忙完再去做」。不用你管时机。'],
+  ['ECS', '架构', '东西 + 部件 + 规则', '不是术语，就是这三样东西的组合方式。'],
+];
+document.getElementById('map-list').innerHTML = MAP.map(([en, cn, ours, why]) => `
+  <div class="maprow">
+    <div class="bevy"><b>${en}</b><br><span style="font-size:11px;color:#98a1b2">${cn}</span></div>
+    <div class="arrow">→</div>
+    <div class="ours">${ours}</div>
+    <div class="why">${why}</div>
+  </div>`).join('');
+
+/* ============ 文件切换 ============ */
+const files = { scene:'场景.世界', rules:'规则.游戏', doc:'概念对照.md' };
+function openFile(key){
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.file === key));
+  document.querySelectorAll('.row.file').forEach(r => r.classList.toggle('on', r.dataset.file === key));
+  document.querySelectorAll('.code, .doc').forEach(el => el.classList.remove('on'));
+  const target = document.getElementById(key === 'doc' ? 'code-doc' : 'code-' + key);
+  target.classList.add('on');
+  document.getElementById('crumb-file').textContent = files[key];
+}
+document.querySelectorAll('[data-file]').forEach(el => {
+  el.addEventListener('click', () => openFile(el.dataset.file));
+});
+
+/* ============ 控制台 ============ */
+const logsEl = document.getElementById('logs');
+const countEl = document.getElementById('log-count');
+let logCount = 0;
+function log(type, msg){
+  const t = new Date();
+  const tm = String(t.getHours()).padStart(2,'0') + ':' + String(t.getMinutes()).padStart(2,'0');
+  const label = { ok:'✓ 完成', info:'i 信息', warn:'! 注意', err:'✕ 错误' }[type] || '·';
+  const div = document.createElement('div');
+  div.className = 'log';
+  div.innerHTML = `<span class="tm">${tm}</span><span class="tp ${type}">${label}</span><span class="msg">${msg}</span>`;
+  logsEl.appendChild(div);
+  logsEl.scrollTop = logsEl.scrollHeight;
+  logCount++;
+  countEl.textContent = logCount;
+}
+document.getElementById('btn-clear').onclick = () => {
+  logsEl.innerHTML = ''; logCount = 0; countEl.textContent = '0';
+};
+
+/* ============ 游戏循环 ============ */
+const W = 960, H = 540;
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const S = canvas.width / W;
+
+const cfg = { speed: 200, gravity: 900, jump: 520 };
+
+const G = {
+  running: false,
+  raf: 0,
+  last: 0,
+  score: 0,
+  keys: {},
+  fps: 0,
+  frames: 0,
+  fpsT: 0,
+  player: { x:100, y:100, w:32, h:32, vx:0, vy:0, ground:false },
+  coin: { x:620, y:320, w:20, h:20, alive:true, spin:0 },
+  toast: null
+};
+
+function resetWorld(quiet){
+  G.player = { x:100, y:100, w:32, h:32, vx:0, vy:0, ground:false };
+  G.coin = { x:620, y:320, w:20, h:20, alive:true, spin:0 };
+  G.score = 0;
+  document.getElementById('score-val').textContent = '0';
+  if(!quiet) log('info', '世界已重置 · 玩家回到 (100, 100)');
+}
+
+function rrect(x, y, w, h, r){
+  r = Math.min(r, w/2, h/2);
+  ctx.beginPath();
+  ctx.moveTo(x+r, y);
+  ctx.arcTo(x+w, y, x+w, y+h, r);
+  ctx.arcTo(x+w, y+h, x, y+h, r);
+  ctx.arcTo(x, y+h, x, y, r);
+  ctx.arcTo(x, y, x+w, y, r);
+  ctx.closePath();
+}
+
+function draw(){
+  // 背景
+  ctx.fillStyle = '#f2f5fb';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // 网格
+  ctx.strokeStyle = 'rgba(140,155,190,.10)';
+  ctx.lineWidth = 1;
+  for(let x = 0; x < W; x += 40){
+    ctx.beginPath(); ctx.moveTo(x*S, 0); ctx.lineTo(x*S, canvas.height); ctx.stroke();
+  }
+  for(let y = 0; y < H; y += 40){
+    ctx.beginPath(); ctx.moveTo(0, y*S); ctx.lineTo(canvas.width, y*S); ctx.stroke();
+  }
+
+  // 地面
+  ctx.fillStyle = '#d7dded';
+  rrect(0*S, 460*S, 960*S, 40*S, 8*S); ctx.fill();
+
+  // 金币
+  if(G.coin.alive){
+    const bob = Math.sin(G.coin.spin * 2) * 4;
+    ctx.save();
+    ctx.shadowColor = 'rgba(240,180,60,.5)';
+    ctx.shadowBlur = 14*S;
+    ctx.fillStyle = '#ffc94d';
+    rrect(G.coin.x*S, (G.coin.y+bob)*S, G.coin.w*S, G.coin.h*S, 6*S); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = 'rgba(255,255,255,.55)';
+    rrect((G.coin.x+5)*S, (G.coin.y+bob+4)*S, 5*S, 5*S, 2*S); ctx.fill();
+  }
+
+  // 玩家
+  const p = G.player;
+  ctx.save();
+  ctx.shadowColor = 'rgba(91,124,250,.35)';
+  ctx.shadowBlur = 16*S;
+  ctx.shadowOffsetY = 4*S;
+  const grad = ctx.createLinearGradient(p.x*S, p.y*S, p.x*S, (p.y+p.h)*S);
+  grad.addColorStop(0, '#7d97ff');
+  grad.addColorStop(1, '#5b7cfa');
+  ctx.fillStyle = grad;
+  rrect(p.x*S, p.y*S, p.w*S, p.h*S, 8*S); ctx.fill();
+  ctx.restore();
+
+  // 眼睛
+  ctx.fillStyle = 'rgba(255,255,255,.95)';
+  rrect((p.x+8)*S, (p.y+9)*S, 6*S, 7*S, 2.5*S); ctx.fill();
+  rrect((p.x+18)*S, (p.y+9)*S, 6*S, 7*S, 2.5*S); ctx.fill();
+  ctx.fillStyle = '#3a4a7a';
+  const eyeShift = p.vx > 0 ? 1.5 : p.vx < 0 ? -1.5 : 0;
+  ctx.beginPath();
+  ctx.arc((p.x+11+eyeShift)*S, (p.y+12.5)*S, 2*S, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath();
+  ctx.arc((p.x+21+eyeShift)*S, (p.y+12.5)*S, 2*S, 0, Math.PI*2); ctx.fill();
+
+  // 分数
+  ctx.fillStyle = '#5d6678';
+  ctx.font = `600 ${20*S}px -apple-system, "PingFang SC", sans-serif`;
+  ctx.fillText(String(G.score), 24*S, 38*S);
+
+  // 提示气泡
+  if(G.toast && G.toast.life > 0){
+    const a = Math.min(1, G.toast.life * 2);
+    ctx.globalAlpha = a;
+    const tw = ctx.measureText(G.toast.text).width;
+    ctx.fillStyle = '#2fa36b';
+    rrect(G.toast.x*S - 6*S, (G.toast.y - G.toast.rise)*S - 26*S, tw + 22*S, 24*S, 8*S);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = `600 ${13*S}px -apple-system, "PingFang SC", sans-serif`;
+    ctx.fillText(G.toast.text, (G.toast.x)*S + 5*S, (G.toast.y - G.toast.rise)*S - 9*S);
+    ctx.globalAlpha = 1;
+  }
+}
+
+function hit(a, b){
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function step(dt){
+  const p = G.player;
+  const k = G.keys;
+
+  // 规则「左右移动」
+  if(k['a'] || k['arrowleft']) p.vx = -cfg.speed;
+  else if(k['d'] || k['arrowright']) p.vx = cfg.speed;
+  else p.vx = 0;
+
+  // 规则「跳跃」
+  if((k[' '] || k['w'] || k['arrowup']) && p.ground){
+    p.vy = -cfg.jump;
+    p.ground = false;
+  }
+
+  // 部件「会掉」
+  p.vy += cfg.gravity * dt;
+
+  p.x += p.vx * dt;
+  p.y += p.vy * dt;
+
+  // 边界
+  if(p.x < 0) p.x = 0;
+  if(p.x > W - p.w) p.x = W - p.w;
+
+  // 地面
+  const groundTop = 460;
+  p.ground = false;
+  if(p.y + p.h >= groundTop && p.y + p.h <= groundTop + 60 && p.vy >= 0){
+    p.y = groundTop - p.h;
+    p.vy = 0;
+    p.ground = true;
+  }
+
+  // 规则「吃金币」
+  if(G.coin.alive && hit(p, G.coin)){
+    G.coin.alive = false;
+    G.score++;
+    document.getElementById('score-val').textContent = G.score;
+    log('ok', '吃金币 · 分数 +1 → 现在 ' + G.score);
+    G.toast = { text: '叮！+1', x: G.coin.x + 10, y: G.coin.y, life: 1, rise: 0 };
+  }
+  if(G.toast && G.toast.life > 0){
+    G.toast.life -= dt;
+    G.toast.rise += dt * 26;
+  }
+
+  // 规则「会转」
+  G.coin.spin += dt;
+
+  // 规则「掉出世界」
+  if(p.y > H){
+    p.x = 100; p.y = 100; p.vy = 0;
+    log('warn', '玩家掉出世界，已送回 (100, 100)');
+  }
+}
+
+function loop(now){
+  if(!G.running) return;
+  const dt = Math.min(0.033, (now - G.last) / 1000 || 0);
+  G.last = now;
+
+  step(dt);
+  draw();
+
+  G.frames++;
+  G.fpsT += dt;
+  if(G.fpsT >= 0.5){
+    G.fps = Math.round(G.frames / G.fpsT);
+    document.getElementById('fps-val').textContent = G.fps;
+    G.frames = 0; G.fpsT = 0;
+  }
+
+  G.raf = requestAnimationFrame(loop);
+}
+
+/* ============ 运行 / 停止 ============ */
+const btnRun = document.getElementById('btn-run');
+const btnLabel = document.getElementById('btn-run-label');
+const preview = document.getElementById('preview');
+const sbState = document.getElementById('sb-state');
+
+function start(){
+  if(G.running) return;
+  resetWorld(true);
+  G.running = true;
+  G.last = performance.now();
+  preview.classList.add('on');
+  btnRun.classList.add('stop');
+  btnLabel.textContent = '停止';
+  sbState.innerHTML = '<span class="live">● 运行中</span>';
+  log('info', '引擎启动 · 加载场景「我的第一个游戏」');
+  log('info', '找到 4 个东西：玩家、地面、金币、分数');
+  log('info', '注册 4 条规则：左右移动、跳跃、吃金币、掉出世界');
+  log('ok', '运行中 · A / D 移动，空格跳跃');
+  G.raf = requestAnimationFrame(loop);
+}
+
+function stop(){
+  if(!G.running) return;
+  G.running = false;
+  cancelAnimationFrame(G.raf);
+  preview.classList.remove('on');
+  btnRun.classList.remove('stop');
+  btnLabel.textContent = '运行';
+  sbState.textContent = '就绪';
+  log('warn', '已停止运行 · 世界冻结');
+}
+
+btnRun.onclick = () => G.running ? stop() : start();
+document.getElementById('btn-preview-stop').onclick = stop;
+
+/* ============ 键盘 ============ */
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  G.keys[k] = true;
+  if(G.running && [' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
+  if(k === 'r' && G.running){ resetWorld(); G.coin.alive = true; }
+});
+window.addEventListener('keyup', e => { G.keys[e.key.toLowerCase()] = false; });
+window.addEventListener('blur', () => { G.keys = {}; });
+
+/* ============ 检查器 ============ */
+const sSpeed = document.getElementById('s-speed');
+const sGrav = document.getElementById('s-grav');
+sSpeed.oninput = () => { cfg.speed = +sSpeed.value; document.getElementById('v-speed').textContent = sSpeed.value; };
+sGrav.oninput = () => { cfg.gravity = +sGrav.value; document.getElementById('v-grav').textContent = sGrav.value; };
+
+/* ============ 启动日志 ============ */
+draw();
+log('info', '人话引擎 0.1 已就绪 · 基于 Bevy');
+log('ok', '场景「我的第一个游戏」加载完成，点右上角「运行」试试');
+</script>
+</body>
+</html>

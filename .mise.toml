@@ -1,0 +1,50 @@
+[tools]
+rust = "stable"
+
+[env]
+RUST_BACKTRACE = "1"
+
+# ---------------------------------------------------------------
+# mise run <任务>
+# 任务是给人记的，不是给 CI 记的 —— 名字用动词，不用缩写
+# ---------------------------------------------------------------
+
+[tasks.dev]
+description = "跑游戏（默认 first-game）"
+run = "cargo run -p ${1:-first-game}"
+
+[tasks.game]
+description = "跑指定游戏：mise run game -- 名字"
+run = "cargo run -p $1"
+
+[tasks.check]
+description = "只检查能不能编译，不出二进制（快）"
+run = "cargo check --workspace"
+
+[tasks.build]
+description = "发布构建"
+run = "cargo build --release -p first-game"
+
+[tasks.editor]
+description = "打开编辑器（像 VSCode，18px 圆角）"
+run = "cargo run -p kiwi-cli -- editor"
+
+[tasks.kiwi]
+description = "Kiwi 命令行本身"
+run = "cargo run -p kiwi-cli --"
+
+[tasks.watch]
+description = "改文件就重新编译并跑起来（Go 写的小哨兵）"
+run = "cd tools/kiwiwatch && go run . --root ../.. -- cargo run -p first-game"
+
+[tasks.fmt]
+description = "格式化"
+run = "cargo fmt --all"
+
+[tasks.lint]
+description = "刮一刮毛病"
+run = "cargo clippy --workspace -- -D warnings"
+
+[tasks.doctor]
+description = "体检"
+run = "cargo run -p kiwi-cli -- doctor"

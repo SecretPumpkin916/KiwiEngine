@@ -1,0 +1,9 @@
+[package]
+name = "kiwi-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Kiwi 引擎本体：把 Bevy 的概念翻译成人话"
+
+[dependencies]
+bevy.workspace = true

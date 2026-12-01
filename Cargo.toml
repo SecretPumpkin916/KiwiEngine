@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kiwi-core",
+    "crates/kiwi-cli",
+    "games/first-game",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+# 只开 2D 游戏真正需要的那几块，别把整个 Bevy 拖进来
+bevy = { version = "0.20", default-features = false, features = [
+    "bevy_asset",
+    "bevy_core_pipeline",
+    "bevy_log",
+    "bevy_render",
+    "bevy_sprite",
+    "bevy_sprite_render",
+    "bevy_text",
+    "bevy_window",
+    "bevy_winit",
+    "default_font",
+    "multi_threaded",
+] }
+
+# 开发时自己的代码别优化，依赖狠狠优化 —— 否则跑起来卡成幻灯片
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

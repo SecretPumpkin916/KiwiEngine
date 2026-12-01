@@ -1,0 +1,7 @@
+/target
+**/target
+.DS_Store
+*.log
+
+# Go 哨兵的编译产物
+/tools/kiwiwatch/kiwiwatch
