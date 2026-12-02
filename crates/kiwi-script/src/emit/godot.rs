@@ -39,6 +39,11 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         "const BACKGROUND := Color(\"{}\")",
         game.scene.background.trim_start_matches('#')
     );
+    let _ = writeln!(
+        main,
+        "const THREE_D := {}",
+        if three_d { "true" } else { "false" }
+    );
     let _ = writeln!(main);
     let _ = writeln!(main, "var ents: Array = []");
     let _ = writeln!(main, "var clock := 0.0");
@@ -82,6 +87,7 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     // ---- lifecycle ----
     let _ = writeln!(main, "func _ready() -> void:");
     let _ = writeln!(main, "\tents = build_things()");
+    let _ = writeln!(main, "\tbuild_sounds()");
     if three_d {
         let _ = writeln!(main, "\tbuild_meshes()");
     }
@@ -175,6 +181,12 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     let _ = writeln!(main);
     let _ = writeln!(main, "func add_score(n) -> void:");
     let _ = writeln!(main, "\tscore += int(n)");
+    let _ = writeln!(main, "\tvar p = find(\"Player\")");
+    let _ = writeln!(main, "\tif p != null and not p.is_empty():");
+    let _ = writeln!(
+        main,
+        "\t\t_play(\"bite\", p[\"x\"] + p.get(\"w\", 0.0) / 2.0, p[\"y\"] + p.get(\"h\", 0.0) / 2.0, p.get(\"z\", 0.0), 1.0, 0.0, 1.0)"
+    );
 
     let _ = writeln!(main);
     let _ = writeln!(main, "func vanish(who) -> void:");
@@ -185,127 +197,38 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     let _ = writeln!(main, "func jump(who, v) -> void:");
     let _ = writeln!(main, "\tif who != null and not who.is_empty():");
     let _ = writeln!(main, "\t\twho[\"vy\"] = -v");
+    let _ = writeln!(main, "\t\tif who.get(\"part\", \"\") == \"Player\":");
+    let _ = writeln!(
+        main,
+        "\t\t\t_play(\"jump\", who[\"x\"] + who.get(\"w\", 0.0) / 2.0, who[\"y\"] + who.get(\"h\", 0.0), who.get(\"z\", 0.0), 1.0, 0.0, 1.0 - min(abs(v) / GAME_SPEED_OF_SOUND, 0.12))"
+    );
 
-    // ---- physics + rules ----
+    // ---- sound ----
     let _ = writeln!(main);
-    let _ = writeln!(main, "# Do boxes overlap on every axis that has a width?");
-    let _ = writeln!(main, "func _overlap(a: Dictionary, b: Dictionary) -> bool:");
-    let _ = writeln!(main, "\tvar dx = abs((a[\"x\"] + a.get(\"w\", 0.0) / 2.0) - (b[\"x\"] + b.get(\"w\", 0.0) / 2.0))");
-    let _ = writeln!(main, "\tvar dy = abs((a[\"y\"] + a.get(\"h\", 0.0) / 2.0) - (b[\"y\"] + b.get(\"h\", 0.0) / 2.0))");
-    let _ = writeln!(
-        main,
-        "\tvar sx = a.get(\"w\", 0.0) / 2.0 + b.get(\"w\", 0.0) / 2.0"
-    );
-    let _ = writeln!(
-        main,
-        "\tvar sy = a.get(\"h\", 0.0) / 2.0 + b.get(\"h\", 0.0) / 2.0"
-    );
-    let _ = writeln!(main, "\tif dx >= sx - 0.01 or dy >= sy - 0.01:");
-    let _ = writeln!(main, "\t\treturn false");
-    let _ = writeln!(
-        main,
-        "\tvar sz = a.get(\"d\", 0.0) / 2.0 + b.get(\"d\", 0.0) / 2.0"
-    );
-    let _ = writeln!(
-        main,
-        "\tif sz > 0.0 and abs(a.get(\"z\", 0.0) - b.get(\"z\", 0.0)) >= sz - 0.01:"
-    );
-    let _ = writeln!(main, "\t\treturn false");
-    let _ = writeln!(main, "\treturn true");
+    let _ = writeln!(main, "{}", SOUND);
     let _ = writeln!(main);
-    let _ = writeln!(main, "# Solid things stop you sideways. Coins do not.");
-    let _ = writeln!(main, "func _blocked(e: Dictionary, list: Array) -> bool:");
-    let _ = writeln!(main, "\tfor w in list:");
-    let _ = writeln!(main, "\t\tif w == e or not w[\"alive\"]:");
-    let _ = writeln!(main, "\t\t\tcontinue");
-    let _ = writeln!(
-        main,
-        "\t\tif not (w.get(\"ground\", false) or w.get(\"solid\", false)):"
-    );
-    let _ = writeln!(main, "\t\t\tcontinue");
-    let _ = writeln!(main, "\t\tif _overlap(e, w):");
-    let _ = writeln!(main, "\t\t\treturn true");
-    let _ = writeln!(main, "\treturn false");
+
+    // ---- physics ----
+    let _ = writeln!(main, "{}", physics(game));
     let _ = writeln!(main);
+
+    // ---- the frame ----
     let _ = writeln!(main, "func _process(delta: float) -> void:");
     let _ = writeln!(main, "\tclock += delta");
-    let _ = writeln!(main, "\tfor e in ents:");
-    let _ = writeln!(main, "\t\tif not e[\"alive\"]:");
-    let _ = writeln!(main, "\t\t\tcontinue");
-    let _ = writeln!(main, "\t\te[\"vx\"] = e.get(\"speed\", 0.0)");
-    let _ = writeln!(main, "\t\tvar g = e.get(\"fall\", 0.0)");
-    let _ = writeln!(main, "\t\tif g > 0.0:");
-    let _ = writeln!(main, "\t\t\te[\"vy\"] = e[\"vy\"] + g * delta");
-    // x and z move and are checked *before* y falls, so a box that has just
-    // sunk a millimetre into the floor is not mistaken for one inside a wall.
-    let _ = writeln!(main, "\t\tvar px = e[\"x\"]");
-    let _ = writeln!(main, "\t\te[\"x\"] = px + e[\"vx\"] * delta");
-    let _ = writeln!(main, "\t\tif _blocked(e, ents):");
-    let _ = writeln!(main, "\t\t\te[\"x\"] = px");
-    let _ = writeln!(main, "\t\t\te[\"vx\"] = 0.0");
-    if three_d {
-        let _ = writeln!(main, "\t\tvar pz = e[\"z\"]");
-        let _ = writeln!(main, "\t\te[\"z\"] = pz + e.get(\"zspeed\", 0.0) * delta");
-        let _ = writeln!(main, "\t\tif _blocked(e, ents):");
-        let _ = writeln!(main, "\t\t\te[\"z\"] = pz");
-        let _ = writeln!(main, "\t\t\te[\"zspeed\"] = 0.0");
-    }
-    let _ = writeln!(main, "\t\te[\"y\"] = e[\"y\"] + e[\"vy\"] * delta");
-    if three_d {
-        let _ = writeln!(main, "\t\tif abs(e[\"z\"]) > {:.1}:", game.depth() * 0.5);
-        let _ = writeln!(
-            main,
-            "\t\t\te[\"z\"] = sign(e[\"z\"]) * {:.1}",
-            game.depth() * 0.5
-        );
-        let _ = writeln!(main, "\t\t\te[\"zspeed\"] = 0.0");
-    }
-    let _ = writeln!(main, "\t\tif e.get(\"spins\", false):");
     let _ = writeln!(
         main,
-        "\t\t\te[\"angle\"] = e.get(\"angle\", 0.0) + 1.8 * delta"
+        "\t# Sub-steps. A 30 fps frame at 3000 px/s moves 100 px, and 100 px is"
     );
-    let _ = writeln!(main, "\t\te[\"on_ground\"] = false");
-    let _ = writeln!(main);
-    let _ = writeln!(main, "\tfor m in ents:");
     let _ = writeln!(
         main,
-        "\t\tif not m[\"alive\"] or m.get(\"fall\", 0.0) <= 0.0:"
+        "\t# taller than this level's floor. Nothing outside the solver may skip this."
     );
-    let _ = writeln!(main, "\t\t\tcontinue");
-    let _ = writeln!(main, "\t\tfor s in ents:");
-    let _ = writeln!(main, "\t\t\tif s == m or not s[\"alive\"]:");
-    let _ = writeln!(main, "\t\t\t\tcontinue");
-    let _ = writeln!(
-        main,
-        "\t\t\tif not (s.get(\"ground\", false) or s.get(\"solid\", false) or s.get(\"fall\", 0.0) > 0.0):"
-    );
-    let _ = writeln!(main, "\t\t\t\tcontinue");
-    let _ = writeln!(main, "\t\t\tif s.get(\"edible\", false):");
-    let _ = writeln!(main, "\t\t\t\tcontinue");
-    let _ = writeln!(main, "\t\t\tvar mw = m.get(\"w\", 0.0)");
-    let _ = writeln!(
-        main,
-        "\t\t\tif m[\"x\"] + mw <= s[\"x\"] or m[\"x\"] >= s[\"x\"] + s.get(\"w\", 0.0):"
-    );
-    let _ = writeln!(main, "\t\t\t\tcontinue");
-    if three_d {
-        let _ = writeln!(
-            main,
-            "\t\t\tvar reach = (m.get(\"d\", 0.0) + s.get(\"d\", 0.0)) / 2.0"
-        );
-        let _ = writeln!(
-            main,
-            "\t\t\tif abs(m.get(\"z\", 0.0) - s.get(\"z\", 0.0)) > reach:"
-        );
-        let _ = writeln!(main, "\t\t\t\tcontinue");
-    }
-    let _ = writeln!(main, "\t\t\tvar mh = m.get(\"h\", 0.0)");
-    let _ = writeln!(main, "\t\t\tvar m_bottom = m[\"y\"] + mh");
-    let _ = writeln!(main, "\t\t\tif m[\"vy\"] >= 0.0 and m_bottom <= s[\"y\"] + 0.5 and m_bottom > s[\"y\"] - max(30.0, mh):");
-    let _ = writeln!(main, "\t\t\t\tm[\"y\"] = s[\"y\"] - mh");
-    let _ = writeln!(main, "\t\t\t\tm[\"vy\"] = 0.0");
-    let _ = writeln!(main, "\t\t\t\tm[\"on_ground\"] = true");
+    let _ = writeln!(main, "\tacc += min(delta, 0.1)");
+    let _ = writeln!(main, "\tvar guard := 0");
+    let _ = writeln!(main, "\twhile acc >= STEP and guard < 96:");
+    let _ = writeln!(main, "\t\t_step(STEP)");
+    let _ = writeln!(main, "\t\tacc -= STEP");
+    let _ = writeln!(main, "\t\tguard += 1");
     let _ = writeln!(main);
     let _ = writeln!(main, "\tfor t in range(toasts.size() - 1, -1, -1):");
     let _ = writeln!(main, "\t\ttoasts[t][\"life\"] -= delta");
@@ -333,6 +256,7 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         }
     }
     let _ = writeln!(main, "\tjust = {{}}");
+    let _ = writeln!(main, "\t_debug_frame(delta)");
     if three_d {
         let _ = writeln!(main, "\tsync_meshes(delta)");
     } else {
@@ -428,6 +352,28 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     for rule in &game.rules {
         crate::emit::codegen::function(&rule.name, rule, crate::emit::Flavor::Gd, &mut main);
     }
+
+    let _ = writeln!(main);
+    let _ = writeln!(main, "# ---- a seam for tooling ----");
+    let _ = writeln!(main, "#");
+    let _ = writeln!(
+        main,
+        "# Called at the end of every frame, and empty. A headless test"
+    );
+    let _ = writeln!(
+        main,
+        "# replaces the body to look at the world after a second of play: whether"
+    );
+    let _ = writeln!(
+        main,
+        "# a crate slides when you walk into it is otherwise a claim with no"
+    );
+    let _ = writeln!(
+        main,
+        "# evidence, because there is nothing to screenshot in a headless run."
+    );
+    let _ = writeln!(main, "func _debug_frame(delta: float) -> void:");
+    let _ = writeln!(main, "\tpass");
 
     vec![
         Artifact::new("dist/godot/project.godot", project_file(&game.scene.name)),
@@ -541,3 +487,357 @@ text = "0"
 }
 
 const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="14" fill="#17A34A"/></svg>"##;
+
+/// Sound, as generated GDScript.
+///
+/// No `.wav` files, for the same reason as everywhere else in this engine: a
+/// sound is arithmetic, and arithmetic travels better than assets. Each one is
+/// baked twice — bright, and through a 12 dB/oct low-pass — so a wall can
+/// crossfade between them the way `kiwi-core` does.
+const SOUND: &str = r##"# ---- sound ----
+#
+# A sound is generated into a PackedByteArray at startup, exactly as kiwi-core
+# does it. Each one exists twice: bright, and through a 12 dB/oct low-pass, so
+# occlusion is a crossfade rather than a volume knob that happens to be turned
+# down. Godot's mixer has filters; the browser's does too; the only place all
+# of them agree on is the sample.
+var sounds := {}
+
+func _synth(f0: float, f1: float, ms: int, decay: float, level: float) -> PackedFloat32Array:
+	var rate := 22050
+	var n := int(ms * rate / 1000.0)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var phase := 0.0
+	for i in n:
+		var t := float(i) / float(n)
+		phase += TAU * (f0 + (f1 - f0) * t) / float(rate)
+		# A little second harmonic reads as an impact rather than a beep. 1.35
+		# is the peak of sin + 0.35 sin(2x): dividing by it keeps the buffer
+		# inside [-1, 1], so the stream never clips.
+		out[i] = (sin(phase) + 0.35 * sin(phase * 2.0)) / 1.35 * pow(1.0 - t, decay) * level
+	return out
+
+func _dull(samples: PackedFloat32Array, cutoff: float) -> PackedFloat32Array:
+	# Two one-pole passes. One is a 6 dB/oct slope, which is too gentle to hear
+	# as "behind a wall": a 4 kHz tone would only drop a fifth.
+	var rate := 22050.0
+	var k := 1.0 - exp(-TAU * cutoff / rate)
+	var out: PackedFloat32Array = samples.duplicate()
+	for p in range(2):
+		var y := 0.0
+		for i in out.size():
+			y += k * (out[i] - y)
+			out[i] = y
+	return out
+
+func _wav(samples: PackedFloat32Array) -> AudioStreamWAV:
+	var data := PackedByteArray()
+	data.resize(samples.size() * 2)
+	for i in samples.size():
+		data.encode_s16(i * 2, int(clamp(samples[i], -1.0, 1.0) * 32767.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = 22050
+	stream.stereo = false
+	stream.data = data
+	return stream
+
+func build_sounds() -> void:
+	var jump := _synth(420.0, 660.0, 120, 1.6, 0.32)
+	var land := _synth(150.0, 90.0, 140, 2.4, 0.34)
+	var bite := _synth(880.0, 880.0, 60, 2.0, 0.22)
+	sounds["jump"] = [_wav(jump), _wav(_dull(jump, 700.0))]
+	sounds["land"] = [_wav(land), _wav(_dull(land, 700.0))]
+	sounds["bite"] = [_wav(bite), _wav(_dull(bite, 700.0))]
+
+# `dull` is how much of the sound should arrive through a wall, 0..1: the two
+# buffers are played at (1 - dull) and dull, which sums back to one sound.
+func _play(kind: String, x: float, y: float, z: float, gain: float, dull: float, pitch: float) -> void:
+	if gain <= 0.004 or not sounds.has(kind):
+		return
+	var pair = sounds[kind]
+	for i in range(2):
+		var level: float = gain * (1.0 - dull) if i == 0 else gain * dull
+		if level <= 0.004:
+			continue
+		var p = AudioStreamPlayer3D.new() if THREE_D else AudioStreamPlayer2D.new()
+		p.stream = pair[i]
+		p.volume_db = linear_to_db(level)
+		p.pitch_scale = pitch
+		p.finished.connect(p.queue_free)
+		add_child(p)
+		if THREE_D:
+			p.position = Vector3(x - W / 2.0, H / 2.0 - y, z)
+		else:
+			p.position = Vector2(x - W / 2.0, H / 2.0 - y)
+		p.play()
+
+# What the ear hears of another thing's noise. The ear is the camera, and the
+# camera is on the player, so walking behind a wall changes what you hear.
+func _hear(e) -> Vector2:
+	if player == null or player.is_empty() or e == player:
+		return Vector2(1.0, 0.0)
+	var ear := Vector3(
+		player["x"] + player.get("w", 0.0) / 2.0,
+		player["y"] + player.get("h", 0.0) / 2.0,
+		player.get("z", 0.0))
+	var src := Vector3(
+		e["x"] + e.get("w", 0.0) / 2.0,
+		e["y"] + e.get("h", 0.0) / 2.0,
+		e.get("z", 0.0))
+	var air := _acoustics(ear, src)
+	var gain: float = air.x / (1.0 + pow(ear.distance_to(src) / REF_DIST, 2.0))
+	return Vector2(gain, air.y)
+"##;
+
+/// Physics, as generated GDScript: the same solver as `kiwi-core`, in sub-steps,
+/// with momentum passed between boxes.
+fn physics(game: &Game) -> String {
+    let mut out = String::from(PHYSICS);
+    out = out.replace("__HALF_DEPTH__", &format!("{:.1}", game.depth() * 0.5));
+    if game.is_3d() {
+        out = out.replace(
+            "__Z_MOVE__",
+            "\t\t_shift(e, \"z\", e.get(\"zspeed\", 0.0) * dt)",
+        );
+        out = out.replace(
+            "__Z_CLAMP__",
+            "\t\tif abs(e[\"z\"]) > HALF_DEPTH:\n\t\t\te[\"z\"] = sign(e[\"z\"]) * HALF_DEPTH\n\t\t\te[\"zspeed\"] = 0.0",
+        );
+        out = out.replace(
+            "__Z_REACH__",
+            "\t\t\t\tif abs(m.get(\"z\", 0.0) - s.get(\"z\", 0.0)) > (m.get(\"d\", 0.0) + s.get(\"d\", 0.0)) / 2.0:\n\t\t\t\t\tcontinue",
+        );
+    } else {
+        out = out.replace("__Z_MOVE__", "");
+        out = out.replace("__Z_CLAMP__", "");
+        out = out.replace("__Z_REACH__", "");
+    }
+    out
+}
+
+const PHYSICS: &str = r##"# ---- physics ----
+#
+# The same model as kiwi-core and the browser: integrate, then resolve overlaps
+# by position, four passes, in sub-steps no longer than 1/240 s. Godot's own
+# physics is not used, because the same game has to play the same in five
+# targets and only arithmetic all five can share is worth having.
+#
+# The one thing this target does that the old one did not: mass. A pushed crate
+# moves because it is lighter than you, and keeps sliding because it has speed
+# of its own; a wall does not, because its inverse mass is zero.
+const STEP := 1.0 / 240.0
+const MAX_FALL := 1400.0
+const ITERATIONS := 4
+const SLIDE := 1400.0
+const CONTACT_EPS := 0.1
+const HALF_DEPTH := __HALF_DEPTH__
+const REF_DIST := 260.0
+const GAME_SPEED_OF_SOUND := 2400.0
+
+var acc := 0.0
+
+# Do boxes overlap on every axis that has a width?
+func _overlap(a: Dictionary, b: Dictionary) -> bool:
+	var dx = abs((a["x"] + a.get("w", 0.0) / 2.0) - (b["x"] + b.get("w", 0.0) / 2.0))
+	var dy = abs((a["y"] + a.get("h", 0.0) / 2.0) - (b["y"] + b.get("h", 0.0) / 2.0))
+	var sx = a.get("w", 0.0) / 2.0 + b.get("w", 0.0) / 2.0
+	var sy = a.get("h", 0.0) / 2.0 + b.get("h", 0.0) / 2.0
+	# CONTACT_EPS, not 0.01: gravity is integrated before contacts are solved, so
+	# a crate resting on the floor is always a few hundredths of a pixel inside
+	# it. Counting that as an overlap makes the floor "block" the crate sideways.
+	if dx >= sx - CONTACT_EPS or dy >= sy - CONTACT_EPS:
+		return false
+	var sz = a.get("d", 0.0) / 2.0 + b.get("d", 0.0) / 2.0
+	if sz > 0.0 and abs(a.get("z", 0.0) - b.get("z", 0.0)) >= sz - CONTACT_EPS:
+		return false
+	return true
+
+# Coins are not obstacles; everything that falls or is marked solid is.
+func _solid(e) -> bool:
+	if e.get("edible", false):
+		return false
+	return e.get("ground", false) or e.get("solid", false) or e.get("fall", 0.0) > 0.0
+
+# Inverse mass: ground 0, player 100, crate 20, and `mass:` overrides all three.
+# Zero never moves, which is the whole trick.
+func _invmass(e) -> float:
+	if not e["alive"] or not _solid(e) or e.get("fall", 0.0) <= 0.0:
+		return 0.0
+	var m = e.get("mass", 0.0)
+	if m <= 0.0:
+		m = 100.0 if e.get("part", "") == "Player" else 20.0
+	return 1.0 / m
+
+# How far two boxes are inside each other on one axis, in px.
+func _penetration(e, w, axis: String) -> float:
+	if axis == "x":
+		return min(e["x"] + e.get("w", 0.0), w["x"] + w.get("w", 0.0)) - max(e["x"], w["x"])
+	var ed = e.get("d", 0.0) / 2.0
+	var wd = w.get("d", 0.0) / 2.0
+	return min(e["z"] + ed, w["z"] + wd) - max(e["z"] - ed, w["z"] - wd)
+
+# Move one box along one axis, pushing whatever light thing is in the way and
+# giving up the part the pushed thing could not take. Returns false when
+# something immovable stopped it (a wall, the floor, a pile too deep to argue
+# with).
+func _shift(e, axis: String, dx: float, depth := 0, skip = null) -> bool:
+	# `skip` is whoever did the pushing. Without it the pushed box pushes back
+	# and the two boxes cancel out — the classic mutual-push bug, which looks
+	# exactly like a wall and is not one.
+	if skip == null:
+		skip = e
+	if abs(dx) < 1e-9:
+		return true
+	var key = "vx" if axis == "x" else "zspeed"
+	e[axis] += dx
+	for w in ents:
+		if w == e or w == skip or not w["alive"] or not _solid(w):
+			continue
+		if not _overlap(e, w):
+			continue
+		var push := _penetration(e, w, axis)
+		# A few hundredths of a pixel is a resting contact, not a collision. A
+		# crate sits 0.02 px inside the floor because gravity is integrated
+		# before the contact pass, and a crate must not be told it is blocked by
+		# the floor it is standing on the moment something shoves it sideways.
+		if push <= CONTACT_EPS:
+			continue
+		if _invmass(w) <= 0.0 or depth >= 3:
+			e[axis] -= dx
+			e[key] = 0.0
+			return false
+		var share: float = _invmass(w) / (_invmass(w) + _invmass(e))
+		if not _shift(w, axis, sign(dx) * push * share, depth + 1, skip):
+			e[axis] -= dx
+			e[key] = 0.0
+			return false
+		e[axis] -= sign(dx) * push * (1.0 - share)
+		# Momentum: the crate leaves with as much of the pusher's speed as its
+		# mass allows, and keeps sliding after the player lets go.
+		w[key] = max(w.get(key, 0.0), e.get(key, 0.0) * share)
+	return true
+
+func _step(dt: float) -> void:
+	for e in ents:
+		if not e["alive"]:
+			continue
+		var drive = e.get("speed", 0.0)
+		if drive != 0.0:
+			e["vx"] = drive
+		else:
+			# A crate that was pushed slides, and stops. Without this it would
+			# either slide forever or stop the instant it was let go.
+			e["vx"] = move_toward(e.get("vx", 0.0), 0.0, SLIDE * dt)
+		var g = e.get("fall", 0.0)
+		if g > 0.0:
+			e["vy"] = min(e["vy"] + g * dt, MAX_FALL)
+		# x and z move before y falls, so a box that has just sunk a millimetre
+		# into the floor is not mistaken for one inside a wall.
+		_shift(e, "x", e["vx"] * dt)
+__Z_MOVE__
+		e["y"] = e["y"] + e["vy"] * dt
+__Z_CLAMP__
+		if e.get("spins", false):
+			e["angle"] = e.get("angle", 0.0) + 1.8 * dt
+		e["_was_ground"] = e.get("on_ground", false)
+		# The fall speed is gone by the time the contact pass zeroes `vy`, and
+		# the volume of a landing is that speed. Remember it before it is spent.
+		e["_impact"] = abs(e.get("vy", 0.0))
+		e["on_ground"] = false
+	for i in range(ITERATIONS):
+		for m in ents:
+			if not m["alive"] or m.get("fall", 0.0) <= 0.0:
+				continue
+			for s in ents:
+				if s == m or not s["alive"] or not _solid(s):
+					continue
+				if m["x"] + m.get("w", 0.0) <= s["x"] or m["x"] >= s["x"] + s.get("w", 0.0):
+					continue
+__Z_REACH__
+				var mh = m.get("h", 0.0)
+				var m_bottom = m["y"] + mh
+				if m["vy"] >= 0.0 and m_bottom <= s["y"] + 0.5 and m_bottom > s["y"] - max(30.0, mh):
+					m["y"] = s["y"] - mh
+					m["vy"] = 0.0
+					m["on_ground"] = true
+	_hear_landings()
+
+# Every box that found a floor this step makes a noise, and how much of it
+# reaches you depends on where you are standing.
+func _hear_landings() -> void:
+	for e in ents:
+		if not e["alive"]:
+			continue
+		if not e.get("on_ground", false) or e.get("_was_ground", false):
+			continue
+		var impact: float = clamp(e.get("_impact", 0.0) / 900.0, 0.25, 1.0)
+		var pitch: float = 1.0 + e.get("_impact", 0.0) / GAME_SPEED_OF_SOUND
+		var heard := _hear(e)
+		_play("land",
+			e["x"] + e.get("w", 0.0) / 2.0,
+			e["y"] + e.get("h", 0.0),
+			e.get("z", 0.0),
+			heard.x * impact, heard.y, pitch)
+
+# ---- acoustics ----
+#
+# The same model as kiwi-core's `acoustics` module and the browser's, term for
+# term: how much of the straight path is solid, and how cheaply the sound can go
+# round what is in the way. Returns (through, dull).
+const WALL_THICKNESS := 48.0
+const BEND := 220.0
+
+func _acoustics(from: Vector3, to: Vector3) -> Vector2:
+	var length := from.distance_to(to)
+	if length < 0.001:
+		return Vector2(1.0, 0.0)
+	var solid := 0.0
+	var detour := 1e20
+	for e in ents:
+		if not e["alive"] or not _solid(e) or not (e.get("w", 0.0) > 0.0):
+			continue
+		var c := Vector3(e["x"] + e.get("w", 0.0) / 2.0, e["y"] + e.get("h", 0.0) / 2.0, e.get("z", 0.0))
+		var h := Vector3(e.get("w", 0.0) / 2.0, e.get("h", 0.0) / 2.0, e.get("d", 0.0) / 2.0)
+		var span := _crossing(from, to, c, h)
+		if span.size() == 0:
+			continue
+		var inside: float = (span[1] - span[0]) * length
+		solid = 1.0 - (1.0 - solid) * (1.0 - inside / (inside + WALL_THICKNESS))
+		for k in range(8):
+			var corner := c + Vector3(
+				h.x if (k & 1) else -h.x,
+				h.y if (k & 2) else -h.y,
+				h.z if (k & 4) else -h.z)
+			detour = min(detour, from.distance_to(corner) + corner.distance_to(to) - length)
+	if solid <= 0.0001:
+		return Vector2(1.0, 0.0)
+	var bend: float = 1.0 / (1.0 + pow(max(detour, 0.0) / BEND, 2.0))
+	return Vector2(
+		clamp((1.0 - solid) + solid * bend, 0.0, 1.0),
+		clamp(solid * (1.0 - 0.55 * bend), 0.0, 1.0))
+
+# The span of the segment a→b inside the box (centre c, half-size h): slab
+# method, the same test the solver's AABB uses. Empty means it missed.
+func _crossing(a: Vector3, b: Vector3, c: Vector3, h: Vector3) -> Array:
+	var t0 := 0.0
+	var t1 := 1.0
+	for k in range(3):
+		var dir = b[k] - a[k]
+		if abs(dir) < 1e-6:
+			if a[k] < c[k] - h[k] or a[k] > c[k] + h[k]:
+				return []
+			continue
+		var ta = (c[k] - h[k] - a[k]) / dir
+		var tb = (c[k] + h[k] - a[k]) / dir
+		if ta > tb:
+			var tmp = ta
+			ta = tb
+			tb = tmp
+		t0 = max(t0, ta)
+		t1 = min(t1, tb)
+		if t0 > t1:
+			return []
+	return [t0, t1]
+"##;

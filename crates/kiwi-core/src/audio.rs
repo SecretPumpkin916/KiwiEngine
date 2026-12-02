@@ -18,14 +18,26 @@
 //!   sweep upward; a coin is two bright tones a fifth apart. An exponential
 //!   envelope is what makes a click a sound.
 //!
-//! What is *not* here, because it would be a lie to claim it: occlusion (sound
-//! through walls), reverb, Doppler. Those need a scene-wide acoustic model, and
-//! this is a box solver with three oscillators.
+//! What is here, now that it is not a lie to say so: occlusion, diffraction
+//! (sound bending round an edge, and the low end surviving where the top does
+//! not), distance attenuation, panning, Doppler, and three synthesised sounds.
+//! What is still not here: reverb. A room's tail needs a delay network and a
+//! level design that can afford one, and this is a box solver with three
+//! oscillators.
+//!
+//! ## How a wall is made audible without a filter
+//!
+//! Bevy's audio sink has no per-voice filter to turn down, so a "muffled"
+//! sound cannot be made by turning a knob. Instead every sound is *baked
+//! twice* at startup: once bright, once through a one-pole low-pass at 700 Hz.
+//! A wall then crossfades between the two buffers. It is the same thing a
+//! filter does, done at the only place this engine owns: the sample.
 
 use bevy::audio::{AudioPlayer, AudioSource, PlaybackMode, PlaybackSettings, SpatialScale, Volume};
 use bevy::prelude::*;
 use std::collections::HashMap;
 
+use crate::acoustics;
 use crate::parts::{BoxDepth, BoxShape, Player, Standing, Velocity};
 use crate::physics::Aabb;
 use crate::Score;
@@ -37,6 +49,10 @@ pub const REFERENCE_DISTANCE: f32 = 260.0;
 /// World units per metre, for Bevy's spatial sink. Kiwi's world is in pixels and
 /// has no metres, so this is the one place the two are reconciled.
 const PX_PER_METRE: f32 = 260.0;
+
+/// The corner of the baked "behind a wall" copy of every sound (Hz). Low enough
+/// that a coin loses its sparkle and high enough that a thud still has a body.
+const DULL_HZ: f32 = 700.0;
 
 /// Doppler, deliberately exaggerated: the real speed of sound is 343 m/s, which
 /// at this scale is ~89 000 px/s, and a 900 px/s fall would shift the pitch by
@@ -101,16 +117,48 @@ pub fn wav(samples: &[f32]) -> Vec<u8> {
     out
 }
 
+/// A low-pass filter, applied to the buffer rather than to the mixer.
+///
+/// Each pole is `y[n] = y[n-1] + a·(x[n] - y[n-1])` with
+/// `a = 1 - e^(-2π·fc/rate)`, a gentle 6 dB per octave. One of those is too
+/// gentle to hear as "behind a wall" — a 4 kHz tone only drops a fifth — so the
+/// chain is run twice for 12 dB per octave. That is the difference between a
+/// thud and a thud heard through a door: the top goes, the body stays.
+pub fn lowpass(samples: &[f32], cutoff_hz: f32) -> Vec<f32> {
+    let a = 1.0 - (-std::f32::consts::TAU * cutoff_hz / RATE as f32).exp();
+    let mut y = 0.0f32;
+    let once: Vec<f32> = samples
+        .iter()
+        .map(|&x| {
+            y += a * (x - y);
+            y
+        })
+        .collect();
+    let mut y = 0.0f32;
+    once.into_iter()
+        .map(|x| {
+            y += a * (x - y);
+            y
+        })
+        .collect()
+}
+
 // ============================================================
 // Wiring
 // ============================================================
 
 /// The three sounds, plus enough memory to notice an event.
+///
+/// Each sound exists twice: `jump` is the bright one, `jump_dull` the same
+/// buffer through a 700 Hz low-pass. A wall crossfades between them.
 #[derive(Resource, Default)]
 pub struct Sound {
     pub jump: Option<Handle<AudioSource>>,
     pub land: Option<Handle<AudioSource>>,
     pub bite: Option<Handle<AudioSource>>,
+    pub jump_dull: Option<Handle<AudioSource>>,
+    pub land_dull: Option<Handle<AudioSource>>,
+    pub bite_dull: Option<Handle<AudioSource>>,
     /// What each player was doing last frame. An event is a *change*, and
     /// `Standing` is rewritten every frame, so a change has to be remembered.
     last: HashMap<Entity, (bool, f32)>,
@@ -120,20 +168,25 @@ pub struct Sound {
 /// Build the waveforms once, and put two ears at the centre of the screen.
 pub fn setup_sounds(mut sound: ResMut<Sound>, mut assets: ResMut<Assets<AudioSource>>) {
     // A jump goes up: 420 -> 660 Hz over 120 ms.
-    sound.jump = Some(assets.add(AudioSource {
-        bytes: wav(&sweep(420.0, 660.0, 120, 1.6, 0.32)).into(),
-    }));
+    let jump = sweep(420.0, 660.0, 120, 1.6, 0.32);
     // A landing goes down, and is duller because a thud is mostly low.
-    sound.land = Some(assets.add(AudioSource {
-        bytes: wav(&sweep(150.0, 90.0, 140, 2.4, 0.34)).into(),
-    }));
+    let land = sweep(150.0, 90.0, 140, 2.4, 0.34);
     // A coin is two short bright tones, a fifth apart.
-    let mut coin = sweep(880.0, 880.0, 55, 2.0, 0.22);
-    coin.extend(sweep(1320.0, 1320.0, 90, 1.8, 0.22));
-    sound.bite = Some(assets.add(AudioSource {
-        bytes: wav(&coin).into(),
-    }));
-    info!("sounds: jump, land, bite (synthesised, no assets)");
+    let mut bite = sweep(880.0, 880.0, 55, 2.0, 0.22);
+    bite.extend(sweep(1320.0, 1320.0, 90, 1.8, 0.22));
+
+    let mut add = |bytes: Vec<u8>| {
+        Some(assets.add(AudioSource {
+            bytes: bytes.into(),
+        }))
+    };
+    sound.jump = add(wav(&jump));
+    sound.land = add(wav(&land));
+    sound.bite = add(wav(&bite));
+    sound.jump_dull = add(wav(&lowpass(&jump, DULL_HZ)));
+    sound.land_dull = add(wav(&lowpass(&land, DULL_HZ)));
+    sound.bite_dull = add(wav(&lowpass(&bite, DULL_HZ)));
+    info!("sounds: jump, land, bite — bright and dull (synthesised, no assets)");
 }
 
 /// Ears at the screen's centre. Not on the camera: the camera follows the
@@ -143,16 +196,18 @@ pub fn spawn_ears(mut commands: Commands) {
     commands.spawn((SpatialListener::new(40.0), Transform::default()));
 }
 
-fn play(
+/// Where the two ears are, in world space. The listener is spawned at the
+/// origin and never moves, so this is a constant — but naming it keeps the
+/// acoustic code reading "from the ear to the sound" rather than "from zero".
+const EAR: [f32; 3] = [0.0, 0.0, 0.0];
+
+fn play_one(
     commands: &mut Commands,
-    handle: &Option<Handle<AudioSource>>,
+    handle: &Handle<AudioSource>,
     at: Vec3,
     gain: f32,
     pitch: f32,
 ) {
-    let Some(handle) = handle.as_ref() else {
-        return;
-    };
     if gain <= 0.002 {
         return;
     }
@@ -168,6 +223,29 @@ fn play(
         },
         Transform::from_translation(at),
     ));
+}
+
+/// Play a sound through a wall.
+///
+/// Two voices at most, and usually one: below 5 % dullness the bright buffer
+/// alone is indistinguishable, and above 95 % the dull one alone. In between
+/// they overlap, which is a crossfade — a filter, paid for in one extra spawn.
+fn play(
+    commands: &mut Commands,
+    bright: &Option<Handle<AudioSource>>,
+    dull: &Option<Handle<AudioSource>>,
+    at: Vec3,
+    gain: f32,
+    dullness: f32,
+    pitch: f32,
+) {
+    let dullness = dullness.clamp(0.0, 1.0);
+    if let Some(h) = bright {
+        play_one(commands, h, at, gain * (1.0 - dullness), pitch);
+    }
+    if let Some(h) = dull {
+        play_one(commands, h, at, gain * dullness, pitch);
+    }
 }
 
 /// Listen for the three things worth hearing.
@@ -190,25 +268,24 @@ pub fn hear_events(
     let (was_standing, was_vy) = sound.last.insert(entity, now).unwrap_or((false, 0.0));
     let distance = at.translation.length();
 
-    // A wall does two things to a sound: it makes it quieter, and it takes the
-    // top off it. Bevy's audio sink has no filter to give the second half, so
-    // the native build only gets the first — which is why the browser is the
-    // better place to *hear* this engine.
-    let mut walls = 0;
-    for (wt, shape, d) in &obstacles {
-        let box_ = Aabb::new(
-            wt.translation,
-            Vec3::new(
-                shape.size.x * 0.5,
-                shape.size.y * 0.5,
-                d.map(|x| x.0 * 0.5).unwrap_or(0.0),
-            ),
-        );
-        if box_.blocks([0.0; 3], at.translation.to_array()) {
-            walls += 1;
-        }
-    }
-    let gain = attenuate(distance) * 0.45f32.powi(walls);
+    // What stands between the ear and the source. Every solid box in the level
+    // is a candidate; `between` decides how much of the path each one takes and
+    // how cheaply the sound can go round it.
+    let walls: Vec<Aabb> = obstacles
+        .iter()
+        .map(|(wt, shape, d)| {
+            Aabb::new(
+                wt.translation,
+                Vec3::new(
+                    shape.size.x * 0.5,
+                    shape.size.y * 0.5,
+                    d.map(|x| x.0 * 0.5).unwrap_or(0.0),
+                ),
+            )
+        })
+        .collect();
+    let audible = acoustics::between(EAR, at.translation.to_array(), &walls);
+    let gain = attenuate(distance) * audible.through;
 
     // Landing: feet found something this frame. The harder the fall, the louder.
     if standing.0 && !was_standing {
@@ -219,8 +296,10 @@ pub fn hear_events(
         play(
             &mut commands,
             &sound.land,
+            &sound.land_dull,
             at.translation,
             gain * impact,
+            audible.dull,
             pitch,
         );
     }
@@ -230,13 +309,29 @@ pub fn hear_events(
     if velocity.0.y < -150.0 && was_vy >= -50.0 {
         // Leaving the floor leans the other way.
         let pitch = 1.0 - (velocity.0.y.abs() / GAME_SOUND_SPEED).min(0.12);
-        play(&mut commands, &sound.jump, at.translation, gain, pitch);
+        play(
+            &mut commands,
+            &sound.jump,
+            &sound.jump_dull,
+            at.translation,
+            gain,
+            audible.dull,
+            pitch,
+        );
     }
 
     // A coin: the score moved. It is a world event, not a player one, so it
     // comes from wherever the player is — which is where the coin was.
     if score.0 > sound.last_score {
-        play(&mut commands, &sound.bite, at.translation, gain, 1.0);
+        play(
+            &mut commands,
+            &sound.bite,
+            &sound.bite_dull,
+            at.translation,
+            gain,
+            audible.dull,
+            1.0,
+        );
         sound.last_score = score.0;
     }
 }
@@ -272,6 +367,25 @@ mod tests {
         // 16-bit mono at 44.1 kHz.
         assert_eq!(u16::from_le_bytes(bytes[20..22].try_into().unwrap()), 1);
         assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), RATE);
+    }
+
+    #[test]
+    fn the_dull_copy_keeps_the_body_and_loses_the_top() {
+        // Two steady tones: one below the corner, one well above it.
+        let tone = |hz: f32| -> Vec<f32> {
+            (0..RATE / 2)
+                .map(|i| (std::f32::consts::TAU * hz * i as f32 / RATE as f32).sin() * 0.5)
+                .collect()
+        };
+        let peak = |s: &[f32]| s.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        let low = lowpass(&tone(180.0), DULL_HZ);
+        let high = lowpass(&tone(4_000.0), DULL_HZ);
+        // Below the corner it comes through almost untouched...
+        assert!(peak(&low) > 0.4, "low peak = {}", peak(&low));
+        // ...above it, by more than 20 dB.
+        assert!(peak(&high) < 0.06, "high peak = {}", peak(&high));
+        // And the filter starts silent, so no click at the head of the buffer.
+        assert!(low[0].abs() < 0.01);
     }
 
     #[test]

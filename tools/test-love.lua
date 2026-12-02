@@ -1,0 +1,124 @@
+-- Run the generated LÖVE project against a stub `love`, and check what the
+-- solver does to it.
+--
+-- There is no LÖVE runtime on a build machine, and there does not need to be:
+-- the game is plain Lua, `love` is a table of functions, and the claims worth
+-- checking are arithmetic — a crate slides when you walk into it, a wall does
+-- not, a box comes to rest on the floor, and a landing makes a noise.
+--
+--   luac -p tools/test-love.lua            -- syntax
+--   lua tools/test-love.lua                -- this file, which loads the game
+--   lua tools/test-love.lua path/to/main.lua
+--
+-- Exits 1 with the reason when the world does not behave.
+
+local path = arg and arg[1] or "games/first-game/dist/love/main.lua"
+
+-- ---- a mixer that counts instead of playing ----
+local played = 0
+local sounds_built = 0
+
+love = {
+  window = {
+    setTitle = function() end,
+    setMode = function() end,
+  },
+  graphics = {
+    setColor = function() end,
+    rectangle = function() end,
+    polygon = function() end,
+    print = function() end,
+    clear = function() end,
+  },
+  sound = {
+    newSoundData = function(samples, rate, bits, channels)
+      sounds_built = sounds_built + 1
+      return {
+        setSample = function(self, i, v) end,
+      }
+    end,
+  },
+  audio = {
+    newSource = function(data, kind)
+      return {
+        clone = function(self) return self end,
+        setVolume = function(self, v) end,
+        setPitch = function(self, p) end,
+      }
+    end,
+    play = function(src) played = played + 1 end,
+  },
+}
+
+local chunk, err = loadfile(path)
+if not chunk then
+  io.stderr:write("cannot load " .. path .. ": " .. tostring(err) .. "\n")
+  os.exit(1)
+end
+chunk()
+love.load()
+
+local ents = kiwi.ents()
+if #ents == 0 then
+  io.stderr:write("the scene built nothing\n")
+  os.exit(1)
+end
+
+-- ---- a stage of one floor, one wall, one crate and a player ----
+local floor = { part = "Floor", alive = true, x = 0, y = 470, w = 960, h = 60,
+  ground = true, vx = 0, vy = 0, on_ground = false, angle = 0 }
+local wall = { part = "Wall", alive = true, x = 520, y = 300, w = 40, h = 200,
+  ground = true, vx = 0, vy = 0, on_ground = false, angle = 0 }
+local crate = { part = "Block", alive = true, x = 300, y = 420, w = 40, h = 40,
+  fall = 900, mass = 8, vx = 0, vy = 0, on_ground = false, angle = 0 }
+local hero = { part = "Player", alive = true, x = 120, y = 400, w = 44, h = 44,
+  fall = 900, speed = 0, vx = 0, vy = 0, on_ground = false, angle = 0 }
+
+for i = #ents, 1, -1 do ents[i] = nil end
+ents[1], ents[2], ents[3], ents[4] = floor, wall, crate, hero
+
+-- Half a second of settling before the push starts. The sounds that matter
+-- (the crate landing) happen during it, so the count is taken from zero.
+local landed = played
+for _ = 1, 30 do love.update(1 / 60) end
+local start_x = crate.x
+local start_played = played
+
+love.keypressed("d")
+for _ = 1, 90 do love.update(1 / 60) end
+
+local fails = {}
+
+if not (crate.x > start_x + 20) then
+  fails[#fails + 1] = string.format("the crate did not move: x %.1f -> %.1f", start_x, crate.x)
+end
+if math.abs(wall.x - 520) > 0.01 then
+  fails[#fails + 1] = string.format("the wall moved: x = %.2f", wall.x)
+end
+if not crate.on_ground then
+  fails[#fails + 1] = "the crate is not on the ground"
+end
+if math.abs(crate.y + 40 - 470) > 2 then
+  fails[#fails + 1] = string.format("the crate is not resting on the floor: y %.1f", crate.y)
+end
+if crate.x + 40 > 522 then
+  fails[#fails + 1] = string.format("the crate went through the wall: right edge %.1f", crate.x + 40)
+end
+-- Landing noises: the crate fell onto the floor and the player is walking, and
+-- each landing is at least one voice.
+if played <= landed then
+  fails[#fails + 1] = "a crate landing made no sound"
+end
+if sounds_built < 6 then
+  fails[#fails + 1] = string.format("%d sounds were built, expected 6 (three, bright and dull)", sounds_built)
+end
+
+if #fails > 0 then
+  io.stderr:write("x love " .. path .. "\n")
+  for _, f in ipairs(fails) do io.stderr:write("         " .. f .. "\n") end
+  os.exit(1)
+end
+
+print(string.format(
+  "+ love %s\n  crate %.0f -> %.0f px, resting at y %.0f\n  wall unmoved at %.0f, %d voices played, %d buffers baked",
+  path, start_x, crate.x, crate.y, wall.x, played, sounds_built))

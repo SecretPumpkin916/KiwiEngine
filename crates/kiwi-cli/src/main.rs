@@ -51,6 +51,10 @@ fn main() {
     let mut out: Option<String> = None;
     let mut dir: Option<String> = None;
     let mut in_window = false;
+    // A bundle is a thing you hand to someone else, so it is built optimised
+    // unless asked otherwise. `--debug` exists because a release build of the
+    // desktop editor takes minutes and a quick look at the menu does not.
+    let mut release = true;
     let mut positional: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -80,6 +84,11 @@ fn main() {
             }
             "--window" => {
                 in_window = true;
+                i += 1;
+                continue;
+            }
+            "--debug" => {
+                release = false;
                 i += 1;
                 continue;
             }
@@ -132,7 +141,7 @@ fn main() {
         "list" => list_games(&root),
         "editor" => editor(&root, in_window),
         "structure" => structure(&root, rest.as_deref()),
-        "bundle" => bundle_app(&root),
+        "bundle" => bundle_app(&root, release),
         "doctor" => doctor(&root),
         "help" | "-h" | "--help" => help(),
         other => fail(&format!("unknown command `{other}`. try `kiwi help`")),
@@ -162,7 +171,7 @@ fn help() {
     kiwi list                          list games
     kiwi editor                        serve the editor (VSCode-shaped, 18px radii)
     kiwi editor --window               the same page in a real window (desktop feature)
-    kiwi bundle                        build Kiwi.app (macOS, double-clickable)
+    kiwi bundle [--debug]              build Kiwi.app (macOS, release, signed, movable)
     kiwi doctor                        check the environment
     kiwi help                          this message
 
@@ -501,27 +510,42 @@ fn build_game(root: &Path, name: Option<&str>, target: kiwi_script::Target) {
 
 /// `kiwi bundle` — a double-clickable Kiwi.app for the editor.
 ///
-/// A bare debug binary is not software you can hand to anyone: Finder has no
-/// icon, no name, and no idea what to do with it. This writes a real Contents
-/// tree. The launcher `cd`s to the project first, because a .app started from
-/// Finder inherits `/` as its working directory and the editor finds projects
-/// by walking up from where it was started.
-fn bundle_app(root: &Path) {
+/// A bare binary is not software you can hand to anyone: Finder has no icon, no
+/// name, and no idea what to do with it. This writes a real Contents tree.
+///
+/// Three things make the result something you can *move* rather than something
+/// that happens to work where it was built:
+///
+/// * the binary is copied **into** the bundle, so `target/` is not a dependency
+///   and the app still opens after a `cargo clean`;
+/// * the launcher resolves its own directory before doing anything, so moving
+///   `Kiwi.app` to `/Applications` does not break it;
+/// * the project it opens is recorded in `Contents/Resources/project`, so the
+///   path is data rather than a hard-coded line in a shell script — and can be
+///   overridden with `KIWI_PROJECT`.
+///
+/// The one thing it cannot do is carry your games: an editor edits the project
+/// it was pointed at, and that project is a directory of `.kiwi` files.
+fn bundle_app(root: &Path, release: bool) {
     if !cfg!(target_os = "macos") {
         fail("`kiwi bundle` makes a macOS .app");
     }
 
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let built = Command::new(&cargo)
+    let mut build = Command::new(&cargo);
+    build
         .current_dir(root)
-        .args(["build", "-p", "kiwi-cli", "--features", "desktop"])
-        .status();
-    if !built.is_ok_and(|s| s.success()) {
+        .args(["build", "-p", "kiwi-cli", "--features", "desktop"]);
+    if release {
+        build.arg("--release");
+    }
+    if !build.status().is_ok_and(|s| s.success()) {
         fail("the desktop build failed");
     }
 
     let root = fs::canonicalize(root).unwrap_or_else(|_| fail("cannot resolve the project root"));
-    let binary = fs::canonicalize(root.join("target/debug/kiwi"))
+    let profile = if release { "release" } else { "debug" };
+    let binary = fs::canonicalize(root.join("target").join(profile).join("kiwi"))
         .unwrap_or_else(|_| fail("the desktop binary is missing"));
     let app = root.join("dist/Kiwi.app");
     if app.exists() {
@@ -535,12 +559,28 @@ fn bundle_app(root: &Path) {
         }
     }
 
+    // The editor, inside the thing that runs it.
+    if fs::copy(&binary, macos.join("kiwi-bin")).is_err() {
+        fail("cannot copy the editor into the bundle");
+    }
+
     let launcher = macos.join("kiwi");
-    let script = format!(
-        "#!/bin/sh\ncd \"{}\" || exit 1\nexec \"{}\" editor --window \"$@\"\n",
-        root.display(),
-        binary.display()
-    );
+    let script = r#"#!/bin/sh
+# The bundle finds itself, then finds the project it edits. Both are relative
+# lookups: nothing here was baked in at build time except the fallback.
+MACOS=$(cd "$(dirname "$0")" && pwd)
+BUNDLE=$(dirname "$MACOS")
+PROJECT="${KIWI_PROJECT:-$(cat "$BUNDLE/Resources/project" 2>/dev/null)}"
+if [ -n "$PROJECT" ] && [ -d "$PROJECT" ]; then
+	cd "$PROJECT" || true
+else
+	echo "Kiwi: the project it was bundled with is gone ($PROJECT)." >&2
+	echo "Set KIWI_PROJECT to the folder that holds your games and reopen." >&2
+	open "$BUNDLE/Resources" 2>/dev/null
+	exit 1
+fi
+exec "$MACOS/kiwi-bin" editor --window "$@"
+"#;
     if fs::write(&launcher, script).is_err() {
         fail("cannot write the launcher");
     }
@@ -549,8 +589,13 @@ fn bundle_app(root: &Path) {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755));
     }
+    // Which project this app opens. A file, not a line of code, because it is
+    // the one thing that legitimately differs between two builds.
+    if fs::write(resources.join("project"), format!("{}\n", root.display())).is_err() {
+        fail("cannot record the project path");
+    }
 
-    let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+    let mut plist = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -563,12 +608,11 @@ fn bundle_app(root: &Path) {
   <key>CFBundleVersion</key><string>1</string>
   <key>CFBundleIconFile</key><string>Kiwi</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
-"#;
-    if fs::write(app.join("Contents/Info.plist"), plist).is_err() {
-        fail("cannot write Info.plist");
-    }
+"#
+    .to_string();
 
     // The icon is drawn from code, so it can be regenerated rather than
     // trusted as a binary blob. If the tools are absent the app still works —
@@ -592,18 +636,39 @@ fn bundle_app(root: &Path) {
     if iced {
         let _ = fs::remove_dir_all(&iconset);
     } else {
-        let _ = fs::remove_file(app.join("Contents/Info.plist"));
-        // Rewrite without the icon key: pointing at a missing icon makes the
-        // Finder cache unhappy even though the app launches.
-        let _ = fs::write(
-            app.join("Contents/Info.plist"),
-            plist.replace("  <key>CFBundleIconFile</key><string>Kiwi</string>\n", ""),
-        );
+        plist = plist.replace("  <key>CFBundleIconFile</key><string>Kiwi</string>\n", "");
         println!("  note: no icon — python3 or iconutil is unavailable");
     }
+    if fs::write(app.join("Contents/Info.plist"), &plist).is_err() {
+        fail("cannot write Info.plist");
+    }
 
-    println!("+ {}", app.display());
-    println!("  double-click to open the editor; the .app is tied to this project path");
+    // Ad-hoc signature. Without one, a bundle whose contents changed after the
+    // linker signed it is refused by Gatekeeper on another Mac with "damaged",
+    // which is a terrible thing to tell someone about a working app.
+    let signed = Command::new("codesign")
+        .args(["--force", "--deep", "--sign", "-"])
+        .arg(&app)
+        .status()
+        .is_ok_and(|s| s.success());
+    if !signed {
+        println!("  note: could not sign — the app runs here but will be refused elsewhere");
+    }
+
+    let size = Command::new("du")
+        .args(["-sh"])
+        .arg(&app)
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.split_whitespace().next().map(str::to_string))
+        .unwrap_or_else(|| "?".into());
+
+    println!("+ {} ({size}, {profile})", app.display());
+    println!(
+        "  opens {} — move the app anywhere, or set KIWI_PROJECT",
+        root.display()
+    );
 }
 
 /// `kiwi bench [game] [frames]` — the game's own browser runtime, run against

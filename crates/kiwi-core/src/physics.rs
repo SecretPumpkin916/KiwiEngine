@@ -94,11 +94,20 @@ impl Aabb {
 
     /// Does the segment from `a` to `b` pass through this box? Used by the
     /// sound code to ask whether a wall stands between you and a noise.
+    pub fn blocks(&self, a: [f32; 3], b: [f32; 3]) -> bool {
+        self.crossing(a, b).is_some()
+    }
+
+    /// The span of the segment `a`→`b` that lies inside this box, as two
+    /// parameters in 0..1. `None` if it never goes in.
     ///
     /// Slab method: for each axis, work out the interval of `t` where the point
     /// is inside the box, then intersect those intervals. An empty
     /// intersection means the segment missed.
-    pub fn blocks(&self, a: [f32; 3], b: [f32; 3]) -> bool {
+    ///
+    /// The *width* of the span is what the sound code wants: a wall you cross
+    /// for 20 px of path is a wall you barely went through, however tall it is.
+    pub fn crossing(&self, a: [f32; 3], b: [f32; 3]) -> Option<(f32, f32)> {
         let mut t0 = 0.0f32;
         let mut t1 = 1.0f32;
         for i in 0..3 {
@@ -107,7 +116,7 @@ impl Aabb {
             let hi = self.c[i] + self.h[i];
             if dir.abs() < 1e-6 {
                 if a[i] < lo || a[i] > hi {
-                    return false;
+                    return None;
                 }
                 continue;
             }
@@ -119,10 +128,24 @@ impl Aabb {
             t0 = t0.max(ta);
             t1 = t1.min(tb);
             if t0 > t1 {
-                return false;
+                return None;
             }
         }
-        true
+        Some((t0, t1))
+    }
+
+    /// The eight corners, in world space. Diffraction goes round an edge, and
+    /// an edge is where two corners are; taking the nearest corner is the
+    /// cheapest honest approximation of the cheapest way past.
+    pub fn corners(&self) -> [[f32; 3]; 8] {
+        let mut out = [[0.0f32; 3]; 8];
+        for (i, corner) in out.iter_mut().enumerate() {
+            for axis in 0..3 {
+                let sign = if (i >> axis) & 1 == 0 { -1.0 } else { 1.0 };
+                corner[axis] = self.c[axis] + sign * self.h[axis];
+            }
+        }
+        out
     }
 }
 
@@ -753,5 +776,39 @@ mod tests {
         assert!(!wall.blocks([-100.0, 60.0, 0.0], [100.0, 60.0, 0.0]));
         // A wall beside the line is not between the points.
         assert!(!wall.blocks([-100.0, 0.0, 80.0], [100.0, 0.0, 80.0]));
+    }
+
+    #[test]
+    fn a_crossing_reports_how_much_of_the_path_was_solid() {
+        // 20 px thick, 200 px path: a tenth of it is inside the box.
+        let wall = Aabb::new(Vec3::ZERO, Vec3::new(10.0, 50.0, 50.0));
+        let (t0, t1) = wall
+            .crossing([-100.0, 0.0, 0.0], [100.0, 0.0, 0.0])
+            .unwrap();
+        assert!((t0 - 0.45).abs() < 1e-5);
+        assert!((t1 - 0.55).abs() < 1e-5);
+        // Which is exactly the 20 px span divided by the 200 px path.
+        assert!(((t1 - t0) * 200.0 - 20.0).abs() < 1e-3);
+        assert!(wall
+            .crossing([-100.0, 60.0, 0.0], [100.0, 60.0, 0.0])
+            .is_none());
+    }
+
+    #[test]
+    fn the_eight_corners_are_the_eight_corners() {
+        let box_ = Aabb::new(Vec3::new(5.0, -5.0, 0.0), Vec3::new(1.0, 2.0, 3.0));
+        let corners = box_.corners();
+        assert_eq!(corners.len(), 8);
+        // Every corner is a corner: all three coordinates are on a face.
+        for c in corners {
+            assert!((c[0] - 4.0).abs() < 1e-5 || (c[0] - 6.0).abs() < 1e-5);
+            assert!((c[1] + 7.0).abs() < 1e-5 || (c[1] + 3.0).abs() < 1e-5);
+            assert!((c[2] + 3.0).abs() < 1e-5 || (c[2] - 3.0).abs() < 1e-5);
+        }
+        // And there are no duplicates, which a wrong bit mask would produce.
+        let mut seen = corners.to_vec();
+        seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        seen.dedup();
+        assert_eq!(seen.len(), 8);
     }
 }

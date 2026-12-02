@@ -1,0 +1,189 @@
+// Ask the generated page what it would *hear*, which a screenshot cannot show.
+//
+// The page exposes `window.kiwi.acoustics(x, y, z)`: the same function `hear`
+// uses to decide how much of a sound gets through a wall and how much of its top
+// is taken off. This test drives it with a level built by hand, so the three
+// claims the acoustics module makes are checked in the target the player
+// actually runs:
+//
+//   1. nothing in the way is untouched;
+//   2. a wall between is quieter and duller;
+//   3. a crate is not a wall, because the sound goes round it.
+//
+//   node tools/test-hear.mjs games/box3d/dist/game.html
+
+import { readFileSync } from "node:fs";
+import { createContext, runInContext } from "node:vm";
+
+const file = process.argv[2] || "games/box3d/dist/game.html";
+const html = readFileSync(file, "utf8");
+
+const ctx2d = new Proxy(
+  {
+    fill() {},
+    fillRect() {},
+    stroke() {},
+    moveTo() {},
+    lineTo() {},
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    scale() {},
+    beginPath() {},
+    closePath() {},
+    arcTo() {},
+    fillText() {},
+  },
+  {
+    get: (t, p) => t[p],
+    set: (t, p, v) => ((t[p] = v), true),
+  },
+);
+
+const canvas = { width: 0, height: 0, style: {}, getContext: () => ctx2d };
+// Two frames is enough: the scene builds and the rules run once. The cap is
+// load-bearing — an honest `requestAnimationFrame` calls back, and an uncapped
+// one recurses until the stack goes.
+let frames = 0;
+const raf = (fn) => {
+  if (frames < 2) {
+    frames++;
+    fn(16.7 * frames);
+  }
+  return frames;
+};
+const win = { devicePixelRatio: 1, addEventListener: () => {}, requestAnimationFrame: raf };
+const doc = {
+  getElementById: () => canvas,
+  querySelector: () => null,
+  createElement: () => canvas,
+  addEventListener: () => {},
+};
+
+const sandbox = {
+  document: doc,
+  window: win,
+  requestAnimationFrame: raf,
+  devicePixelRatio: 1,
+  console,
+  Math,
+  Object,
+  Array,
+  String,
+  Number,
+  JSON,
+  parseInt,
+  parseFloat,
+  isNaN,
+  Date,
+};
+sandbox.globalThis = sandbox;
+const vm = createContext(sandbox);
+
+const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+if (scripts.length < 2) {
+  console.error(`no game script in ${file}: found ${scripts.length} <script> blocks`);
+  process.exit(1);
+}
+
+try {
+  runInContext(scripts[0], vm, { filename: "game-data.js" });
+  runInContext(scripts[1], vm, { filename: "game-runtime.js" });
+} catch (e) {
+  console.error(`the page threw before it could be heard: ${e.message}`);
+  process.exit(1);
+}
+
+const kiwi = sandbox.window.kiwi;
+if (!kiwi || typeof kiwi.acoustics !== "function") {
+  console.error("the page does not expose window.kiwi.acoustics: nothing to test");
+  process.exit(1);
+}
+
+const { w: W, h: H } = kiwi.units();
+const ents = kiwi.ents();
+const fails = [];
+
+// The page's own level is in the way of a hand-built test, so clear it and put
+// back exactly one box at a time.
+for (const e of ents) e.alive = false;
+
+// The ear is wherever the page put it: the centre of the screen.
+const hear = (x, y, z) => kiwi.acoustics(x, y, z);
+
+// A point 300 px to the right of the ear and 40 px below, so a wall across the
+// middle of the screen is genuinely between the two.
+const sx = W / 2 + 300;
+const sy = H / 2 - 40;
+
+function box(x, y, z, w, h, d) {
+  ents.push({ alive: true, still: true, x, y, z, w, h, d });
+  return ents[ents.length - 1];
+}
+
+const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
+
+// 1. Nothing in the way.
+let air = hear(sx, sy, 0);
+if (!near(air.through, 1) || !near(air.dull, 0)) {
+  fails.push(`an empty room muffled the sound: ${JSON.stringify(air)}`);
+}
+
+// 2. A wall between: 40 px thick, 300 px tall, and wide in depth.
+const wall = box(W / 2 + 150, H / 2 - 40 - 150, 0, 40, 300, 300);
+const blocked = hear(sx, sy, 0);
+if (!(blocked.through < 0.9)) {
+  fails.push(`a wall did not quieten: through = ${blocked.through.toFixed(3)}`);
+}
+if (!(blocked.dull > 0.05)) {
+  fails.push(`a wall did not dull: dull = ${blocked.dull.toFixed(3)}`);
+}
+if (!(blocked.through > 0)) {
+  fails.push("a wall silenced the sound completely, which no wall does");
+}
+
+// 3. Thicker stone is worse than a door.
+wall.w = 200;
+const thick = hear(sx, sy, 0);
+if (!(thick.through < blocked.through) || !(thick.dull > blocked.dull)) {
+  fails.push(
+    `a 200 px wall was not worse than a 40 px one: ` +
+      `${thick.through.toFixed(3)}/${thick.dull.toFixed(3)} vs ` +
+      `${blocked.through.toFixed(3)}/${blocked.dull.toFixed(3)}`,
+  );
+}
+
+// 4. A crate is not a wall: same place, 40 px of wood instead of 300.
+wall.w = 40;
+wall.h = 40;
+wall.d = 40;
+wall.y = sy - 20;
+const crate = hear(sx, sy, 0);
+if (!(crate.through > thick.through + 0.1)) {
+  fails.push(
+    `a crate blocked as much as a wall: ${crate.through.toFixed(3)} vs ${thick.through.toFixed(3)}`,
+  );
+}
+
+// 5. And the geometry is not a count: the same wall moved out of the line
+//    leaves the sound alone.
+wall.x = W / 2 + 150;
+wall.y = H / 2 + 400;
+const aside = hear(sx, sy, 0);
+if (!near(aside.through, 1)) {
+  fails.push(`a wall beside the line muffled the sound: ${aside.through.toFixed(3)}`);
+}
+
+if (fails.length) {
+  console.error(`x ${fails.join("\n  ")}`);
+  process.exit(1);
+}
+
+console.log(
+  `+ ${file}\n` +
+    `  open       through ${air.through.toFixed(2)}  dull ${air.dull.toFixed(2)}\n` +
+    `  40 px wall through ${blocked.through.toFixed(2)}  dull ${blocked.dull.toFixed(2)}\n` +
+    `  200 px wall through ${thick.through.toFixed(2)}  dull ${thick.dull.toFixed(2)}\n` +
+    `  40 px crate through ${crate.through.toFixed(2)}  dull ${crate.dull.toFixed(2)}`,
+);

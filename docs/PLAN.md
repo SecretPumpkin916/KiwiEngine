@@ -248,10 +248,16 @@ Two decisions to make:
 
 ### 3.4 Physics
 
-2D AABB is a special case of 3D AABB, so: one collision module, shapes
-(`box`, `sphere`, `capsule`), gravity, and `hits` resolved by shape overlap.
-No solver, no stacking, no joints — the DSL has no way to ask for them yet, and
-pretending otherwise is how I would waste three sessions.
+Done, and not in the shape this section predicted. Instead of one module with
+`box`/`sphere`/`capsule` shapes, the engine got a box solver: position-based
+dynamics in 1/240 s sub-steps, inverse masses, friction and torque
+(`crates/kiwi-core/src/physics.rs`), and the same arithmetic in all four
+runnable targets — because "it plays the same everywhere" is worth more than
+delegating one target's maths to a host engine.
+
+Still absent, and deliberately: shapes other than a box, and joints. The DSL has
+no word for either, and inventing syntax before somebody needs it is how three
+sessions get wasted.
 
 ---
 
@@ -263,9 +269,9 @@ fine and do nothing.
 | Target | 2D | 3D | Notes |
 |---|---|---|---|
 | `bevy` | ✅ | ✅ | reference implementation |
-| `godot` | ✅ | ✅ | `Node3D`, `MeshInstance3D`, `DirectionalLight3D`, `WorldEnvironment` |
+| `godot` | ✅ | ✅ | `Node3D`, `MeshInstance3D`, `DirectionalLight3D`; own solver in sub-steps, with sound |
 | `html` | ✅ | ⚠️ | WebGL2 by hand (no three.js dependency) — meshes + lights, no glTF import at first |
-| `love` | ✅ | ❌ | LÖVE has no 3D; refuse 3D builds with a clear error instead of emitting garbage |
+| `love` | ✅ | ❌ | LÖVE has no 3D; refuse 3D builds with a clear error. Own solver, with sound (mono) |
 | `json` | ✅ | ✅ | the tree is the tree |
 
 **Policy**: a target declares its capabilities; building a 3D scene for `love`

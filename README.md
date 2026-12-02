@@ -28,7 +28,11 @@ It has a real solver, real light and real sound: a multi-body position-based
 solver (crates stack, get pushed, and friction stops them), per-face lighting
 with a highlight and distance haze in the browser, cascaded shadows and MSAA
 natively, and three synthesised sounds placed by distance and stereo position,
-muffled by walls, in a room — all with no new keywords and no asset files.
+muffled by walls and bent round their edges, in a room — all with no new
+keywords and no asset files. The acoustics are one model in one file
+(`crates/kiwi-core/src/acoustics.rs`) and the same model in all four runnable
+targets, because a browser build that hears a different room is a different
+game.
 
 It also goes 3D, in the same language: `Cube { w, h, d }` instead of `Square`,
 `at (x, y, z)` instead of `at (x, y)`, and `zspeed` for walking through depth.
@@ -124,7 +128,8 @@ Full spec: [`docs/LANG.md`](docs/LANG.md).
 > in `games/first-game` is written in v3 and every target is generated from it:
 > the Bevy output compiles, the HTML output is played headlessly in a test, the
 > LÖVE output is run with a Lua stub, and the Godot output passes its own parse
-> check and 300 frames without an error. `docs/PLAN.md` §2.3 lists exactly what
+> check, and both are driven through a real push and landing before they are
+> believed (`tools/test-godot.mjs`, `tools/test-love.lua`). `docs/PLAN.md` §2.3 lists exactly what
 > was checked and what was not.
 
 ## Install
@@ -182,10 +187,17 @@ kiwi build first-game --target godot
 ```
 
 The Godot export writes `project.godot`, `main.tscn` and one `main.gd` that
-interprets the rules; the LÖVE export writes `conf.lua` and `main.lua`. Both are
-verified headlessly in CI-ish fashion: the Godot project is loaded by Godot and
-stepped through 600 physics ticks, the LÖVE project is run against a stubbed
-`love` table. Both walk right and jump.
+interprets the rules; the LÖVE export writes `conf.lua` and `main.lua`. Neither
+delegates to the host engine's physics: both run the same PBD solver as the
+native and browser builds, in 1/240 s sub-steps, with inverse masses — so a
+crate is pushed by the player, a wall is not, and a stack settles.
+
+Both are *driven*, not just loaded, before they are believed:
+`tools/test-godot.mjs` builds a stage, holds `d` for a second and a half through
+the generated `_debug_frame` seam, and asserts the crate moved 180 px, the wall
+did not, and the crate is resting on the floor; `tools/test-love.lua` does the
+same to the LÖVE build against a stubbed `love` table, and also counts the audio
+buffers baked and the voices played.
 
 ## Shipping
 

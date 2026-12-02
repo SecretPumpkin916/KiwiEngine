@@ -1,0 +1,166 @@
+// Run the generated Godot project headless and ask it, after a second of play,
+// where everything ended up.
+//
+// A screenshot proves a scene draws. It does not prove that a crate slides when
+// you walk into it, that a fallen box comes to rest *on* another box rather than
+// inside it, or that the solver's sub-steps stop a fast body from passing
+// through a 24 px ledge. Those are the claims this test exists for, and they are
+// checked by driving the generated `_debug_frame` seam with real input.
+//
+//   node tools/test-godot.mjs games/box3d/dist/godot            # push + rest
+//   node tools/test-godot.mjs games/box3d/dist/godot --keep     # leave the copy
+//
+// Needs Godot 4 on the PATH or at /Applications/Godot.app.
+
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const src = process.argv[2] || "games/box3d/dist/godot";
+const keep = process.argv.includes("--keep");
+const godot =
+  process.env.GODOT ||
+  ["/Applications/Godot.app/Contents/MacOS/Godot", "/usr/local/bin/godot", "/usr/bin/godot"].find(
+    (p) => existsSync(p),
+  );
+
+if (!godot) {
+  console.error("no Godot found: set GODOT=/path/to/Godot");
+  process.exit(1);
+}
+if (!existsSync(join(src, "main.gd"))) {
+  console.error(`${src}/main.gd is missing: run \`kiwi build box3d --target godot\` first`);
+  process.exit(1);
+}
+
+const dir = mkdtempSync(join(tmpdir(), "kiwi-godot-"));
+cpSync(src, dir, { recursive: true });
+
+// ---- the probe ----
+//
+// The scene is rebuilt by the test so the result does not depend on where the
+// level happens to put its crates: one floor, one wall, one crate, and a player
+// with nothing to eat and no reason to stop.
+const PROBE = `
+var __t := 0.0
+var __init := false
+var __ready := false
+var __probe_ref := {}
+
+func _debug_frame(delta: float) -> void:
+	__t += delta
+	if not __init:
+		__init = true
+		# A clean stage: everything the level placed goes away.
+		for e in ents:
+			e["alive"] = false
+		var floor_box = {"part": "Floor", "alive": true, "x": 0.0, "y": 470.0, "z": -180.0,
+			"w": 960.0, "h": 60.0, "d": 900.0, "ground": true, "vx": 0.0, "vy": 0.0,
+			"on_ground": false, "angle": 0.0}
+		var side = {"part": "Wall", "alive": true, "x": 520.0, "y": 300.0, "z": 0.0,
+			"w": 40.0, "h": 200.0, "d": 200.0, "ground": true, "vx": 0.0, "vy": 0.0,
+			"on_ground": false, "angle": 0.0}
+		# Called "Block", not "Crate": the level's eat rule queries every Crate,
+		# and a test crate that vanishes on contact cannot be pushed.
+		var crate_box = {"part": "Block", "alive": true, "x": 300.0, "y": 420.0, "z": 0.0,
+			"w": 40.0, "h": 40.0, "d": 40.0, "fall": 900.0, "mass": 8.0, "vx": 0.0, "vy": 0.0,
+			"on_ground": false, "angle": 0.0}
+		var hero = {"part": "Player", "alive": true, "x": 120.0, "y": 400.0, "z": 0.0,
+			"w": 44.0, "h": 44.0, "d": 44.0, "fall": 900.0, "speed": 0.0, "zspeed": 0.0,
+			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0, "player": true}
+		ents = [floor_box, side, crate_box, hero]
+		# One frame later the reference values are taken: the crate is at rest and
+		# the player is standing.
+	if __t < 0.5:
+		return
+	# Half a second in, the crate has landed and the player is standing: this is
+	# the state the push is measured from.
+	if not __ready:
+		__ready = true
+		__probe_ref = {"crate": find("Block")["x"], "hero": find("Player")["x"]}
+		return
+	# Walk right for a second and a half, then report.
+	held["right"] = true
+	if __t > 2.0:
+		var c = find("Block")
+		var w = find("Wall")
+		var out = {
+			"crate_x": c["x"], "crate_vx": c.get("vx", 0.0),
+			"hero_x": find("Player")["x"],
+			"hero_y": find("Player")["y"],
+			"wall_x": w["x"],
+			"crate_ground": c.get("on_ground", false),
+			"crate_y": c["y"],
+			"ref": __probe_ref
+		}
+		print("PROBE " + JSON.stringify(out))
+		get_tree().quit()`;
+
+let main = readFileSync(join(dir, "main.gd"), "utf8");
+const stub = "func _debug_frame(delta: float) -> void:\n\tpass";
+if (!main.includes(stub)) {
+  console.error("no _debug_frame seam in main.gd: the generator changed");
+  process.exit(1);
+}
+main = main.replace(stub, PROBE.trim());
+writeFileSync(join(dir, "main.gd"), main);
+
+// ---- run ----
+let stdout = "";
+try {
+  stdout = execFileSync(godot, ["--headless", "--path", dir, "--quit-after", "600"], {
+    encoding: "utf8",
+    timeout: 120_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+} catch (e) {
+  stdout = (e.stdout || "") + (e.stderr || "");
+}
+
+const line = stdout.split("\n").find((l) => l.startsWith("PROBE "));
+if (!line) {
+  if (!keep) rmSync(dir, { recursive: true, force: true });
+  console.error("the probe never reported: the scene did not run a full second");
+  console.error(stdout.split("\n").slice(-12).join("\n"));
+  process.exit(1);
+}
+
+const got = JSON.parse(line.slice(6));
+const fails = [];
+const ref = got.ref;
+
+// 1. The crate moved because the player walked into it, and kept moving after.
+if (!(got.crate_x > ref.crate + 20)) {
+  fails.push(`the crate did not move: x ${ref.crate.toFixed(1)} -> ${got.crate_x.toFixed(1)}`);
+}
+// 2. The wall did not: it has no inverse mass.
+if (Math.abs(got.wall_x - 520) > 0.01) {
+  fails.push(`the wall moved: x = ${got.wall_x}`);
+}
+// 3. The crate is resting on the floor, not inside it, and not falling.
+if (!got.crate_ground || Math.abs(got.crate_y + 40 - 470) > 2) {
+  fails.push(`the crate is not resting on the floor: y ${got.crate_y.toFixed(1)} ground=${got.crate_ground}`);
+}
+// 4. The player is standing, not sunk: 44 px tall on a floor at 470.
+if (Math.abs(got.hero_y + 44 - 470) > 2) {
+  fails.push(`the player is not on the floor: y ${got.hero_y.toFixed(1)}`);
+}
+// 5. The crate did not go through the wall at 520.
+if (got.crate_x + 40 > 522) {
+  fails.push(`the crate passed through the wall: right edge ${(got.crate_x + 40).toFixed(1)}`);
+}
+
+if (!keep) rmSync(dir, { recursive: true, force: true });
+
+if (fails.length) {
+  console.error(`x godot ${fails.join("\n         ")}`);
+  process.exit(1);
+}
+
+console.log(
+  `+ godot ${src}\n` +
+    `  crate ${ref.crate.toFixed(0)} -> ${got.crate_x.toFixed(0)} px (vx ${got.crate_vx.toFixed(0)})` +
+    `, resting at y ${got.crate_y.toFixed(0)}\n` +
+    `  wall unmoved at ${got.wall_x.toFixed(0)}, player walked to ${got.hero_x.toFixed(0)}`,
+);

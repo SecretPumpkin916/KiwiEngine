@@ -6,6 +6,43 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **Sound has a room, not a wall count.** `crates/kiwi-core/src/acoustics.rs` is
+  the new single source of truth: the *span* of the ear-to-sound path inside each
+  box sets how much gets through (`1 − Π(1 − t/(t+48))`), and the detour around
+  the nearest corner sets how much comes back by diffraction (`1/(1+(δ/220)²)`).
+  A 40 px crate is nearly transparent, a 200 px wall is not, and walking out
+  from behind a wall gives the highs back gradually instead of at a click. The
+  native build, which has no per-voice filter, bakes every sound twice — bright
+  and through a 12 dB/oct low-pass — and crossfades; the browser maps the same
+  numbers onto a `BiquadFilter` from 20 kHz to 500 Hz.
+- **Godot and LÖVE got the engine's physics, not a lookalike.** Both now run the
+  PBD solver in 1/240 s sub-steps with inverse masses: a crate is pushed by the
+  player (and keeps sliding), a wall is not, and the push is threaded through a
+  `skip` parameter so the pushed box cannot push back and cancel it. The contact
+  epsilon is 0.1 px, because gravity is integrated before contacts are solved and
+  a crate resting 0.06 px inside the floor was being told the floor was a wall.
+- **Godot and LÖVE make noise**, from the same synthesised buffers: landings
+  (louder the harder the fall, pitched by Doppler), jumps, coins. Both bake the
+  bright and dull pair and crossfade, and both ask the same acoustics model how
+  much of another thing's landing reaches the player. LÖVE stays mono — its
+  spatial audio wants a 3D listener — and says so.
+- **The targets are driven, not just loaded.** `tools/test-godot.mjs` runs the
+  Godot build headless, builds a stage, holds `d` for 1.5 s through the generated
+  `_debug_frame` seam, and asserts the crate moved 180 px, the wall did not, and
+  the crate rests on the floor. `tools/test-love.lua` does the same against a
+  stubbed `love`, and counts 6 baked buffers and the voices played.
+  `tools/test-hear.mjs` asks the browser page what it would hear: open, 40 px
+  wall, 200 px wall, 40 px crate.
+- **`kiwi bundle` produces something you can move.** It builds *release* by
+  default (`--debug` opts out), copies the editor into `Contents/MacOS` so
+  deleting `target/` does not break it, resolves its own directory in the
+  launcher instead of hard-coding one, records the project in
+  `Contents/Resources/project` (overridable with `KIWI_PROJECT`), and ad-hoc
+  signs the result. `dist/Kiwi.app` is 2.5 MB and opens from `/tmp`.
+- **The LICENSE no longer has a placeholder.** `Original location` pointed at
+  `[REPOSITORY URL]`, which was never filled in because this repository has no
+  remote; it now says what is true instead of what is missing.
+
 - **Names are resolved across files.** A typo in a rule used to lower to a field
   nobody had, which the interpreter read as `0.0`: the game ran, just wrong.
   `Query<&mut Playr>`, `p.speeed`, `keys.heald(...)` and `nera(...)` are now errors

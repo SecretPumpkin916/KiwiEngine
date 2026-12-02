@@ -514,14 +514,23 @@ fn the_browser_has_masses_and_a_wall_between_you_and_a_sound() {
         "no friction: a shoved crate slides forever"
     );
 
-    // Acoustics: a wall quiets a sound and removes its treble.
+    // Acoustics: a wall quiets a sound, removes its treble, and lets some of it
+    // round the edge — the same model as `kiwi-core::acoustics`, transcribed.
     assert!(
-        html.code.contains("function wallsBetween"),
+        html.code.contains("function acoustics"),
         "sound passes through walls"
     );
     assert!(
-        html.code.contains("Math.pow(0.45, walls)"),
-        "a wall does not attenuate"
+        html.code.contains("WALL_THICKNESS"),
+        "occlusion counts walls instead of measuring the path through them"
+    );
+    assert!(
+        html.code.contains("/ BEND"),
+        "no diffraction: sound stops dead at an edge"
+    );
+    assert!(
+        html.code.contains("solid * bend"),
+        "the way round a wall does not reach the ear"
     );
     assert!(
         html.code.contains("createBiquadFilter"),

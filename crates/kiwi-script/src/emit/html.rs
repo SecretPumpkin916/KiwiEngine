@@ -654,34 +654,82 @@ const RUNTIME: &str = r##"
   // a landing sounds like it arrived. It is a game's Doppler, not air's.
   var GAME_SPEED_OF_SOUND = 2400;
 
-  // Does a wall stand between the ear and the sound? A segment test against
-  // every solid box, which is the same AABB the solver uses.
-  function wallsBetween(x, y, z) {
+  // ---- acoustics ----
+  //
+  // The same model as kiwi-core's `acoustics` module, term for term. A browser
+  // build that hears a different room is a different game, so the derivation
+  // lives in that file and this is the transcription: how much of the path is
+  // solid, and how cheaply the sound can go round what is in the way.
+  var WALL_THICKNESS = 48;   // px: the thickness that counts as "half solid"
+  var BEND = 220;            // px: the detour at which "round" stops being cheap
+
+  function dist3(a, b) {
+    var dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+  }
+
+  // The span of the segment a→b inside the box (centre c, half-size h), as
+  // [t0, t1], or null when the segment misses. Slab method, same as the
+  // solver's AABB test.
+  function crossing(a, b, c, h) {
+    var t0 = 0, t1 = 1;
+    for (var k = 0; k < 3; k++) {
+      var dir = b[k] - a[k];
+      if (Math.abs(dir) < 1e-6) {
+        if (a[k] < c[k] - h[k] || a[k] > c[k] + h[k]) return null;
+        continue;
+      }
+      var ta = (c[k] - h[k] - a[k]) / dir;
+      var tb = (c[k] + h[k] - a[k]) / dir;
+      if (ta > tb) { var tmp = ta; ta = tb; tb = tmp; }
+      if (ta > t0) t0 = ta;
+      if (tb < t1) t1 = tb;
+      if (t0 > t1) return null;
+    }
+    return [t0, t1];
+  }
+
+  // What the level does to a sound on its way from (x, y, z) to the ear.
+  function acoustics(x, y, z) {
     var a = [W / 2, H / 2, camZ];
     var b = [x, y, z];
-    var count = 0;
+    var L = dist3(a, b);
+    if (L < 1e-3) return { through: 1, dull: 0 };
+
+    var solid = 0, detour = Infinity;
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
       if (!e.alive || !e.still || !(e.w > 0)) continue;
       var c = [e.x + e.w / 2, e.y + e.h / 2, e.z || 0];
       var h = [e.w / 2, e.h / 2, (e.d || 0) / 2];
-      var t0 = 0, t1 = 1, hit = true;
-      for (var k = 0; k < 3; k++) {
-        var dir = b[k] - a[k];
-        if (Math.abs(dir) < 1e-6) {
-          if (a[k] < c[k] - h[k] || a[k] > c[k] + h[k]) { hit = false; break; }
-          continue;
-        }
-        var ta = (c[k] - h[k] - a[k]) / dir;
-        var tb = (c[k] + h[k] - a[k]) / dir;
-        if (ta > tb) { var tmp = ta; ta = tb; tb = tmp; }
-        if (ta > t0) t0 = ta;
-        if (tb < t1) t1 = tb;
-        if (t0 > t1) { hit = false; break; }
+      var span = crossing(a, b, c, h);
+      if (!span) continue;
+
+      // How much of this path was wood rather than air. A wall you cross for
+      // 20 px is not the same obstacle as one you go straight through.
+      var inside = (span[1] - span[0]) * L;
+      solid = 1 - (1 - solid) * (1 - inside / (inside + WALL_THICKNESS));
+
+      // And the shortest way round it: the nearest corner. That detour is what
+      // diffraction gives back — a crate has one of 5 px and is transparent, a
+      // room-sized wall has one of 400 px and is not.
+      for (var k = 0; k < 8; k++) {
+        var corner = [
+          c[0] + ((k & 1) ? h[0] : -h[0]),
+          c[1] + ((k & 2) ? h[1] : -h[1]),
+          c[2] + ((k & 4) ? h[2] : -h[2])
+        ];
+        var around = dist3(a, corner) + dist3(corner, b) - L;
+        if (around < detour) detour = around;
       }
-      if (hit) count++;
     }
-    return count;
+
+    if (solid <= 1e-4) return { through: 1, dull: 0 };
+    var bend = 1 / (1 + Math.pow(Math.max(0, detour) / BEND, 2));
+    return {
+      through: Math.min(1, (1 - solid) + solid * bend),
+      dull: Math.min(1, Math.max(0, solid * (1 - 0.55 * bend)))
+    };
   }
 
   function hear(kind, x, y, z, force, pitch) {
@@ -695,11 +743,14 @@ const RUNTIME: &str = r##"
     var gain = 1 / (1 + Math.pow(d / REF_DISTANCE, 2));
 
     // A wall does two things to a sound: it makes it quieter, and it takes the
-    // top off it. Both come from the same count, because both are the same
-    // physical event.
-    var walls = wallsBetween(x, y, z);
-    gain *= Math.pow(0.45, walls);
-    var cutoff = Math.max(500, 9000 / Math.pow(2.2, walls));
+    // top off it. Both come from the same geometry, because both are the same
+    // physical event — and both fade rather than switch, so walking out from
+    // behind a wall gives the highs back gradually.
+    var air = acoustics(x, y, z);
+    gain *= air.through;
+    // 20 kHz in the open, 500 Hz in the middle of a shadow: two and a half
+    // decades of "muffled", which is as far as one biquad can honestly go.
+    var cutoff = 20000 * Math.pow(0.025, air.dull);
 
     // A sound to the right is louder in the right ear. 400 px is roughly where
     // the pan reaches full, which is the width of the screen.
@@ -938,10 +989,14 @@ const RUNTIME: &str = r##"
 
   // A read-only window onto the world, for tools/ and for a browser console.
   // It is the only thing the page exports, and it cannot change anything.
+  // A read-only view for tooling. `acoustics` is here because a room cannot be
+  // seen in a screenshot: a headless test has to be able to ask the page what
+  // it would hear, or "sound is occluded" is a claim with no evidence.
   window.kiwi = {
     ents: function () { return ents; },
     score: function () { return score; },
-    units: function () { return { w: W, h: H, is3d: !!G.is3d }; }
+    units: function () { return { w: W, h: H, is3d: !!G.is3d }; },
+    acoustics: function (x, y, z) { return acoustics(x, y, z); }
   };
 
   restart();

@@ -388,11 +388,27 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 - **Attenuation** is inverse square from a 260 px reference:
   `1 / (1 + (d/260)²)`. The `1 +` is what keeps a coin at your feet from
   clipping the mixer.
-- **Occlusion.** A segment test from the ear to the sound against every solid
-  box. Each wall multiplies the volume by `0.45` and drops the low-pass cutoff
-  by a factor of 2.2 — a wall makes a sound quieter *and* duller, because both
-  are the same physical event. The browser does both; the native build has no
-  filter in `rodio`, so it only gets quieter.
+- **Occlusion** is a path, not a count. For every solid box the segment from
+  the ear to the sound is measured: the length inside the box, against a 48 px
+  scale, is how much of the path was wood. Thickness matters (`t / (t + 48)`),
+  not the number of walls, so crossing a doorframe edge-on for 20 px is not the
+  same event as going through a wall for 300 px. Two walls compose the way
+  transmission always does, `1 − Π(1 − sᵢ)`.
+- **Diffraction** is the way round. The shortest path that touches the
+  obstacle's nearest corner — minus the straight one — is the detour δ, and the
+  part of the sound that gets round is `1 / (1 + (δ/220)²)`. A crate has a
+  detour of about 5 px and is transparent to sound; a room-sized wall has one of
+  400 px and is not. This is the shape of the Fresnel insertion loss
+  (`10·log₁₀(3 + 20N)`) without pretending a world measured in pixels has a
+  wavelength.
+- **Timbre** follows occlusion, not the other way round: the duller the path,
+  the more of the top is gone. The native build has no filter in `rodio`, so it
+  bakes each sound twice — bright, and through a 12 dB/oct low-pass at 700 Hz —
+  and crossfades. The browser sets a `BiquadFilter` cutoff from 20 kHz down to
+  500 Hz; Godot and LÖVE do the same two-buffer crossfade as the native build.
+- The whole model lives in one place — `crates/kiwi-core/src/acoustics.rs` — and
+  is reimplemented term for term in the other three targets, because a browser
+  build that hears a different room is a different game.
 - **Reverb.** A room built from 0.4 s of decaying noise, as a convolution
   impulse. Without it every sound happens inside your ear.
 - **Panning** puts a sound to the left in the left ear: Bevy's `SpatialPlayer`
@@ -406,9 +422,11 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   ~89 000 px/s at this scale, where a 900 px/s fall shifts the pitch by one
   percent — inaudible. The engine uses 2 400, and says so.
 
-Still absent, and not claimed: diffraction (a low sound bending around a crate),
-and occlusion that accounts for which side of a wall you are on — a segment test
-does not care.
+Still absent, and not claimed: reverb in the native build (a delay network needs
+a level design that can afford one), and material properties — wood, stone and
+glass all attenuate the same, because a thing is a box and a box has no
+material. Diffraction is approximated by the corner detour, which is the right
+*shape* and not the right physics.
 
 **Where the five targets stand:**
 
@@ -416,8 +434,8 @@ does not care.
 |---|---|---|---|
 | `bevy` | multi-body PBD, OBB, torque: stacks, pushes, tips | PBR, cascaded shadows, MSAA | synthesised, spatial, occluded, Doppler |
 | `html` | multi-body PBD, OBB, torque: stacks, pushes, tips | per-face normals, highlight, haze | synthesised, panned, occluded, reverb, Doppler |
-| `godot` | per-frame landing + walls, no stacking | PBR + `DirectionalLight3D` | none |
-| `love` | per-frame landing + walls, no stacking | projected faces, no depth test | none |
+| `godot` | PBD in 1/240 s sub-steps, momentum exchange, stacking | PBR + `DirectionalLight3D` | synthesised, occluded, diffracted, Doppler |
+| `love` | PBD in 1/240 s sub-steps, momentum exchange, stacking | projected faces, no depth test | synthesised, occluded, diffracted (mono) |
 | `json` | — | — | — |
 
 ## 6. `.kiwiwarp` — graphs

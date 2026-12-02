@@ -82,7 +82,12 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     // ---- runtime helpers ----
     let _ = writeln!(
         main,
-        r##"function key_held(k) return held[k] == true end
+        r##"-- Forward declarations: `add_score`, `jump` and `physics` make noises, and the
+-- things that make them are defined further down, once there is a mixer to
+-- build them for.
+local play, hear_landings
+
+function key_held(k) return held[k] == true end
 function key_pressed(k) return just[k] == true end
 function key_released(k) return not held[k] end
 
@@ -101,26 +106,84 @@ local function find(name)
     return nil
 end
 
+-- A few hundredths of a pixel of overlap is a resting contact, not a
+-- collision: gravity is integrated before contacts are solved, so a crate
+-- standing on the floor is always that much inside it, and must not be told
+-- the floor is blocking it the moment something shoves it sideways.
+local CONTACT_EPS = 0.1
+
 -- Do two boxes overlap on every axis that has a width? An axis with no extent
 -- (a flat game has no z) cannot separate them.
 local function overlap(a, b)
     local dx = math.abs((a.x + (a.w or 0) / 2) - (b.x + (b.w or 0) / 2))
     local dy = math.abs((a.y + (a.h or 0) / 2) - (b.y + (b.h or 0) / 2))
-    if dx >= (a.w or 0) / 2 + (b.w or 0) / 2 - 0.01 then return false end
-    if dy >= (a.h or 0) / 2 + (b.h or 0) / 2 - 0.01 then return false end
+    if dx >= (a.w or 0) / 2 + (b.w or 0) / 2 - CONTACT_EPS then return false end
+    if dy >= (a.h or 0) / 2 + (b.h or 0) / 2 - CONTACT_EPS then return false end
     local sz = (a.d or 0) / 2 + (b.d or 0) / 2
-    if sz > 0 and math.abs((a.z or 0) - (b.z or 0)) >= sz - 0.01 then return false end
+    if sz > 0 and math.abs((a.z or 0) - (b.z or 0)) >= sz - CONTACT_EPS then return false end
     return true
 end
 
--- Solid things stop you sideways. Coins do not.
-local function blocked(e)
-    for _, w in ipairs(ents or {{}}) do
-        if w ~= e and w.alive and (w.ground or w.solid or (w.fall or 0) > 0) and overlap(e, w) then
-            return true
+-- Coins are not obstacles; everything that falls or is marked solid is.
+local function solid(e)
+    if e.edible then return false end
+    return e.ground or e.solid or (e.fall or 0) > 0
+end
+
+-- Inverse mass: ground 0, player 100, crate 20, `mass:` overrides all three.
+-- Zero never moves, which is the whole trick.
+local function invmass(e)
+    if not e.alive or not solid(e) or (e.fall or 0) <= 0 then return 0 end
+    local m = e.mass or 0
+    if m <= 0 then m = (e.part == "Player") and 100 or 20 end
+    return 1 / m
+end
+
+-- How far two boxes are inside each other on one axis, in px.
+local function penetration(e, w, axis)
+    if axis == "x" then
+        return math.min(e.x + (e.w or 0), w.x + (w.w or 0)) - math.max(e.x, w.x)
+    end
+    local ed, wd = (e.d or 0) / 2, (w.d or 0) / 2
+    return math.min((e.z or 0) + ed, (w.z or 0) + wd) - math.max((e.z or 0) - ed, (w.z or 0) - wd)
+end
+
+-- Move one box along one axis, pushing whatever light thing is in the way and
+-- giving up the part the pushed thing could not take. False means something
+-- immovable stopped it: a wall, the floor, a pile too deep to argue with.
+local function shift(e, axis, dx, depth, skip)
+    depth = depth or 0
+    -- `skip` is whoever did the pushing. Without it the pushed box pushes back
+    -- and the two cancel out — the classic mutual-push bug, which looks exactly
+    -- like a wall and is not one.
+    skip = skip or e
+    if math.abs(dx) < 1e-9 then return true end
+    local key = (axis == "x") and "vx" or "zspeed"
+    e[axis] = (e[axis] or 0) + dx
+    for _, w in ipairs(ents) do
+        if w ~= e and w ~= skip and w.alive and solid(w) and overlap(e, w) then
+            local push = penetration(e, w, axis)
+            if push > CONTACT_EPS then
+                if invmass(w) <= 0 or depth >= 3 then
+                    e[axis] = e[axis] - dx
+                    e[key] = 0
+                    return false
+                end
+                local share = invmass(w) / (invmass(w) + invmass(e))
+                local dir = (dx > 0) and 1 or -1
+                if not shift(w, axis, dir * push * share, depth + 1, skip) then
+                    e[axis] = e[axis] - dx
+                    e[key] = 0
+                    return false
+                end
+                e[axis] = e[axis] - dir * push * (1 - share)
+                -- Momentum: the crate leaves with as much of the pusher's speed
+                -- as its mass allows, and keeps sliding after you let go.
+                w[key] = math.max(w[key] or 0, (e[key] or 0) * share)
+            end
         end
     end
-    return false
+    return true
 end
 
 local function near(a, b, d)
@@ -128,7 +191,7 @@ local function near(a, b, d)
     if not a or not b then return false end
     local dx = (a.x + (a.w or 0) / 2) - (b.x + (b.w or 0) / 2)
     local dy = (a.y + (a.h or 0) / 2) - (b.y + (b.h or 0) / 2)
-    if DEPTH_WORLD then
+    if DEPTH_WORLD > 0 then
         local dz = (a.z or 0) - (b.z or 0)
         return dx * dx + dy * dy + dz * dz <= d * d
     end
@@ -142,6 +205,7 @@ end
 
 local function add_score(n)
     score = score + (n or 0)
+    play("bite", 1, 0, 1)
 end
 
 local function vanish(who)
@@ -149,7 +213,12 @@ local function vanish(who)
 end
 
 local function jump(who, v)
-    if who then who.vy = -(v or 0) end
+    if who then
+        who.vy = -(v or 0)
+        if who.part == "Player" then
+            play("jump", 1, 0, 1 - math.min(math.abs(v or 0) / 2400, 0.12))
+        end
+    end
 end
 
 local function restart()
@@ -157,7 +226,7 @@ local function restart()
     score = 0
     clock = 0
     toasts = {{}}
-    if DEPTH_WORLD then camX, camZ = 0, 0 end
+    if DEPTH_WORLD > 0 then camX, camZ = 0, 0 end
 end"##
     );
     let _ = writeln!(main);
@@ -194,18 +263,25 @@ end"##
     clock = clock + dt
     for _, e in ipairs(ents) do
         if e.alive then
-            e.vx = e.speed or 0
+            local drive = e.speed or 0
+            if drive ~= 0 then
+                e.vx = drive
+            else
+                -- A crate that was pushed slides, and stops. Without this it
+                -- would either slide forever or stop the instant it was let go.
+                local v = e.vx or 0
+                local drop = 1400 * dt
+                if v > drop then e.vx = v - drop
+                elseif v < -drop then e.vx = v + drop
+                else e.vx = 0 end
+            end
             local g = e.fall or 0
-            if g > 0 then e.vy = e.vy + g * dt end
-            -- x and z are checked before y falls, so a box that has just sunk a
-            -- hair into the floor is not mistaken for one inside a wall.
-            local px = e.x
-            e.x = px + e.vx * dt
-            if blocked(e) then e.x = px; e.vx = 0 end
-            if DEPTH_WORLD then
-                local pz = e.z or 0
-                e.z = pz + (e.zspeed or 0) * dt
-                if blocked(e) then e.z = pz; e.zspeed = 0 end
+            if g > 0 then e.vy = math.min(e.vy + g * dt, 1400) end
+            -- x and z move before y falls, so a box that has just sunk a hair
+            -- into the floor is not mistaken for one inside a wall.
+            shift(e, "x", (e.vx or 0) * dt)
+            if DEPTH_WORLD > 0 then
+                shift(e, "z", (e.zspeed or 0) * dt)
                 if math.abs(e.z) > DEPTH_WORLD / 2 then
                     e.z = (e.z > 0 and 1 or -1) * DEPTH_WORLD / 2
                     e.zspeed = 0
@@ -213,6 +289,10 @@ end"##
             end
             e.y = e.y + e.vy * dt
             if e.spins then e.angle = (e.angle or 0) + 1.8 * dt end
+            e._was_ground = e.on_ground
+            -- The fall speed is spent by the time the contact pass zeroes `vy`,
+            -- and the volume of a landing *is* that speed. Remember it first.
+            e._impact = math.abs(e.vy)
             e.on_ground = false
         end
     end
@@ -220,11 +300,11 @@ end"##
     for _, m in ipairs(ents) do
         if m.alive and (m.fall or 0) > 0 then
             for _, s in ipairs(ents) do
-                if s ~= m and s.alive and (s.ground or s.solid or (s.fall or 0) > 0) and not s.edible then
+                if s ~= m and s.alive and solid(s) then
                     local mw, mh = m.w or 0, m.h or 0
                     local sw = s.w or 0
                     local across = m.x + mw > s.x and m.x < s.x + sw
-                    if DEPTH_WORLD then
+                    if DEPTH_WORLD > 0 then
                         local reach = ((m.d or 0) + (s.d or 0)) / 2
                         if math.abs((m.z or 0) - (s.z or 0)) > reach then across = false end
                     end
@@ -240,6 +320,167 @@ end"##
             end
         end
     end
+    hear_landings()
+end
+
+-- ---- sound ----
+--
+-- Generated, not loaded: a sound is arithmetic, and arithmetic travels better
+-- than assets. Each one is baked twice — bright, and through a 12 dB/oct
+-- low-pass — so a wall crossfades between them instead of turning a volume
+-- knob down, which is what the old version of this file did and was wrong.
+local SOUND = {{}}
+local RATE = 11025
+
+local function synth(f0, f1, ms, decay, level)
+    local n = math.floor(ms * RATE / 1000)
+    local out = {{}}
+    local phase = 0
+    for i = 1, n do
+        local t = (i - 1) / n
+        phase = phase + (2 * math.pi) * (f0 + (f1 - f0) * t) / RATE
+        -- A little second harmonic reads as an impact rather than a beep.
+        -- 1.35 is its peak, so the buffer stays inside [-1, 1].
+        out[i] = (math.sin(phase) + 0.35 * math.sin(phase * 2)) / 1.35 * (1 - t) ^ decay * level
+    end
+    return out
+end
+
+local function dull_of(samples, cutoff)
+    local k = 1 - math.exp(-2 * math.pi * cutoff / RATE)
+    local cur = samples
+    for _ = 1, 2 do
+        local nxt = {{}}
+        local y = 0
+        for i = 1, #cur do
+            y = y + k * (cur[i] - y)
+            nxt[i] = y
+        end
+        cur = nxt
+    end
+    return cur
+end
+
+local function to_source(samples)
+    local data = love.sound.newSoundData(#samples, RATE, 16, 1)
+    for i = 1, #samples do
+        data:setSample(i - 1, math.max(-1, math.min(1, samples[i])))
+    end
+    return love.audio.newSource(data, "static")
+end
+
+function build_sounds()
+    local jump_s = synth(420, 660, 120, 1.6, 0.32)
+    local land_s = synth(150, 90, 140, 2.4, 0.34)
+    local bite_s = synth(880, 880, 60, 2.0, 0.22)
+    SOUND.jump = {{ to_source(jump_s), to_source(dull_of(jump_s, 700)) }}
+    SOUND.land = {{ to_source(land_s), to_source(dull_of(land_s, 700)) }}
+    SOUND.bite = {{ to_source(bite_s), to_source(dull_of(bite_s, 700)) }}
+end
+
+-- `dullness` is how much of the sound arrives through a wall: the two buffers
+-- play at (1 - dullness) and dullness, which sums back to one sound. There is
+-- no panning here — LÖVE's spatial audio wants a 3D listener and this backend
+-- is 2D — so the stereo image lives in the browser and in Godot.
+play = function(kind, gain, dullness, pitch)
+    local pair = SOUND[kind]
+    if not pair or gain <= 0.004 then return end
+    for i = 1, 2 do
+        local level = (i == 1) and gain * (1 - dullness) or gain * dullness
+        if level > 0.004 then
+            local src = pair[i]:clone()
+            src:setVolume(math.min(1, level))
+            src:setPitch(pitch or 1)
+            love.audio.play(src)
+        end
+    end
+end
+
+-- ---- acoustics ----
+--
+-- The same model as kiwi-core's `acoustics` module, the browser's and Godot's,
+-- term for term: how much of the straight path is solid, and how cheaply the
+-- sound can go round what is in the way.
+local WALL_THICKNESS = 48
+local BEND = 220
+
+local function dist3(a, b)
+    local dx, dy, dz = a[1] - b[1], a[2] - b[2], a[3] - b[3]
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+-- The span of the segment a→b inside the box (centre c, half-size h): slab
+-- method, the same test the solver uses. Nil means it missed.
+local function crossing(a, b, c, h)
+    local t0, t1 = 0, 1
+    for k = 1, 3 do
+        local dir = b[k] - a[k]
+        if math.abs(dir) < 1e-6 then
+            if a[k] < c[k] - h[k] or a[k] > c[k] + h[k] then return nil end
+        else
+            local ta = (c[k] - h[k] - a[k]) / dir
+            local tb = (c[k] + h[k] - a[k]) / dir
+            if ta > tb then ta, tb = tb, ta end
+            if ta > t0 then t0 = ta end
+            if tb < t1 then t1 = tb end
+            if t0 > t1 then return nil end
+        end
+    end
+    return t0, t1
+end
+
+-- Returns (through, dull): how much arrives, and how much of the top is gone.
+local function acoustics(a, b)
+    local length = dist3(a, b)
+    if length < 0.001 then return 1, 0 end
+    local solid_ = 0
+    local detour = math.huge
+    for _, e in ipairs(ents) do
+        if e.alive and solid(e) and (e.w or 0) > 0 then
+            local c = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
+            local h = {{ (e.w or 0) / 2, (e.h or 0) / 2, (e.d or 0) / 2 }}
+            local t0, t1 = crossing(a, b, c, h)
+            if t0 then
+                local inside = (t1 - t0) * length
+                solid_ = 1 - (1 - solid_) * (1 - inside / (inside + WALL_THICKNESS))
+                for k = 0, 7 do
+                    local sx = ((k % 2) == 1) and h[1] or -h[1]
+                    local sy = ((math.floor(k / 2) % 2) == 1) and h[2] or -h[2]
+                    local sz = (k >= 4) and h[3] or -h[3]
+                    local corner = {{ c[1] + sx, c[2] + sy, c[3] + sz }}
+                    local around = dist3(a, corner) + dist3(corner, b) - length
+                    if around < detour then detour = around end
+                end
+            end
+        end
+    end
+    if solid_ <= 1e-4 then return 1, 0 end
+    local bend = 1 / (1 + (math.max(detour, 0) / BEND) ^ 2)
+    return math.min(1, (1 - solid_) + solid_ * bend),
+        math.min(1, solid_ * (1 - 0.55 * bend))
+end
+
+-- What the ear hears of another thing's noise. The ear is on the player,
+-- because that is where the camera is.
+local function hear_at(e)
+    if not player or e == player then return 1, 0 end
+    local ear = {{ player.x + (player.w or 0) / 2, player.y + (player.h or 0) / 2, player.z or 0 }}
+    local src = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
+    local through, dullness = acoustics(ear, src)
+    local d = dist3(ear, src)
+    return through / (1 + (d / 260) ^ 2), dullness
+end
+
+-- Every box that found a floor this step makes a noise.
+hear_landings = function()
+    for _, e in ipairs(ents) do
+        if e.alive and e.on_ground and not e._was_ground then
+            local impact = math.min(1, math.max(0.25, (e._impact or 0) / 900))
+            local pitch = 1 + (e._impact or 0) / 2400
+            local gain, dullness = hear_at(e)
+            play("land", gain * impact, dullness, pitch)
+        end
+    end
 end
 
 local function step_rules()
@@ -251,6 +492,7 @@ local function step_rules()
 function love.load()
     love.window.setTitle("{title}")
     love.window.setMode(W, H)
+    build_sounds()
     restart()
 end
 
@@ -285,21 +527,24 @@ function love.keyreleased(key)
     if k then held[k] = false end
 end
 
-local FIXED = 1 / 120
+-- 240 Hz, the same as every other target. At 120 Hz a falling crate sinks
+-- 0.06 px into the floor between contacts, which is enough to make the floor
+-- look like a wall when something shoves the crate sideways.
+local FIXED = 1 / 240
 local acc = 0
 
 function love.update(dt)
     acc = acc + dt
     local guard = 0
-    while acc >= FIXED and guard < 8 do
+    while acc >= FIXED and guard < 16 do
         physics(FIXED)
         step_rules()
         acc = acc - FIXED
         guard = guard + 1
     end
-    if guard >= 8 then acc = 0 end
+    if guard >= 16 then acc = 0 end
     just = {{}}
-    if DEPTH_WORLD and player then
+    if DEPTH_WORLD > 0 and player then
         local k = 1 - math.exp(-7 * dt)
         camX = camX + ((player.x + (player.w or 0) / 2 - W / 2) - camX) * k
         camZ = camZ + ((player.z or 0) - camZ) * k
@@ -351,9 +596,9 @@ function love.draw()
     love.graphics.clear(BACKGROUND)
     for _, e in ipairs(ents) do
         if e.alive and (e.w or 0) > 0 and (e.h or 0) > 0 then
-            if DEPTH_WORLD and (e.d or 0) > 0 then
+            if DEPTH_WORLD > 0 and (e.d or 0) > 0 then
                 draw_box(e)
-            elseif DEPTH_WORLD then
+            elseif DEPTH_WORLD > 0 then
                 local px, py = proj(e.x + e.w / 2 - W / 2, H / 2 - (e.y + e.h / 2), e.z or 0)
                 local s = CAM / math.max(1, CAM - ((e.z or 0) - camZ))
                 love.graphics.setColor(hex(e.color))
@@ -376,6 +621,11 @@ function love.draw()
     end
     love.graphics.setColor(1, 1, 1)
 end
+
+-- A seam for tooling: `ents` is a local, and a headless test has no other way
+-- in. Nothing here mutates the world; it hands out the table and lets the
+-- caller look at it after a second of play.
+_G.kiwi = {{ ents = function() return ents end }}
 
 -- `#17A34A` -> three numbers
 function hex(s)

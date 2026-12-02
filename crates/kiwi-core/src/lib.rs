@@ -51,6 +51,7 @@ use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 
+pub mod acoustics;
 pub mod audio;
 pub mod dsl;
 pub mod ir;
@@ -64,6 +65,7 @@ pub use rules::*;
 
 /// `use kiwi_core::prelude::*;` is all you need. Nothing else to memorise.
 pub mod prelude {
+    pub use crate::acoustics::{between, Muffled};
     pub use crate::audio::{attenuate, Sound};
     pub use crate::dsl::*;
     pub use crate::parts::*;

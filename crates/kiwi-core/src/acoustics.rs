@@ -1,0 +1,260 @@
+// Copyright (C) 2026 SecretPumpkin
+// SPDX-License-Identifier: LicenseRef-RSL-1.0
+// Licensed under the Reciprocal Source License (RSL) v1.0.
+// Full terms in the LICENSE file at the project root.
+// This is a source-available license, not an OSI-approved open source license.
+
+//! # Acoustics
+//!
+//! What a wall does to a sound. Not "is there a wall in the way" — that is a
+//! question with a yes/no answer, and sound does not give yes/no answers. Two
+//! numbers come out of this module instead:
+//!
+//! * **How much gets through.** A wall is not a switch. A wall you cross
+//!   edge-on for 40 px takes less than one you go straight through for 300 px,
+//!   and a small crate is not a wall at all because the sound goes *around* it.
+//! * **How much of the top comes off.** A wall is a low-pass filter, because
+//!   high frequencies are short and get absorbed where low ones bend past the
+//!   edges. That is the whole reason a thud through a door sounds like a thud
+//!   through a door and not like a quieter thud.
+//!
+//! ## The two effects, and why both are here
+//!
+//! **Occlusion** is the direct path: how much solid material the straight line
+//! from source to ear crosses.
+//!
+//! **Diffraction** is the way round: sound is a wave, so it spreads from the
+//! edge of an obstacle and fills the shadow behind it, weakest at the middle of
+//! the shadow and strongest near the edge. The textbook measure is the Fresnel
+//! number `N = 2δ/λ`, and the textbook insertion loss is
+//! `10·log10(3 + 20N)`. Both need a wavelength, and a Kiwi world has pixels, so
+//! this module uses a *representative* wavelength and keeps the shape of the
+//! formula: what matters to a game is that walking out from behind a wall gets
+//! you your high frequencies back gradually, rather than a click at the edge.
+//!
+//! `δ` is the *detour*: the shortest path from source to ear that touches the
+//! obstacle, minus the straight-line distance. A 300 px wall across the room
+//! makes δ ≈ 250 px; a 32 px crate beside you makes δ ≈ 4 px. Same geometry
+//! code, wildly different sound.
+//!
+//! Everything here is pure arithmetic on `Aabb`s, so it is testable without a
+//! window, and the same three functions are reimplemented in the HTML, Godot
+//! and LÖVE backends so all four targets hear the same world.
+
+use crate::physics::Aabb;
+
+/// The thickness at which a wall is "half solid" (px). A 48 px wall passes half
+/// of what a wall with no thickness would; a 300 px wall passes almost nothing.
+/// This is not a physical constant, it is the scale of a Kiwi room.
+pub const THICKNESS: f32 = 48.0;
+
+/// The detour at which going round an obstacle stops being cheap (px). Small
+/// objects (crates, posts) sit well under it and are transparent to sound;
+/// room-sized walls sit well over it.
+pub const BEND: f32 = 220.0;
+
+/// A representative wavelength for diffraction (px). Air at 20 °C moves sound
+/// at 343 m/s; at 260 px per metre and ~500 Hz, one wavelength is ~178 px.
+/// Low frequencies have a longer wavelength and bend further, which is exactly
+/// why the low end survives a wall.
+pub const WAVELENGTH: f32 = 180.0;
+
+/// What a wall did to a sound.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Muffled {
+    /// Fraction of the sound that reaches the ear, 0..1. Multiply by distance
+    /// attenuation; this is the wall's share only.
+    pub through: f32,
+    /// How much of the high end is gone, 0..1. 0 is a clear line of sight,
+    /// 1 is a sound coming through a thick wall.
+    pub dull: f32,
+}
+
+impl Muffled {
+    pub const CLEAR: Muffled = Muffled {
+        through: 1.0,
+        dull: 0.0,
+    };
+}
+
+/// Everything a listener hears between `from` and `to`.
+///
+/// One pass over the walls: the solid angle each one covers on the direct path
+/// accumulates (1 - Π(1 - sᵢ), so two half-walls are three-quarters, not one
+/// and a bit), and the smallest detour decides how much diffraction gives back.
+pub fn between(from: [f32; 3], to: [f32; 3], walls: &[Aabb]) -> Muffled {
+    let length = dist(from, to);
+    if length < 1e-3 {
+        return Muffled::CLEAR;
+    }
+
+    // How much of the straight path is inside solid material, as a probability.
+    let mut solid = 0.0f32;
+    // The cheapest way round anything in the way.
+    let mut detour = f32::INFINITY;
+
+    for wall in walls {
+        let Some((t0, t1)) = wall.crossing(from, to) else {
+            continue;
+        };
+        let inside = (t1 - t0) * length;
+        // `inside / (inside + THICKNESS)` is the fraction of a wall of that
+        // thickness you effectively walked through. Thin walls land near 0,
+        // thick ones near 1, and it never reaches either.
+        let share = inside / (inside + THICKNESS);
+        solid = 1.0 - (1.0 - solid) * (1.0 - share);
+
+        for corner in wall.corners() {
+            let around = dist(from, corner) + dist(corner, to) - length;
+            detour = detour.min(around.max(0.0));
+        }
+    }
+
+    if solid <= 1e-4 {
+        return Muffled::CLEAR;
+    }
+
+    // Fresnel: the further round the sound has to travel, the less of it gets
+    // there. `bend` is 1 for a sound that barely has to deviate and 0 for one
+    // that would have to cross the room.
+    let bend = 1.0 / (1.0 + (detour.max(0.0) / BEND).powi(2));
+
+    // Diffraction hands back the part that goes round; occlusion keeps the
+    // rest. A wall with no way round (detour → ∞) passes `1 - solid`.
+    let through = (1.0 - solid) + solid * bend;
+
+    // Highs go first. A sound that can bend round the obstacle keeps more of
+    // its top than one coming through the middle of a wall.
+    let dull = (solid * (1.0 - 0.55 * bend)).clamp(0.0, 1.0);
+
+    Muffled {
+        through: through.clamp(0.0, 1.0),
+        dull,
+    }
+}
+
+/// Insertion loss in decibels for a given detour, the textbook form, kept
+/// because it is the honest statement of what the `bend` term approximates.
+pub fn insertion_loss(detour: f32) -> f32 {
+    let n = 2.0 * detour.max(0.0) / WAVELENGTH;
+    // The `- 10·log10(3)` is the free-field term: with nothing in the way the
+    // textbook formula still reports 4.8 dB, and an "extra loss" of 4.8 dB for
+    // empty air would be a bug in a game.
+    (10.0 * ((3.0 + 20.0 * n) / 3.0).log10()).max(0.0)
+}
+
+fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::math::Vec3;
+
+    fn wall(c: (f32, f32, f32), h: (f32, f32, f32)) -> Aabb {
+        Aabb::new(Vec3::new(c.0, c.1, c.2), Vec3::new(h.0, h.1, h.2))
+    }
+
+    /// A listener at the origin and a sound 400 px to the right.
+    const EAR: [f32; 3] = [0.0, 0.0, 0.0];
+    const SRC: [f32; 3] = [400.0, 0.0, 0.0];
+
+    #[test]
+    fn nothing_in_the_way_is_clear() {
+        let m = between(EAR, SRC, &[]);
+        assert_eq!(m, Muffled::CLEAR);
+        // A wall above the line hears nothing either — occlusion is geometry,
+        // not a count of the walls in the level.
+        let m = between(EAR, SRC, &[wall((200.0, 400.0, 0.0), (20.0, 20.0, 20.0))]);
+        assert_eq!(m, Muffled::CLEAR);
+    }
+
+    #[test]
+    fn a_wall_between_is_quieter_and_duller() {
+        let m = between(EAR, SRC, &[wall((200.0, 0.0, 0.0), (20.0, 300.0, 300.0))]);
+        assert!(m.through < 0.7, "through = {}", m.through);
+        assert!(m.dull > 0.3, "dull = {}", m.dull);
+        assert!(m.through > 0.0, "a wall never silences entirely");
+    }
+
+    #[test]
+    fn a_thicker_wall_blocks_more_than_a_thin_one() {
+        let thin = between(EAR, SRC, &[wall((200.0, 0.0, 0.0), (8.0, 300.0, 300.0))]);
+        let thick = between(EAR, SRC, &[wall((200.0, 0.0, 0.0), (120.0, 300.0, 300.0))]);
+        assert!(thick.through < thin.through);
+        assert!(thick.dull > thin.dull);
+        // Both are quieter than nothing, and neither is silent.
+        assert!(thin.through < 1.0 && thick.through > 0.0);
+    }
+
+    #[test]
+    fn sound_bends_around_a_small_object() {
+        // A crate dead centre of the line: 40 px of wood in a 400 px path.
+        let crate_ = between(EAR, SRC, &[wall((200.0, 0.0, 0.0), (20.0, 20.0, 20.0))]);
+        let door = between(EAR, SRC, &[wall((200.0, 0.0, 0.0), (20.0, 300.0, 300.0))]);
+        assert!(
+            crate_.through > door.through + 0.15,
+            "a crate is not a wall: {} vs {}",
+            crate_.through,
+            door.through
+        );
+        assert!(crate_.dull < door.dull);
+    }
+
+    #[test]
+    fn a_near_edge_leaks_more_than_a_deep_shadow() {
+        // Same wall, but the listener aims at its edge rather than its middle:
+        // the detour is shorter, so more gets round.
+        let deep = between(
+            EAR,
+            [400.0, 0.0, 0.0],
+            &[wall((200.0, 0.0, 0.0), (20.0, 200.0, 10.0))],
+        );
+        let edge = between(
+            EAR,
+            [400.0, 180.0, 0.0],
+            &[wall((200.0, 0.0, 0.0), (20.0, 200.0, 10.0))],
+        );
+        assert!(edge.through > deep.through);
+        assert!(edge.dull <= deep.dull);
+    }
+
+    #[test]
+    fn two_walls_are_worse_than_one_and_still_not_silent() {
+        let one = between(EAR, SRC, &[wall((150.0, 0.0, 0.0), (20.0, 300.0, 300.0))]);
+        let two = between(
+            EAR,
+            SRC,
+            &[
+                wall((150.0, 0.0, 0.0), (20.0, 300.0, 300.0)),
+                wall((250.0, 0.0, 0.0), (20.0, 300.0, 300.0)),
+            ],
+        );
+        assert!(two.through < one.through);
+        assert!(two.through > 0.0);
+        assert!(two.dull >= one.dull);
+    }
+
+    #[test]
+    fn a_source_at_the_ear_is_never_odd() {
+        let m = between([10.0, 10.0, 10.0], [10.0, 10.0, 10.0], &[]);
+        assert_eq!(m, Muffled::CLEAR);
+        // And nothing here can produce a gain above one or a negative.
+        for m in [
+            between(EAR, SRC, &[wall((200.0, 0.0, 0.0), (200.0, 400.0, 400.0))]),
+            between(EAR, SRC, &[wall((200.0, 0.0, 0.0), (0.1, 0.1, 0.1))]),
+        ] {
+            assert!((0.0..=1.0).contains(&m.through));
+            assert!((0.0..=1.0).contains(&m.dull));
+        }
+    }
+
+    #[test]
+    fn the_textbook_loss_grows_with_the_detour() {
+        assert_eq!(insertion_loss(0.0), 0.0);
+        assert!(insertion_loss(50.0) > 0.0);
+        assert!(insertion_loss(500.0) > insertion_loss(50.0));
+    }
+}
