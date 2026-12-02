@@ -261,6 +261,25 @@ pass, `.KiwiCat`, and the HTML/Godot/LÖVE exports are platform-neutral. I verif
 the native executable on macOS; I could not verify the BSD binaries here because
 that needs a cross toolchain this machine does not have.
 
+### The editor, as an app
+
+```bash
+kiwi bundle                # -> dist/Kiwi.app, release, signed, 2.5 MB
+kiwi bundle --debug        # the same, unoptimised, if you are iterating
+```
+
+A bundle rather than a binary, because Finder has no idea what to do with a bare
+executable. The app carries the editor *inside* it — `Contents/MacOS/kiwi-bin` —
+so `cargo clean` does not break it, resolves its own directory in the launcher,
+so it can be moved to `/Applications`, and records which project it opens in
+`Contents/Resources/project` rather than in a line of shell, so that path can be
+changed without a rebuild (`KIWI_PROJECT=/path/to/other kiwi.app`). It is
+ad-hoc signed: unsigned bundles whose contents changed after linking are the
+ones Gatekeeper calls "damaged".
+
+It carries the editor, not your games. An editor edits the project it was
+pointed at, and that project is a directory of `.kiwi` files.
+
 ## How the compiler is built
 
 ```text
