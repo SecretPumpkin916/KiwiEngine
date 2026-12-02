@@ -292,8 +292,8 @@ you are actually over it.
 | `bevy` | real boxes, a perspective camera, one key light and a sky |
 | `html` | the same camera maths on canvas: eight corners, five filled faces |
 | `json` | `"is3d": true`, and a `z` on every thing |
-| `godot` | the front face, plus a warning that says it is flat |
-| `love` | the front face, plus the same warning |
+| `godot` | a Node3D scene: BoxMesh, Camera3D that follows, a directional light |
+| `love` | the same eight corners projected in Lua, plus a warning: no GPU 3D, no depth testing |
 
 The camera is the part worth knowing: it is placed exactly far enough that one
 pixel at `z = 0` is one pixel on screen (`2·d·tan(fov/2) = height`). That is why
@@ -450,7 +450,8 @@ Not done yet:
 2. **Type-checking expressions that are not things.** A `Vec3` in a rule is
    passed through to the target; only parts, fields, calls and key methods are
    resolved here.
-3. **Full 3D targets.** Godot and LÖVE still draw the front face of a cube and
-   warn about it; they have no 3D backend. `spins` turns a box around y, the
-   depth is bounded, and landing checks the x/z footprint — but there is no
-   rigid-body physics, stacking, or jumping onto another box yet.
+3. **Rigid-body physics.** `spins` turns a box around y, the depth is bounded,
+   landing checks the x/z footprint, and a `ground` cube is a platform you can
+   jump onto. What is missing is stacking, dynamic bodies, and jumping off a
+   moving box. LÖVE has no GPU 3D at all: its boxes are projected in Lua and
+   carry a warning saying exactly that.

@@ -14,6 +14,7 @@ use crate::gen::Artifact;
 use crate::v3::ir::{Game, Val};
 
 pub fn generate(game: &Game) -> Vec<Artifact> {
+    let three_d = game.is_3d();
     let mut main = String::new();
     let _ = writeln!(
         main,
@@ -32,6 +33,16 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         game.scene.width, game.scene.height
     );
     let _ = writeln!(main, "local BACKGROUND = \"{}\"", game.scene.background);
+    if three_d {
+        let _ = writeln!(main, "local DEPTH_WORLD = {:.1}", game.depth());
+    } else {
+        let _ = writeln!(main, "local DEPTH_WORLD = 0");
+    }
+    if three_d {
+        let _ = writeln!(main, "local FOV = math.pi / 4");
+        let _ = writeln!(main, "local CAM = (H / 2) / math.tan(FOV / 2)");
+        let _ = writeln!(main, "local camX, camZ = 0, 0");
+    }
     let _ = writeln!(main);
     let _ = writeln!(main, "local ents = {{}}");
     let _ = writeln!(main, "local clock = 0");
@@ -52,9 +63,14 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
             .iter()
             .filter_map(|(n, v)| lua_field(n, v))
             .collect();
+        let depth = if three_d {
+            format!("z = {:.1}, zspeed = 0, ", t.z)
+        } else {
+            String::new()
+        };
         let _ = writeln!(
             main,
-            "    out[#out + 1] = {{ part = \"{}\", x = {x:.1}, y = {y:.1}, vx = 0, vy = 0, angle = 0, alive = true, on_ground = false, {} }}",
+            "    out[#out + 1] = {{ part = \"{}\", x = {x:.1}, y = {y:.1}, vx = 0, vy = 0, angle = 0, alive = true, on_ground = false, {depth}{} }}",
             t.name,
             fields.join(", ")
         );
@@ -90,6 +106,10 @@ local function near(a, b, d)
     if not a or not b then return false end
     local dx = (a.x + (a.w or 0) / 2) - (b.x + (b.w or 0) / 2)
     local dy = (a.y + (a.h or 0) / 2) - (b.y + (b.h or 0) / 2)
+    if DEPTH_WORLD then
+        local dz = (a.z or 0) - (b.z or 0)
+        return dx * dx + dy * dy + dz * dz <= d * d
+    end
     return dx * dx + dy * dy <= d * d
 end
 
@@ -115,6 +135,7 @@ local function restart()
     score = 0
     clock = 0
     toasts = {{}}
+    if DEPTH_WORLD then camX, camZ = 0, 0 end
 end"##
     );
     let _ = writeln!(main);
@@ -156,6 +177,13 @@ end"##
             if g > 0 then e.vy = e.vy + g * dt end
             e.x = e.x + e.vx * dt
             e.y = e.y + e.vy * dt
+            if DEPTH_WORLD then
+                e.z = (e.z or 0) + (e.zspeed or 0) * dt
+                if math.abs(e.z) > DEPTH_WORLD / 2 then
+                    e.z = (e.z > 0 and 1 or -1) * DEPTH_WORLD / 2
+                    e.zspeed = 0
+                end
+            end
             if e.spins then e.angle = (e.angle or 0) + 1.8 * dt end
             e.on_ground = false
         end
@@ -168,6 +196,10 @@ end"##
                     local mw, mh = m.w or 0, m.h or 0
                     local sw = s.w or 0
                     local across = m.x + mw > s.x and m.x < s.x + sw
+                    if DEPTH_WORLD then
+                        local reach = ((m.d or 0) + (s.d or 0)) / 2
+                        if math.abs((m.z or 0) - (s.z or 0)) > reach then across = false end
+                    end
                     if across then
                         local bottom = m.y + mh
                         if m.vy >= 0 and bottom <= s.y + 0.5 and bottom > s.y - math.max(30, mh) then
@@ -239,18 +271,69 @@ function love.update(dt)
     end
     if guard >= 8 then acc = 0 end
     just = {{}}
+    if DEPTH_WORLD and player then
+        local k = 1 - math.exp(-7 * dt)
+        camX = camX + ((player.x + (player.w or 0) / 2 - W / 2) - camX) * k
+        camZ = camZ + ((player.z or 0) - camZ) * k
+    end
     for i = #toasts, 1, -1 do
         toasts[i].life = toasts[i].life - dt
         if toasts[i].life <= 0 then table.remove(toasts, i) end
     end
 end
 
+local function proj(x, y, z)
+    local s = CAM / math.max(1, CAM - (z - camZ))
+    return W / 2 + (x - camX) * s, H / 2 - y * s
+end
+
+local function shade(color, k)
+    local c = hex(color)
+    return {{ c[1] * k, c[2] * k, c[3] * k, 1 }}
+end
+
+local function draw_box(e)
+    local hw, hh, hd = e.w / 2, e.h / 2, (e.d or 0) / 2
+    local X, Y = e.x + hw - W / 2, H / 2 - (e.y + hh)
+    local ca, sa = math.cos(e.angle or 0), math.sin(e.angle or 0)
+    local corners = {{ {{-hw, -hh}}, {{hw, -hh}}, {{hw, hh}}, {{-hw, hh}} }}
+    local front, back = {{}}, {{}}
+    for i, p in ipairs(corners) do
+        local fx = p[1] * ca + hd * sa
+        local fz = -p[1] * sa + hd * ca
+        front[i] = {{ proj(X + fx, Y + p[2], e.z + fz) }}
+        local bx = p[1] * ca - hd * sa
+        local bz = -p[1] * sa - hd * ca
+        back[i] = {{ proj(X + bx, Y + p[2], e.z + bz) }}
+    end
+    for i = 1, 4 do
+        local j = i % 4 + 1
+        love.graphics.setColor(shade(e.color, i == 2 and 0.9 or 0.72))
+        love.graphics.polygon("fill",
+            front[i][1], front[i][2], front[j][1], front[j][2],
+            back[j][1], back[j][2], back[i][1], back[i][2])
+    end
+    love.graphics.setColor(hex(e.color))
+    love.graphics.polygon("fill",
+        front[1][1], front[1][2], front[2][1], front[2][2],
+        front[3][1], front[3][2], front[4][1], front[4][2])
+end
+
 function love.draw()
     love.graphics.clear(BACKGROUND)
     for _, e in ipairs(ents) do
         if e.alive and (e.w or 0) > 0 and (e.h or 0) > 0 then
-            love.graphics.setColor(hex(e.color))
-            love.graphics.rectangle("fill", e.x, e.y, e.w, e.h, 6, 6)
+            if DEPTH_WORLD and (e.d or 0) > 0 then
+                draw_box(e)
+            elseif DEPTH_WORLD then
+                local px, py = proj(e.x + e.w / 2 - W / 2, H / 2 - (e.y + e.h / 2), e.z or 0)
+                local s = CAM / math.max(1, CAM - ((e.z or 0) - camZ))
+                love.graphics.setColor(hex(e.color))
+                love.graphics.rectangle("fill", px - e.w * s / 2, py - e.h * s / 2, e.w * s, e.h * s, 6, 6)
+            else
+                love.graphics.setColor(hex(e.color))
+                love.graphics.rectangle("fill", e.x, e.y, e.w, e.h, 6, 6)
+            end
         end
         if e.alive and e.text then
             love.graphics.setColor(0.24, 0.29, 0.35)

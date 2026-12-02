@@ -44,6 +44,18 @@ All notable changes to this project. Format follows
   which is why the idle-drift check in `test-play.mjs` now measures the spin
   (563 px) and still sees W as much larger (4428 px).
 
+- **Godot is a 3D target now.** A scene with a `Cube` produces a `Node3D`
+  scene with `BoxMesh` geometry, a `DirectionalLight3D`, a `Camera3D` that
+  follows the player in x/z, and a label for the score; a flat scene still gets
+  the old `Node2D` project. LÖVE cannot do GPU 3D, so it draws the same eight
+  projected corners in Lua and says in a warning that there is no depth
+  testing. Both generated projects were checked with Godot 4.7 (`--check-only`
+  and 90 headless frames) and `luac -p`.
+- **A cube marked `ground` is a platform.** Landing checks the x/z footprint
+  in all four runtimes, so `box3d` now has a blue ledge you can jump onto.
+  Walking off it in depth drops you, because the slab is only under you while
+  you are over it.
+
 ### Added
 
 - **`kiwi editor --window`** — the editor in a real window, not a tab. It is not

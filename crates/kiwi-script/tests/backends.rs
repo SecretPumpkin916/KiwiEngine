@@ -345,19 +345,57 @@ fn a_cube_is_a_box_in_space() {
 }
 
 #[test]
-fn the_flat_targets_say_they_are_flat() {
-    for target in [Target::Godot, Target::Love] {
-        let b = build_box(target);
-        assert!(b.ok(), "{}: {:#?}", target.name(), b.diagnostics);
-        assert!(
-            b.diagnostics
-                .iter()
-                .any(|d| d.message.contains("draws in 2D")),
-            "{} drew a box and said nothing: {:#?}",
-            target.name(),
-            b.diagnostics
-        );
-    }
+fn love_says_it_only_projects_boxes() {
+    let b = build_box(Target::Love);
+    assert!(b.ok(), "{:#?}", b.diagnostics);
+    assert!(
+        b.diagnostics
+            .iter()
+            .any(|d| d.message.contains("no 3D GPU")),
+        "LÖVE drew a box and said nothing: {:#?}",
+        b.diagnostics
+    );
+    let lua = &b
+        .files
+        .iter()
+        .find(|f| f.path.ends_with("main.lua"))
+        .expect("main.lua")
+        .content;
+    assert!(lua.contains("draw_box"), "no projected box in Lua");
+    assert!(lua.contains("camX"), "no camera follow in Lua");
+}
+
+#[test]
+fn godot_builds_a_real_3d_scene() {
+    let b = build_box(Target::Godot);
+    assert!(b.ok(), "{:#?}", b.diagnostics);
+    assert!(
+        !b.diagnostics
+            .iter()
+            .any(|d| d.message.contains("no 3D GPU")),
+        "Godot has a 3D scene now: {:#?}",
+        b.diagnostics
+    );
+    let gd = &b
+        .files
+        .iter()
+        .find(|f| f.path.ends_with("main.gd"))
+        .expect("main.gd")
+        .content;
+    assert!(gd.contains("extends Node3D"), "{}", gd);
+    assert!(gd.contains("BoxMesh"), "no geometry in Godot");
+    assert!(
+        gd.contains("$Camera3D.position.z"),
+        "no camera follow in Godot"
+    );
+    let scene = &b
+        .files
+        .iter()
+        .find(|f| f.path.ends_with("main.tscn"))
+        .expect("main.tscn")
+        .content;
+    assert!(scene.contains("Camera3D"), "{}", scene);
+    assert!(scene.contains("DirectionalLight3D"), "{}", scene);
 }
 
 #[test]

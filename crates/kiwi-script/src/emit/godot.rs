@@ -14,6 +14,7 @@ use crate::gen::Artifact;
 use crate::v3::ir::Game;
 
 pub fn generate(game: &Game) -> Vec<Artifact> {
+    let three_d = game.is_3d();
     let mut main = String::new();
     let _ = writeln!(
         main,
@@ -25,7 +26,11 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         "# Do not edit: edit the scripts and run `kiwi build`."
     );
     let _ = writeln!(main);
-    let _ = writeln!(main, "extends Node2D");
+    let _ = writeln!(
+        main,
+        "extends {}",
+        if three_d { "Node3D" } else { "Node2D" }
+    );
     let _ = writeln!(main);
     let _ = writeln!(main, "const W := {:.1}", game.scene.width);
     let _ = writeln!(main, "const H := {:.1}", game.scene.height);
@@ -54,11 +59,17 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         let _ = writeln!(main, "\t\t\"part\": \"{}\",", t.name);
         let _ = writeln!(main, "\t\t\"x\": {x:.1}, \"y\": {y:.1},");
         let _ = writeln!(main, "\t\t\"vx\": 0.0, \"vy\": 0.0, \"angle\": 0.0,");
+        if three_d {
+            let _ = writeln!(main, "\t\t\"z\": {:.1}, \"zspeed\": 0.0,", t.z);
+        }
         let _ = writeln!(main, "\t\t\"alive\": true, \"on_ground\": false,");
         for (name, value) in &t.fields {
             // `on_ground` is already in the default block above; a duplicate key
             // is a parse error in GDScript, unlike in every other target.
-            if name == "on_ground" || name == "grounded" {
+            if name == "on_ground"
+                || name == "grounded"
+                || (three_d && (name == "z" || name == "zspeed"))
+            {
                 continue;
             }
             let _ = writeln!(main, "\t\t\"{name}\": {},", gd_value(value));
@@ -71,6 +82,9 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     // ---- lifecycle ----
     let _ = writeln!(main, "func _ready() -> void:");
     let _ = writeln!(main, "\tents = build_things()");
+    if three_d {
+        let _ = writeln!(main, "\tbuild_meshes()");
+    }
 
     let _ = writeln!(main);
     let _ = writeln!(main, "func _unhandled_input(event: InputEvent) -> void:");
@@ -143,7 +157,12 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         main,
         "\tvar dy = (a[\"y\"] + a.get(\"h\", 0.0) / 2.0) - (b[\"y\"] + b.get(\"h\", 0.0) / 2.0)"
     );
-    let _ = writeln!(main, "\treturn dx * dx + dy * dy <= d * d");
+    if three_d {
+        let _ = writeln!(main, "\tvar dz = a.get(\"z\", 0.0) - b.get(\"z\", 0.0)");
+        let _ = writeln!(main, "\treturn dx * dx + dy * dy + dz * dz <= d * d");
+    } else {
+        let _ = writeln!(main, "\treturn dx * dx + dy * dy <= d * d");
+    }
 
     let _ = writeln!(main);
     let _ = writeln!(main, "func say(text) -> void:");
@@ -180,6 +199,19 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     let _ = writeln!(main, "\t\t\te[\"vy\"] = e[\"vy\"] + g * delta");
     let _ = writeln!(main, "\t\te[\"x\"] = e[\"x\"] + e[\"vx\"] * delta");
     let _ = writeln!(main, "\t\te[\"y\"] = e[\"y\"] + e[\"vy\"] * delta");
+    if three_d {
+        let _ = writeln!(
+            main,
+            "\t\te[\"z\"] = e[\"z\"] + e.get(\"zspeed\", 0.0) * delta"
+        );
+        let _ = writeln!(main, "\t\tif abs(e[\"z\"]) > {:.1}:", game.depth() * 0.5);
+        let _ = writeln!(
+            main,
+            "\t\t\te[\"z\"] = sign(e[\"z\"]) * {:.1}",
+            game.depth() * 0.5
+        );
+        let _ = writeln!(main, "\t\t\te[\"zspeed\"] = 0.0");
+    }
     let _ = writeln!(main, "\t\tif e.get(\"spins\", false):");
     let _ = writeln!(
         main,
@@ -207,6 +239,17 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         "\t\t\tif m[\"x\"] + mw <= s[\"x\"] or m[\"x\"] >= s[\"x\"] + s.get(\"w\", 0.0):"
     );
     let _ = writeln!(main, "\t\t\t\tcontinue");
+    if three_d {
+        let _ = writeln!(
+            main,
+            "\t\t\tvar reach = (m.get(\"d\", 0.0) + s.get(\"d\", 0.0)) / 2.0"
+        );
+        let _ = writeln!(
+            main,
+            "\t\t\tif abs(m.get(\"z\", 0.0) - s.get(\"z\", 0.0)) > reach:"
+        );
+        let _ = writeln!(main, "\t\t\t\tcontinue");
+    }
     let _ = writeln!(main, "\t\t\tvar mh = m.get(\"h\", 0.0)");
     let _ = writeln!(main, "\t\t\tvar m_bottom = m[\"y\"] + mh");
     let _ = writeln!(main, "\t\t\tif m[\"vy\"] >= 0.0 and m_bottom <= s[\"y\"] + 0.5 and m_bottom > s[\"y\"] - max(30.0, mh):");
@@ -240,27 +283,93 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         }
     }
     let _ = writeln!(main, "\tjust = {{}}");
-    let _ = writeln!(main, "\tqueue_redraw()");
+    if three_d {
+        let _ = writeln!(main, "\tsync_meshes(delta)");
+    } else {
+        let _ = writeln!(main, "\tqueue_redraw()");
+    }
 
     // ---- drawing ----
-    let _ = writeln!(main);
-    let _ = writeln!(main, "func _draw() -> void:");
-    let _ = writeln!(main, "\tdraw_rect(Rect2(0, 0, W, H), BACKGROUND)");
-    let _ = writeln!(main, "\tfor e in ents:");
-    let _ = writeln!(main, "\t\tif not e[\"alive\"]:");
-    let _ = writeln!(main, "\t\t\tcontinue");
-    let _ = writeln!(main, "\t\tvar w = e.get(\"w\", 0.0)");
-    let _ = writeln!(main, "\t\tvar h = e.get(\"h\", 0.0)");
-    let _ = writeln!(main, "\t\tif w > 0.0 and h > 0.0:");
-    let _ = writeln!(
-        main,
-        "\t\t\tvar c = Color(str(e.get(\"color\", \"#ffffff\")))"
-    );
-    let _ = writeln!(main, "\t\t\tdraw_rect(Rect2(e[\"x\"], e[\"y\"], w, h), c)");
-    let _ = writeln!(main, "\t\tvar text = e.get(\"text\", null)");
-    let _ = writeln!(main, "\t\tif text != null:");
-    let _ = writeln!(main, "\t\t\tdraw_string(ThemeDB.fallback_font, Vector2(e[\"x\"], e[\"y\"] + 20.0), str(text), HORIZONTAL_ALIGNMENT_LEFT, -1, 20)");
-    let _ = writeln!(main, "\tdraw_string(ThemeDB.fallback_font, Vector2(20, 40), str(score), HORIZONTAL_ALIGNMENT_LEFT, -1, 22)");
+    if three_d {
+        let _ = writeln!(main);
+        let _ = writeln!(main, "func build_meshes() -> void:");
+        let _ = writeln!(main, "\tfor e in ents:");
+        let _ = writeln!(main, "\t\tif not e.has(\"d\") or e[\"d\"] <= 0.0:");
+        let _ = writeln!(main, "\t\t\te[\"node\"] = null");
+        let _ = writeln!(main, "\t\t\tcontinue");
+        let _ = writeln!(main, "\t\tvar mesh := MeshInstance3D.new()");
+        let _ = writeln!(main, "\t\tvar box := BoxMesh.new()");
+        let _ = writeln!(
+            main,
+            "\t\tbox.size = Vector3(e.get(\"w\", 0.0), e.get(\"h\", 0.0), e[\"d\"])"
+        );
+        let _ = writeln!(main, "\t\tmesh.mesh = box");
+        let _ = writeln!(main, "\t\tvar mat := StandardMaterial3D.new()");
+        let _ = writeln!(
+            main,
+            "\t\tmat.albedo_color = Color(str(e.get(\"color\", \"#ffffff\")))"
+        );
+        let _ = writeln!(main, "\t\tmesh.material_override = mat");
+        let _ = writeln!(main, "\t\tadd_child(mesh)");
+        let _ = writeln!(main, "\t\te[\"node\"] = mesh");
+        let _ = writeln!(main);
+        let _ = writeln!(main, "func sync_meshes(delta: float) -> void:");
+        let _ = writeln!(main, "\tfor e in ents:");
+        let _ = writeln!(main, "\t\tvar node = e.get(\"node\", null)");
+        let _ = writeln!(main, "\t\tif node == null:");
+        let _ = writeln!(main, "\t\t\tcontinue");
+        let _ = writeln!(main, "\t\tnode.visible = e[\"alive\"]");
+        let _ = writeln!(main, "\t\tif not e[\"alive\"]:");
+        let _ = writeln!(main, "\t\t\tcontinue");
+        let _ = writeln!(main, "\t\tnode.position = Vector3(");
+        let _ = writeln!(main, "\t\t\te[\"x\"] + e.get(\"w\", 0.0) / 2.0 - W / 2.0,");
+        let _ = writeln!(
+            main,
+            "\t\t\tH / 2.0 - (e[\"y\"] + e.get(\"h\", 0.0) / 2.0),"
+        );
+        let _ = writeln!(main, "\t\t\te.get(\"z\", 0.0)");
+        let _ = writeln!(main, "\t\t)");
+        let _ = writeln!(main, "\t\tif e.get(\"spins\", false):");
+        let _ = writeln!(main, "\t\t\tnode.rotation.y = e.get(\"angle\", 0.0)");
+        let _ = writeln!(main, "\tif player != null and not player.is_empty():");
+        let _ = writeln!(
+            main,
+            "\t\tvar px = player[\"x\"] + player.get(\"w\", 0.0) / 2.0 - W / 2.0"
+        );
+        let _ = writeln!(
+            main,
+            "\t\tvar pz = (H / 2.0) / tan(deg_to_rad(45.0) / 2.0) + player.get(\"z\", 0.0)"
+        );
+        let _ = writeln!(main, "\t\tvar k = 1.0 - exp(-7.0 * delta)");
+        let _ = writeln!(
+            main,
+            "\t\t$Camera3D.position.x += (px - $Camera3D.position.x) * k"
+        );
+        let _ = writeln!(
+            main,
+            "\t\t$Camera3D.position.z += (pz - $Camera3D.position.z) * k"
+        );
+        let _ = writeln!(main, "\t$Hud/Score.text = str(score)");
+    } else {
+        let _ = writeln!(main);
+        let _ = writeln!(main, "func _draw() -> void:");
+        let _ = writeln!(main, "\tdraw_rect(Rect2(0, 0, W, H), BACKGROUND)");
+        let _ = writeln!(main, "\tfor e in ents:");
+        let _ = writeln!(main, "\t\tif not e[\"alive\"]:");
+        let _ = writeln!(main, "\t\t\tcontinue");
+        let _ = writeln!(main, "\t\tvar w = e.get(\"w\", 0.0)");
+        let _ = writeln!(main, "\t\tvar h = e.get(\"h\", 0.0)");
+        let _ = writeln!(main, "\t\tif w > 0.0 and h > 0.0:");
+        let _ = writeln!(
+            main,
+            "\t\t\tvar c = Color(str(e.get(\"color\", \"#ffffff\")))"
+        );
+        let _ = writeln!(main, "\t\t\tdraw_rect(Rect2(e[\"x\"], e[\"y\"], w, h), c)");
+        let _ = writeln!(main, "\t\tvar text = e.get(\"text\", null)");
+        let _ = writeln!(main, "\t\tif text != null:");
+        let _ = writeln!(main, "\t\t\tdraw_string(ThemeDB.fallback_font, Vector2(e[\"x\"], e[\"y\"] + 20.0), str(text), HORIZONTAL_ALIGNMENT_LEFT, -1, 20)");
+        let _ = writeln!(main, "\tdraw_string(ThemeDB.fallback_font, Vector2(20, 40), str(score), HORIZONTAL_ALIGNMENT_LEFT, -1, 22)");
+    }
 
     // ---- the rules themselves ----
     let _ = writeln!(main);
@@ -272,7 +381,14 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
 
     vec![
         Artifact::new("dist/godot/project.godot", project_file(&game.scene.name)),
-        Artifact::new("dist/godot/main.tscn", SCENE.to_string()),
+        Artifact::new(
+            "dist/godot/main.tscn",
+            if three_d {
+                scene_3d(game)
+            } else {
+                SCENE.to_string()
+            },
+        ),
         Artifact::new("dist/godot/main.gd", main),
         Artifact::new("dist/godot/icon.svg", ICON.to_string()),
     ]
@@ -345,5 +461,33 @@ const SCENE: &str = r#"[gd_scene load_steps=2 format=3]
 [node name="Main" type="Node2D"]
 script = ExtResource("1_main")
 "#;
+
+fn scene_3d(game: &Game) -> String {
+    let dist = (game.scene.height * 0.5) / (45f32.to_radians() * 0.5).tan();
+    format!(
+        r#"[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1_main"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, {dist:.3})
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-45, -30, 0)
+
+[node name="Hud" type="CanvasLayer" parent="."]
+
+[node name="Score" type="Label" parent="Hud"]
+offset_left = 20.0
+offset_top = 18.0
+offset_right = 120.0
+offset_bottom = 44.0
+text = "0"
+"#
+    )
+}
 
 const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="14" fill="#17A34A"/></svg>"##;

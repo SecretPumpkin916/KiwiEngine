@@ -154,21 +154,19 @@ pub fn compile_v3(files: &[(String, String)], target: Target) -> Build {
     let (game, mut more) = v3::ir::lower(&program);
     diagnostics.append(&mut more);
 
-    // Two of the five targets draw on a flat canvas. A box there is a square,
-    // and saying so once is better than a picture that quietly lies.
-    if game.is_3d() && matches!(target, Target::Godot | Target::Love) {
+    // LÖVE has no 3D: a box there is a projected square. Saying so once is
+    // better than a picture that quietly lies. Godot now has a real Node3D
+    // scene, so it is not in this list.
+    if game.is_3d() && matches!(target, Target::Love) {
         diagnostics.push(
             Diagnostic::warn(
                 "",
                 1,
                 1,
                 1,
-                format!(
-                    "this target draws in 2D: the {} thing(s) with depth become flat squares",
-                    game.things.iter().filter(|t| t.cube().is_some()).count()
-                ),
+                "this target has no 3D GPU: boxes are projected in Lua, without depth testing",
             )
-            .hint("bevy and html draw real boxes; godot and love have no 3D backend yet"),
+            .hint("bevy, html and godot draw real boxes; love has no 3D backend yet"),
         );
     }
 

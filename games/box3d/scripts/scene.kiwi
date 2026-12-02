@@ -25,6 +25,13 @@ struct Floor {
 }
 
 #[part]
+struct Ledge {
+    pos: Vec2,
+    body: Cube,
+    ground: bool,
+}
+
+#[part]
 struct Crate {
     pos: Vec2,
     body: Cube,
@@ -34,6 +41,11 @@ struct Crate {
 
 spawn Floor at (0.0, 470.0, -180.0) {
     body: Cube { w: 960.0, h: 60.0, d: 900.0, color: "#243447" },
+    ground: true,
+};
+
+spawn Ledge at (520.0, 400.0, 100.0) {
+    body: Cube { w: 130.0, h: 24.0, d: 110.0, color: "#4C8DFF" },
     ground: true,
 };
 
