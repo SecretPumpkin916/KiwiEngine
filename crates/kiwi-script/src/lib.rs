@@ -154,6 +154,24 @@ pub fn compile_v3(files: &[(String, String)], target: Target) -> Build {
     let (game, mut more) = v3::ir::lower(&program);
     diagnostics.append(&mut more);
 
+    // Two of the five targets draw on a flat canvas. A box there is a square,
+    // and saying so once is better than a picture that quietly lies.
+    if game.is_3d() && matches!(target, Target::Godot | Target::Love) {
+        diagnostics.push(
+            Diagnostic::warn(
+                "",
+                1,
+                1,
+                1,
+                format!(
+                    "this target draws in 2D: the {} thing(s) with depth become flat squares",
+                    game.things.iter().filter(|t| t.cube().is_some()).count()
+                ),
+            )
+            .hint("bevy and html draw real boxes; godot and love have no 3D backend yet"),
+        );
+    }
+
     let artifacts = emit::build(&game, target);
     let code = artifacts
         .first()

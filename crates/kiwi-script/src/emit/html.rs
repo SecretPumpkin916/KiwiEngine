@@ -32,17 +32,19 @@ fn data(game: &Game) -> String {
             .map(|(n, v)| format!("{}: {}", string(n), value_json(v)))
             .collect();
         things.push(format!(
-            "{{\"part\":{},\"at\":{at},\"fields\":{{{}}}}}",
+            "{{\"part\":{},\"at\":{at},\"z\":{},\"fields\":{{{}}}}}",
             string(&t.name),
+            num(t.z),
             fields.join(",")
         ));
     }
     format!(
-        "{{\"name\":{},\"width\":{},\"height\":{},\"background\":{},\"things\":[{}],\"rules\":{}}}",
+        "{{\"name\":{},\"width\":{},\"height\":{},\"background\":{},\"is3d\":{},\"things\":[{}],\"rules\":{}}}",
         string(&game.scene.name),
         num(game.scene.width as f64),
         num(game.scene.height as f64),
         string(&game.scene.background),
+        game.is_3d(),
         things.join(","),
         rules_json(game)
     )
@@ -159,13 +161,16 @@ const RUNTIME: &str = r##"
   function restart() {
     ents = G.things.map(function (t) {
       var f = t.fields || {};
-      var sq = f.body && f.body.call === 'square' ? f.body.args : null;
+      var isCube = !!(f.body && f.body.call === 'cube');
+      var sq = f.body && (f.body.call === 'square' || isCube) ? f.body.args : null;
       var e = {
         part: t.part, name: t.part,
         x: t.at[0], y: t.at[1],
+        z: typeof t.z === 'number' ? t.z : 0,
         vx: 0, vy: 0,
         w: sq ? sq[0] : 0, h: sq ? sq[1] : 0,
-        color: sq ? sq[2] : '#ffffff',
+        d: isCube ? sq[2] : 0,
+        color: sq ? sq[isCube ? 3 : 2] : '#ffffff',
         fall: typeof f.fall === 'number' ? f.fall : 0,
         speed: typeof f.speed === 'number' ? f.speed : 0,
         still: !!f.ground || !!f.solid,
@@ -372,19 +377,79 @@ const RUNTIME: &str = r##"
     ctx.closePath();
   }
 
+  // ---- seeing in depth ----
+  //
+  // The camera is exactly far enough that a pixel at z = 0 is a pixel on
+  // screen: the same rule kiwi-core uses, so both targets frame a 3D scene the
+  // same way. Positive z is nearer the viewer, so it draws bigger.
+  var FOV = Math.PI / 4;
+  var CAM = (H / 2) / Math.tan(FOV / 2);
+
+  function proj(x, y, z) {
+    var s = CAM / Math.max(1, CAM - z);
+    return { x: W / 2 + x * s, y: H / 2 - y * s, s: s };
+  }
+
+  function shade(hex, k) {
+    var h = String(hex).replace('#', '');
+    if (h.length !== 6) return hex;
+    var n = parseInt(h, 16);
+    return 'rgb(' + Math.round(((n >> 16) & 255) * k) + ',' +
+           Math.round(((n >> 8) & 255) * k) + ',' +
+           Math.round((n & 255) * k) + ')';
+  }
+
+  // A box is two projected faces plus the four sides between them. Eight
+  // corners, five fills: enough to read as solid, cheap enough per frame.
+  function drawBox(e) {
+    var hw = e.w / 2, hh = e.h / 2, hd = e.d / 2;
+    var X = e.x + hw - W / 2, Y = H / 2 - (e.y + hh);
+    var f = [proj(X - hw, Y - hh, e.z + hd), proj(X + hw, Y - hh, e.z + hd),
+             proj(X + hw, Y + hh, e.z + hd), proj(X - hw, Y + hh, e.z + hd)];
+    var b = [proj(X - hw, Y - hh, e.z - hd), proj(X + hw, Y - hh, e.z - hd),
+             proj(X + hw, Y + hh, e.z - hd), proj(X - hw, Y + hh, e.z - hd)];
+    for (var i = 0; i < 4; i++) {
+      var j = (i + 1) % 4;
+      ctx.beginPath();
+      ctx.moveTo(f[i].x, f[i].y); ctx.lineTo(f[j].x, f[j].y);
+      ctx.lineTo(b[j].x, b[j].y); ctx.lineTo(b[i].x, b[i].y);
+      ctx.closePath();
+      ctx.fillStyle = shade(e.color, i === 1 ? 0.9 : 0.72);
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.moveTo(f[0].x, f[0].y);
+    for (var k = 1; k < 4; k++) ctx.lineTo(f[k].x, f[k].y);
+    ctx.closePath();
+    ctx.fillStyle = e.color;
+    ctx.fill();
+    ctx.strokeStyle = shade(e.color, 0.62);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
   function draw() {
     ctx.fillStyle = G.background || '#f2f5fb';
     ctx.fillRect(0, 0, W, H);
 
-    for (var i = 0; i < ents.length; i++) {
-      var e = ents[i];
+    // Far to near, so a nearer box covers a farther one.
+    var order = ents.slice().sort(function (a, b) {
+      return (a.z - (a.d || 0) / 2) - (b.z - (b.d || 0) / 2);
+    });
+
+    for (var i = 0; i < order.length; i++) {
+      var e = order[i];
       if (!e.alive) continue;
-      if (e.w && e.h) {
+      if (e.d) {
+        drawBox(e);
+      } else if (e.w && e.h) {
         ctx.save();
-        ctx.translate(e.x + e.w / 2, e.y + e.h / 2);
+        var p = proj(e.x + e.w / 2 - W / 2, H / 2 - (e.y + e.h / 2), e.z);
+        var sc = G.is3d ? p.s : 1;
+        ctx.translate(p.x, p.y);
         if (e.angle) ctx.rotate(e.angle);
         ctx.fillStyle = e.color;
-        roundRect(-e.w / 2, -e.h / 2, e.w, e.h, Math.min(8, e.w / 4));
+        roundRect(-e.w * sc / 2, -e.h * sc / 2, e.w * sc, e.h * sc, Math.min(8, e.w * sc / 4));
         ctx.fill();
         ctx.restore();
       }

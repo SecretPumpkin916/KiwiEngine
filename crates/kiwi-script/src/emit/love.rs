@@ -300,6 +300,19 @@ fn conf(game: &Game) -> String {
 /// not something LÖVE can hold (`Square { … }` becomes `w`, `h`, `color`).
 fn lua_field(name: &str, v: &Val) -> Option<String> {
     match (name, v) {
+        // A box in a 2D target: keep the numbers, draw the front face.
+        ("body", Val::Call(n, args)) if n == "cube" && args.len() == 4 => {
+            let w = args[0].num().unwrap_or(0.0);
+            let h = args[1].num().unwrap_or(0.0);
+            let d = args[2].num().unwrap_or(0.0);
+            let color = match &args[3] {
+                Val::Text(t) => t.clone(),
+                _ => "#ffffff".into(),
+            };
+            Some(format!(
+                "w = {w:.1}, h = {h:.1}, d = {d:.1}, color = \"{color}\""
+            ))
+        }
         ("body", Val::Call(n, args)) if n == "square" && args.len() == 3 => {
             let w = args[0].num().unwrap_or(0.0);
             let h = args[1].num().unwrap_or(0.0);

@@ -281,3 +281,71 @@ fn a_graph_for_a_part_reaches_every_target_as_one_loop() {
         "lua lost the loop"
     );
 }
+
+/// A box, a depth, and five targets: the two that can draw it must, and the
+/// three that cannot must say so rather than draw a lie.
+const BOX: &str = r##"
+#![scene(name = "Boxes", window = (960, 540), background = "#101820")]
+
+#[part]
+struct Player { pos: Vec2, fall: f32, body: Cube, player: bool }
+
+spawn Player at (100.0, 100.0, 60.0) {
+    fall: 900.0,
+    body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#4C8DFF" },
+    player: true,
+};
+
+#[rule("Hop")]
+fn hop(keys: Res<Keys>, q: Query<&mut Player>) {
+    for p in &mut q { if keys.pressed(Space) { p.vy = -600.0; } }
+}
+"##;
+
+fn build_box(target: Target) -> kiwi_script::Build {
+    compile_v3(&[("level.kiwi".to_string(), BOX.to_string())], target)
+}
+
+#[test]
+fn a_cube_is_a_box_in_space() {
+    let bevy = build_box(Target::Bevy);
+    assert!(bevy.ok(), "{:#?}", bevy.diagnostics);
+    assert!(
+        bevy.code.contains(".cube(40.0, 40.0, 40.0,"),
+        "the native build has no box: {}",
+        bevy.code
+    );
+    assert!(
+        bevy.code.contains(".at3(100.0, 100.0, 60.0)"),
+        "the depth never reached the native build: {}",
+        bevy.code
+    );
+
+    let json = build_box(Target::Json);
+    assert!(json.code.contains("\"is3d\": true"), "{}", json.code);
+    assert!(json.code.contains("\"z\": 60"), "{}", json.code);
+
+    let html = build_box(Target::Html);
+    assert!(html.ok(), "{:#?}", html.diagnostics);
+    assert!(html.code.contains("\"is3d\":true"), "{}", html.code);
+    assert!(
+        html.code.contains("function drawBox"),
+        "the browser has no way to draw a box"
+    );
+}
+
+#[test]
+fn the_flat_targets_say_they_are_flat() {
+    for target in [Target::Godot, Target::Love] {
+        let b = build_box(target);
+        assert!(b.ok(), "{}: {:#?}", target.name(), b.diagnostics);
+        assert!(
+            b.diagnostics
+                .iter()
+                .any(|d| d.message.contains("draws in 2D")),
+            "{} drew a box and said nothing: {:#?}",
+            target.name(),
+            b.diagnostics
+        );
+    }
+}

@@ -1,0 +1,98 @@
+// A corridor of boxes, to see what depth does.
+//
+// Everything here is the same language as a flat game: `at (x, y, z)` adds a
+// third number, and `Cube { w, h, d }` adds a thickness. Rules still work on x
+// and y — depth is where a thing sits, not what it does.
+#![scene(name = "Boxes", window = (960, 540), background = "#101820")]
+use kiwi::prelude::*;
+
+#[part]
+struct Player {
+    pos: Vec2,
+    speed: f32,
+    fall: f32,
+    body: Cube,
+    on_ground: bool,
+    player: bool,
+}
+
+#[part]
+struct Floor {
+    pos: Vec2,
+    body: Cube,
+    ground: bool,
+}
+
+#[part]
+struct Crate {
+    pos: Vec2,
+    body: Cube,
+    edible: bool,
+    spins: bool,
+}
+
+spawn Floor at (0.0, 470.0, -180.0) {
+    body: Cube { w: 960.0, h: 60.0, d: 900.0, color: "#243447" },
+    ground: true,
+};
+
+spawn Player at (120.0, 120.0, 80.0) {
+    speed: 220.0,
+    fall: 900.0,
+    body: Cube { w: 44.0, h: 44.0, d: 44.0, color: "#4C8DFF" },
+    on_ground: false,
+    player: true,
+};
+
+spawn Crate at (320.0, 300.0, 200.0) {
+    body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#FFC53D" },
+    edible: true,
+    spins: true,
+};
+
+spawn Crate at (520.0, 300.0, 0.0) {
+    body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#FFC53D" },
+    edible: true,
+    spins: true,
+};
+
+spawn Crate at (720.0, 300.0, -220.0) {
+    body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#FFC53D" },
+    edible: true,
+    spins: true,
+};
+
+#[rule("Steer")]
+fn steer(keys: Res<Keys>, q: Query<&mut Player>) {
+    for p in &mut q {
+        if keys.held(Left) {
+            p.speed = -220.0;
+        } else if keys.held(Right) {
+            p.speed = 220.0;
+        } else {
+            p.speed = 0.0;
+        }
+    }
+}
+
+#[rule("Hop")]
+fn hop(keys: Res<Keys>, q: Query<&mut Player>) {
+    for p in &mut q {
+        if keys.pressed(Space) && p.on_ground {
+            p.vy = -620.0;
+        }
+    }
+}
+
+#[rule("Eat crate")]
+fn eat(crates: Query<&mut Crate>, players: Query<&mut Player>) {
+    for boxed in &mut crates {
+        for hero in &mut players {
+            if near(boxed, hero, 52.0) {
+                vanish(boxed);
+                add_score(1);
+                say("pop!");
+            }
+        }
+    }
+}

@@ -22,6 +22,10 @@ Kiwi is three things that fit together:
 3. **A project format.** `.KiwiCat` holds a whole game — scripts, assets, name —
    in one file. And `kiwi export --os …` turns it into an executable.
 
+It also goes 3D, in the same language: `Cube { w, h, d }` instead of `Square`,
+`at (x, y, z)` instead of `at (x, y)`. Rules stay on the plane they always ran
+on, and the native build puts a perspective camera in front of the boxes.
+
 ```rust
 #![scene(name = "First Level", window = (960, 540), background = "#F2F5FB")]
 use kiwi::prelude::*;

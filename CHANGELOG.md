@@ -46,6 +46,26 @@ All notable changes to this project. Format follows
   0.5s, while the player was still 300px in the air, and passed because a coin
   happened to be at head height — a test that passes for the wrong reason.
 
+- **3D, without a second language.** `at (x, y, z)` and `Cube { w, h, d }` — a
+  box instead of a rectangle, a depth instead of nothing. One `Cube` in a scene
+  makes the scene 3D; there is no mode to set, and no existing file changes,
+  because a missing `z` means `0.0` and a missing `Cube` means `Square`. The Bevy
+  build spawns real cuboids behind a perspective camera placed exactly far enough
+  that one pixel at `z = 0` is still one pixel, so a 3D level keeps the
+  coordinates of a flat one. The browser gets the same camera maths on canvas
+  (eight corners, five faces, painter's order). Godot and LÖVE draw the front
+  face and say so in a warning rather than pretending. Rules never change:
+  `near`, gravity and `speed` still work on x and y, because depth is where a
+  thing sits, not what it does. `games/box3d` is the demo, and
+  `tools/test-3d.mjs` runs its generated page against a stub canvas and counts
+  the faces.
+- **`kiwi new` writes v3.** It had been scaffolding the v1 syntax long after the
+  compiler stopped reading it, so the first thing a new project did was fail to
+  compile — `kiwi new demo && kiwi check demo` now ends in `+ demo: clean`.
+- The workspace builds with `bevy_pbr`, `tonemapping_luts` and `zstd_rust`. The
+  LUTs are not optional: without them Bevy's tonemapper paints every box magenta,
+  which is what the first 3D build did.
+
 ### Fixed
 
 - **The editor's Build button compiled the project with the v2 pipeline.** So

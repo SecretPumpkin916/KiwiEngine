@@ -286,6 +286,17 @@ fn gd_value(v: &crate::v3::ir::Val) -> String {
         Val::Bool(b) => format!("{b}"),
         // `Square { w, h, color }` becomes three fields on the thing, because a
         // coloured rectangle is what the other four targets can draw too.
+        // A box in a 2D target: keep the numbers, draw the front face.
+        Val::Call(name, args) if name == "cube" && args.len() == 4 => {
+            let w = args[0].num().unwrap_or(0.0);
+            let h = args[1].num().unwrap_or(0.0);
+            let d = args[2].num().unwrap_or(0.0);
+            let color = match &args[3] {
+                Val::Text(t) => t.clone(),
+                _ => "#ffffff".into(),
+            };
+            format!("{{\"w\": {w:.1}, \"h\": {h:.1}, \"d\": {d:.1}, \"color\": \"{color}\"}}")
+        }
         Val::Call(name, args) if name == "square" && args.len() == 3 => {
             let w = args[0].num().unwrap_or(0.0);
             let h = args[1].num().unwrap_or(0.0);

@@ -274,63 +274,132 @@ workspace = true
     Ok(())
 }
 
-const STARTER_SCENE_EN: &str = r#"// scene.kiwi -- only things live here
-// comments are //, # belongs to colours
+const STARTER_SCENE_EN: &str = r##"// scene.kiwi -- the things in the game. The rules are in rules.kiwi.
+//
+// The language is a slice of Rust: braces, no significant indentation, and the
+// engine's own names passed straight through.
+#![scene(name = "{name}", window = (960, 540), background = "#F2F5FB")]
+use kiwi::prelude::*;
 
-scene "{name}"
-  window 960 x 540
-  background #F2F5FB
+#[part]
+struct Player {
+    pos: Vec2,
+    speed: f32,
+    fall: f32,
+    body: Square,
+    on_ground: bool,
+    player: bool,
+}
 
-  thing Player at (100, 100)
-    moves 200
-    falls 900
-    square 32 x 32 #5B7CFA
-    player
+#[part]
+struct Ground {
+    pos: Vec2,
+    body: Square,
+    ground: bool,
+}
 
-  thing Ground at (0, 460)
-    square 960 x 40 #D8DEF0
-    static
-"#;
+spawn Player at (100.0, 100.0) {
+    speed: 200.0,
+    fall: 900.0,
+    body: Square { w: 32.0, h: 32.0, color: "#5B7CFA" },
+    on_ground: false,
+    player: true,
+};
 
-const STARTER_RULES_EN: &str = r#"// rules.kiwi -- when something holds, do something
+spawn Ground at (0.0, 460.0) {
+    body: Square { w: 960.0, h: 40.0, color: "#D8DEF0" },
+    ground: true,
+};
+"##;
 
-rule "Steer"
-  when hold left  -> Player.speed = -200
-  when hold right -> Player.speed = 200
-  when release    -> Player.speed = 0
+const STARTER_RULES_EN: &str = r##"// rules.kiwi -- when something holds, do something.
+use kiwi::prelude::*;
 
-rule "Jump"
-  when press space and Player.grounded -> Player.jump 520
-"#;
+#[rule("Steer")]
+fn steer(keys: Res<Keys>, q: Query<&mut Player>) {
+    for p in &mut q {
+        if keys.held(Left) {
+            p.speed = -200.0;
+        } else if keys.held(Right) {
+            p.speed = 200.0;
+        } else {
+            p.speed = 0.0;
+        }
+    }
+}
 
-const STARTER_SCENE_ZH: &str = r#"// 场景.kiwi —— 这里只有「东西」
-// 注释用 //，# 留给颜色
+#[rule("Hop")]
+fn hop(keys: Res<Keys>, q: Query<&mut Player>) {
+    for p in &mut q {
+        if keys.pressed(Space) && p.on_ground {
+            p.vy = -520.0;
+        }
+    }
+}
+"##;
 
-场景 "{name}"
-  窗口 960 × 540
-  背景 #F2F5FB
+const STARTER_SCENE_ZH: &str = r##"// 场景.kiwi —— 游戏里的「东西」，规则在 规则.kiwi。
+//
+// 语言是 Rust 的一个子集：花括号、缩进不敏感、引擎自己的名字直接透传。
+#![scene(name = "{name}", window = (960, 540), background = "#F2F5FB")]
+use kiwi::prelude::*;
 
-  东西 玩家 放 (100, 100)
-    会动 200
-    会掉 900
-    是方块 32 × 32 #5B7CFA
-    是玩家
+#[part]
+struct Player {
+    pos: Vec2,
+    speed: f32,
+    fall: f32,
+    body: Square,
+    on_ground: bool,
+    player: bool,
+}
 
-  东西 地面 放 (0, 460)
-    是方块 960 × 40 #D8DEF0
-    不会动
-"#;
+#[part]
+struct Ground {
+    pos: Vec2,
+    body: Square,
+    ground: bool,
+}
 
-const STARTER_RULES_ZH: &str = r#"// 规则.kiwi —— 当什么成立 → 就做什么
+spawn Player at (100.0, 100.0) {
+    speed: 200.0,
+    fall: 900.0,
+    body: Square { w: 32.0, h: 32.0, color: "#5B7CFA" },
+    on_ground: false,
+    player: true,
+};
 
-规则 「左右移动」
-  当 按住 ← → 玩家.速度 = -200
-  当 按住 → → 玩家.速度 = 200
-  当 松开 ← → 玩家.速度 = 0
+spawn Ground at (0.0, 460.0) {
+    body: Square { w: 960.0, h: 40.0, color: "#D8DEF0" },
+    ground: true,
+};
+"##;
 
-规则 「跳跃」
-  当 按下 空格 并且 玩家.站在地上 → 玩家.往上跳 520
-"#;
+const STARTER_RULES_ZH: &str = r##"// 规则.kiwi —— 当什么成立，就做什么。
+use kiwi::prelude::*;
+
+#[rule("Steer")]
+fn steer(keys: Res<Keys>, q: Query<&mut Player>) {
+    for p in &mut q {
+        if keys.held(Left) {
+            p.speed = -200.0;
+        } else if keys.held(Right) {
+            p.speed = 200.0;
+        } else {
+            p.speed = 0.0;
+        }
+    }
+}
+
+#[rule("Hop")]
+fn hop(keys: Res<Keys>, q: Query<&mut Player>) {
+    for p in &mut q {
+        if keys.pressed(Space) && p.on_ground {
+            p.vy = -520.0;
+        }
+    }
+}
+"##;
 
 // ============================================================
 // kiwi run

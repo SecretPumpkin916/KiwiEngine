@@ -64,7 +64,7 @@ pub mod prelude {
     pub use crate::parts::*;
     pub use crate::rules::{EatCoins, FallOut, Jump, LeftRight, Rule};
     pub use crate::{Kiwi, Score, SpawnPoint, Thing, WorldSize};
-    pub use bevy::prelude::{Color, Vec2};
+    pub use bevy::prelude::{Color, Vec2, Vec3};
 }
 
 // ============================================================
@@ -94,9 +94,13 @@ pub struct Thing {
     name: &'static str,
     x: f32,
     y: f32,
+    /// Depth, when the script said `at (x, y, z)`. Zero means "on the glass".
+    z: f32,
     speed: Option<f32>,
     gravity: Option<f32>,
     size: Option<Vec2>,
+    /// `Some(d)` when the thing is a box rather than a rectangle.
+    depth: Option<f32>,
     color: Option<Color>,
     is_player: bool,
     is_ground: bool,
@@ -115,9 +119,11 @@ impl Thing {
             name,
             x: 0.0,
             y: 0.0,
+            z: 0.0,
             speed: None,
             gravity: None,
             size: None,
+            depth: None,
             color: None,
             is_player: false,
             is_ground: false,
@@ -136,6 +142,18 @@ impl Thing {
         self
     }
 
+    /// Where it sits in space. Positive `z` is nearer the viewer.
+    ///
+    /// The same top-left coordinates as [`Thing::at`]; z is only how far in or
+    /// out the thing is. Rules keep working on x and y, so depth never changes
+    /// what a game *does* — only where you see it do it.
+    pub fn at3(mut self, x: f32, y: f32, z: f32) -> Self {
+        self.x = x;
+        self.y = y;
+        self.z = z;
+        self
+    }
+
     /// Part "moves": give it a walking speed.
     pub fn moves(mut self, speed: f32) -> Self {
         self.speed = Some(speed);
@@ -151,6 +169,18 @@ impl Thing {
     /// Part "is a square".
     pub fn square(mut self, w: f32, h: f32, color: Color) -> Self {
         self.size = Some(Vec2::new(w, h));
+        self.color = Some(color);
+        self
+    }
+
+    /// Part "is a box": a rectangle with a thickness.
+    ///
+    /// A scene with one box in it is a 3D scene — the camera moves back and the
+    /// world gets a light, because a box without a light is a silhouette. Nothing
+    /// else in the game changes.
+    pub fn cube(mut self, w: f32, h: f32, d: f32, color: Color) -> Self {
+        self.size = Some(Vec2::new(w, h));
+        self.depth = Some(d);
         self.color = Some(color);
         self
     }
@@ -316,8 +346,42 @@ impl Kiwi {
 struct ThingsToSpawn(Vec<Thing>);
 
 /// Build every queued thing.
-fn born(mut commands: Commands, list: Res<ThingsToSpawn>, world: Res<WorldSize>) {
-    commands.spawn(Camera2d);
+fn born(
+    mut commands: Commands,
+    list: Res<ThingsToSpawn>,
+    world: Res<WorldSize>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    // One box makes the whole scene 3D. The camera is pulled back exactly far
+    // enough that a pixel at z = 0 is still a pixel: 2·d·tan(fov/2) == height.
+    // So a 3D game can keep using the same coordinates as a flat one.
+    let three_d = list.0.iter().any(|t| t.depth.is_some());
+    if three_d {
+        let fov = 45f32.to_radians();
+        let dist = (world.0.y * 0.5) / (fov * 0.5).tan();
+        commands.spawn((
+            Camera3d::default(),
+            Projection::Perspective(PerspectiveProjection { fov, ..default() }),
+            Transform::from_xyz(0.0, 0.0, dist).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+        // A box lit from nowhere is a silhouette. One key light, one sky.
+        commands.spawn((
+            DirectionalLight {
+                illuminance: 9_000.0,
+                shadow_maps_enabled: true,
+                ..default()
+            },
+            Transform::from_xyz(0.4, 0.9, 1.2).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+        commands.insert_resource(GlobalAmbientLight {
+            color: Color::WHITE,
+            brightness: 320.0,
+            ..default()
+        });
+    } else {
+        commands.spawn(Camera2d);
+    }
 
     let mut spawn_at: Option<Vec3> = None;
 
@@ -328,17 +392,31 @@ fn born(mut commands: Commands, list: Res<ThingsToSpawn>, world: Res<WorldSize>)
         let pos = Vec3::new(
             t.x + size.x * 0.5 - world.0.x * 0.5,
             world.0.y * 0.5 - (t.y + size.y * 0.5),
-            0.0,
+            t.z,
         );
 
         let mut e = commands.spawn((ThingName(t.name), Transform::from_translation(pos)));
 
         if let Some(s) = t.size {
-            e.insert(BoxShape {
-                size: s,
-                color: t.color.unwrap_or(Color::WHITE),
-            });
-            e.insert(Sprite::from_color(t.color.unwrap_or(Color::WHITE), s));
+            let color = t.color.unwrap_or(Color::WHITE);
+            e.insert(BoxShape { size: s, color });
+            match t.depth {
+                // A box: real geometry, so it gets smaller/larger with z.
+                Some(d) => {
+                    e.insert((
+                        Mesh3d(meshes.add(Cuboid::new(s.x, s.y, d))),
+                        MeshMaterial3d(materials.add(StandardMaterial {
+                            base_color: color,
+                            perceptual_roughness: 0.72,
+                            ..default()
+                        })),
+                    ));
+                }
+                // A rectangle: the flat world this engine came from.
+                None => {
+                    e.insert(Sprite::from_color(color, s));
+                }
+            }
         }
         if let Some(sp) = t.speed {
             e.insert(Speed(sp));

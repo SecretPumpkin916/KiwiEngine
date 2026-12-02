@@ -6,6 +6,7 @@ members = [
     "crates/kiwi-script",
     "crates/kiwi-cat",
     "games/first-game",
+    "games/box3d",
 ]
 
 [workspace.package]
@@ -29,6 +30,7 @@ bevy = { version = "0.20", default-features = false, features = [
     "bevy_asset",
     "bevy_core_pipeline",
     "bevy_log",
+    "bevy_pbr",
     "bevy_render",
     "bevy_sprite",
     "bevy_sprite_render",
@@ -36,6 +38,9 @@ bevy = { version = "0.20", default-features = false, features = [
     "bevy_window",
     "bevy_winit",
     "default_font",
+    # 3D: without the LUTs, Bevy's tonemapper paints every box magenta.
+    "tonemapping_luts",
+    "zstd_rust",
     "multi_threaded",
 ] }
 

@@ -207,12 +207,34 @@ pub struct RuleIr {
 pub struct ThingIr {
     /// What the scripts call it — the struct's name.
     pub name: String,
-    /// `at (x, y)`, already a pair.
+    /// `at (x, y)` or `at (x, y, z)`, already a point.
     pub at: Option<(f64, f64)>,
+    /// `z`, when the script gave a third coordinate. Zero in every 2D game.
+    ///
+    /// Depth is *where a thing sits*, not what it does: rules keep working on x
+    /// and y, so a game that never mentions z behaves exactly as before.
+    pub z: f64,
     pub fields: Vec<(String, Val)>,
 }
 
 impl ThingIr {
+    /// `Cube { w, h, d, color }` — a thing with depth. The scene is 3D if any
+    /// thing is, and only the targets that can draw a box get to say so.
+    pub fn cube(&self) -> Option<(f64, f64, f64, String)> {
+        match self.field("body") {
+            Some(Val::Call(name, args)) if name == "cube" && args.len() == 4 => Some((
+                args[0].num()?,
+                args[1].num()?,
+                args[2].num()?,
+                match &args[3] {
+                    Val::Text(t) => t.clone(),
+                    _ => "#ffffff".into(),
+                },
+            )),
+            _ => None,
+        }
+    }
+
     pub fn field(&self, name: &str) -> Option<&Val> {
         self.fields.iter().find(|(n, _)| n == name).map(|(_, v)| v)
     }
@@ -234,6 +256,22 @@ pub struct Game {
     pub rules: Vec<RuleIr>,
 }
 
+impl Game {
+    /// Any `Cube` in the scene makes it 3D. Not a flag the script has to set:
+    /// a scene either contains a box or it does not, and that is the answer.
+    pub fn is_3d(&self) -> bool {
+        self.things.iter().any(|t| t.cube().is_some())
+    }
+
+    /// How deep the scene is, from the things that actually have depth.
+    pub fn depth(&self) -> f64 {
+        self.things
+            .iter()
+            .filter_map(|t| t.cube().map(|c| c.2))
+            .fold(0.0_f64, f64::max)
+    }
+}
+
 // ============================================================
 // Lowering
 // ============================================================
@@ -251,6 +289,7 @@ pub fn lower(program: &Program) -> (Game, Vec<Diagnostic>) {
     for spawn in &program.spawns {
         let mut fields = Vec::new();
         let at = spawn.at.as_ref().and_then(pair);
+        let z = spawn.at.as_ref().and_then(depth).unwrap_or(0.0);
         if let (Some(node), None) = (&spawn.at, at) {
             let s = node.span();
             diags.push(
@@ -261,7 +300,7 @@ pub fn lower(program: &Program) -> (Game, Vec<Diagnostic>) {
                     s.len,
                     "`at` wants a pair: `at (10.0, 20.0)`",
                 )
-                .hint("two numbers, in parentheses"),
+                .hint("two numbers for a flat game, three for one with depth: `at (10, 20, -80)`"),
             );
         }
         for (name, value) in &spawn.fields {
@@ -278,6 +317,7 @@ pub fn lower(program: &Program) -> (Game, Vec<Diagnostic>) {
         game.things.push(ThingIr {
             name: spawn.part.clone(),
             at,
+            z,
             fields,
         });
     }
@@ -721,31 +761,58 @@ pub fn is_key_name(s: &str) -> bool {
 }
 
 /// `Square { w: 24.0, h: 24.0, color: "#17A34A" }` → `Call("square", [24.0, 24.0, "#17A34A"])`.
+///
+/// `Cube` is the same idea with one more number. A box is still "a shape", and
+/// the backends that can draw one are told everything they need here, once.
 fn shape_of(e: &Expr) -> Option<Val> {
     let Expr::StructLit { path, fields, .. } = e else {
         return None;
     };
-    if path != "Square" {
-        return None;
-    }
     let get = |n: &str| fields.iter().find(|(k, _)| k == n).map(|(_, v)| v);
-    let w = number(get("w")?)?;
-    let h = number(get("h")?)?;
     let color = match get("color")? {
         Expr::Text(t, _) => t.trim_matches('"').to_string(),
         _ => return None,
     };
-    Some(Val::Call(
-        "square".into(),
-        vec![Val::Num(w as f64), Val::Num(h as f64), Val::Text(color)],
-    ))
+    match path.as_str() {
+        "Square" => {
+            let w = number(get("w")?)?;
+            let h = number(get("h")?)?;
+            Some(Val::Call(
+                "square".into(),
+                vec![Val::Num(w as f64), Val::Num(h as f64), Val::Text(color)],
+            ))
+        }
+        "Cube" => {
+            let w = number(get("w")?)?;
+            let h = number(get("h")?)?;
+            let d = number(get("d")?)?;
+            Some(Val::Call(
+                "cube".into(),
+                vec![
+                    Val::Num(w as f64),
+                    Val::Num(h as f64),
+                    Val::Num(d as f64),
+                    Val::Text(color),
+                ],
+            ))
+        }
+        _ => None,
+    }
 }
 
 fn pair(e: &Expr) -> Option<(f64, f64)> {
     match e {
-        Expr::Tuple(items, _) if items.len() == 2 => {
+        Expr::Tuple(items, _) if items.len() >= 2 => {
             Some((number(&items[0])? as f64, number(&items[1])? as f64))
         }
+        _ => None,
+    }
+}
+
+/// The third number of `at (x, y, z)`, when there is one.
+fn depth(e: &Expr) -> Option<f64> {
+    match e {
+        Expr::Tuple(items, _) if items.len() >= 3 => number(&items[2]).map(|n| n as f64),
         _ => None,
     }
 }

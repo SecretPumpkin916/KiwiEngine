@@ -45,7 +45,11 @@ pub fn generate(game: &Game) -> String {
     for thing in &game.things {
         let _ = write!(s, "        .thing(Thing::new(\"{}\")", escape(&thing.name));
         if let Some((x, y)) = thing.at {
-            let _ = write!(s, ".at({x:.1}, {y:.1})");
+            if thing.z == 0.0 {
+                let _ = write!(s, ".at({x:.1}, {y:.1})");
+            } else {
+                let _ = write!(s, ".at3({x:.1}, {y:.1}, {:.1})", thing.z);
+            }
         }
         for (name, value) in &thing.fields {
             match (name.as_str(), value) {
@@ -62,6 +66,16 @@ pub fn generate(game: &Game) -> String {
                     } else {
                         let _ = write!(s, ".field(\"fall\", {})", scalar(v));
                     }
+                }
+                ("body", Val::Call(name, args)) if name == "cube" && args.len() == 4 => {
+                    let w = args[0].num().unwrap_or(0.0);
+                    let h = args[1].num().unwrap_or(0.0);
+                    let d = args[2].num().unwrap_or(0.0);
+                    let color = match &args[3] {
+                        Val::Text(t) => t.clone(),
+                        _ => "#ffffff".into(),
+                    };
+                    let _ = write!(s, ".cube({w:.1}, {h:.1}, {d:.1}, {})", color_of(&color));
                 }
                 ("body", Val::Call(name, args)) if name == "square" && args.len() == 3 => {
                     let w = args[0].num().unwrap_or(0.0);

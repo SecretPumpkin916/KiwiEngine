@@ -21,6 +21,7 @@ pub fn generate(game: &Game) -> String {
     let _ = writeln!(s, "    \"width\": {},", num(game.scene.width as f64));
     let _ = writeln!(s, "    \"height\": {},", num(game.scene.height as f64));
     let _ = writeln!(s, "    \"background\": {}", string(&game.scene.background));
+    let _ = writeln!(s, "    \"is3d\": {},", game.is_3d());
     let _ = writeln!(s, "  }},");
 
     let _ = writeln!(s, "  \"things\": [");
@@ -37,8 +38,9 @@ pub fn generate(game: &Game) -> String {
             .collect();
         let _ = writeln!(
             s,
-            "    {{ \"name\": {}, \"at\": {at}, \"fields\": {{ {} }} }}{comma}",
+            "    {{ \"name\": {}, \"at\": {at}, \"z\": {}, \"fields\": {{ {} }} }}{comma}",
             string(&t.name),
+            num(t.z),
             fields.join(", ")
         );
     }

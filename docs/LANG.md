@@ -251,6 +251,46 @@ over a `const` you could have written yourself.
 
 ---
 
+### 5.1 Depth, when you want it
+
+A Kiwi game is flat until a thing has a thickness. Two changes make it 3D, and
+both are in the vocabulary you already have:
+
+```rust
+#[part]
+struct Crate { pos: Vec2, body: Cube, edible: bool }
+
+spawn Crate at (320.0, 300.0, 200.0) {
+    body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#FFC53D" },
+    edible: true,
+};
+```
+
+- **`at` takes a third number.** Positive `z` is nearer the viewer. Leaving it
+  out means `0.0`, which is exactly where the flat world already was, so no
+  existing file has to change.
+- **`Cube { w, h, d }`** is `Square` with a thickness. One `Cube` anywhere in the
+  scene is what makes the scene 3D — there is no `mode = "3d"` to forget.
+
+**What does not change: rules.** `near`, gravity, `speed` and every `when` still
+work on x and y. Depth is *where a thing sits*, not what it does — a crate far
+behind the player is still reached, because the game is played on a plane. That
+is deliberate: one rule table has to mean the same thing in five targets.
+
+**Who can actually draw it:**
+
+| target | what you get |
+|---|---|
+| `bevy` | real boxes, a perspective camera, one key light and a sky |
+| `html` | the same camera maths on canvas: eight corners, five filled faces |
+| `json` | `"is3d": true`, and a `z` on every thing |
+| `godot` | the front face, plus a warning that says it is flat |
+| `love` | the front face, plus the same warning |
+
+The camera is the part worth knowing: it is placed exactly far enough that one
+pixel at `z = 0` is one pixel on screen (`2·d·tan(fov/2) = height`). That is why
+a 3D level can keep using the coordinates of a flat one, and only `z` is new.
+
 ## 6. `.kiwiwarp` — graphs
 
 ```rust
