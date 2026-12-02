@@ -387,3 +387,24 @@ fn depth_is_something_a_player_can_do() {
         bevy.code
     );
 }
+
+#[test]
+fn depth_has_edges_and_boxes_turn() {
+    let html = build_box(Target::Html);
+    assert!(
+        html.code.contains("depthWorld"),
+        "the browser has no depth bounds"
+    );
+    assert!(
+        html.code.contains("var lim = G.depthWorld / 2"),
+        "nothing stops walking out"
+    );
+    assert!(
+        html.code.contains("Math.cos(e.angle || 0)"),
+        "a spinning box still looks flat"
+    );
+    assert!(
+        html.code.contains("(m.d || 0) + (s.d || 0)"),
+        "landing ignores depth"
+    );
+}

@@ -36,6 +36,14 @@ All notable changes to this project. Format follows
   generated Rust that did not compile; no bundled game used one, so it stayed
   hidden until a `zspeed` field exposed it.
 
+- **A box spins in 3D, and the floor is under you only when you are over it.**
+  `spins` turns a box around y instead of rotating its flat picture; the depth is
+  bounded by the deepest box in the scene; and landing now checks the x/z
+  footprint, so walking off the side of a slab in depth makes you fall. The
+  browser draws a turning box by rotating its eight corners before projection,
+  which is why the idle-drift check in `test-play.mjs` now measures the spin
+  (563 px) and still sees W as much larger (4428 px).
+
 ### Added
 
 - **`kiwi editor --window`** — the editor in a real window, not a tab. It is not

@@ -49,6 +49,11 @@ pub struct Ground;
 #[derive(Component)]
 pub struct Spins;
 
+/// A thing with a thickness. A flat sprite spins on the screen; a box spins
+/// around the vertical axis, which is what "spinning in 3D" means to a viewer.
+#[derive(Component)]
+pub struct BoxDepth(pub f32);
+
 /// Part "edible": vanishes when the player touches it.
 #[derive(Component)]
 pub struct Edible;
@@ -93,9 +98,14 @@ pub fn pull_down(time: Res<Time>, mut q: Query<(&Falling, &mut Velocity)>) {
 }
 
 /// Anything with "spins" turns a little each frame.
-pub fn spin(time: Res<Time>, mut q: Query<(&Spins, &mut Transform)>) {
-    for (_, mut t) in &mut q {
-        t.rotate_z(1.8 * time.delta_secs());
+pub fn spin(time: Res<Time>, mut q: Query<(&Spins, &mut Transform, Option<&BoxDepth>)>) {
+    let step = 1.8 * time.delta_secs();
+    for (_, mut t, depth) in &mut q {
+        if depth.is_some() {
+            t.rotate_y(step);
+        } else {
+            t.rotate_z(step);
+        }
     }
 }
 
@@ -119,12 +129,18 @@ pub fn go_depth(time: Res<Time>, mut q: Query<(&mut Transform, &DepthVelocity)>)
 /// When the player meets the ground, it stands on the ground.
 pub fn land(
     mut player: Query<
-        (&mut Transform, &mut Velocity, &mut Standing, &BoxShape),
+        (
+            &mut Transform,
+            &mut Velocity,
+            &mut Standing,
+            &BoxShape,
+            Option<&BoxDepth>,
+        ),
         (With<Player>, Without<Ground>),
     >,
-    ground: Query<(&Transform, &BoxShape), With<Ground>>,
+    ground: Query<(&Transform, &BoxShape, Option<&BoxDepth>), With<Ground>>,
 ) {
-    let Ok((mut pt, mut pv, mut standing, pshape)) = player.single_mut() else {
+    let Ok((mut pt, mut pv, mut standing, pshape, pdepth)) = player.single_mut() else {
         return;
     };
 
@@ -134,7 +150,13 @@ pub fn land(
     let was_standing = standing.0;
     standing.0 = false;
 
-    for (gt, gshape) in &ground {
+    let half_d = pdepth.map(|d| d.0 * 0.5).unwrap_or(0.0);
+    for (gt, gshape, gdepth) in &ground {
+        // A floor is only under you if you are actually over it in depth.
+        let reach = half_d + gdepth.map(|d| d.0 * 0.5).unwrap_or(0.0);
+        if (pt.translation.z - gt.translation.z).abs() > reach {
+            continue;
+        }
         let top = gt.translation.y + gshape.size.y * 0.5;
         let bottom = pt.translation.y - half_h;
 
@@ -153,11 +175,19 @@ pub fn land(
 }
 
 /// The world's edge: do not let things fly out sideways.
-pub fn keep_inside(world: Res<WorldSize>, mut q: Query<(&mut Transform, &BoxShape)>) {
+pub fn keep_inside(
+    world: Res<WorldSize>,
+    depth: Res<crate::WorldDepth>,
+    mut q: Query<(&mut Transform, &BoxShape)>,
+) {
     for (mut t, shape) in &mut q {
         let half_w = shape.size.x * 0.5;
-        let limit = world.0.x * 0.5 - half_w;
+        let limit = (world.0.x * 0.5 - half_w).max(0.0);
         t.translation.x = t.translation.x.clamp(-limit, limit);
+        if depth.0 > 0.0 {
+            let limit = (depth.0 * 0.5).max(0.0);
+            t.translation.z = t.translation.z.clamp(-limit, limit);
+        }
     }
 }
 

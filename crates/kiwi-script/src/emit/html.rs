@@ -47,12 +47,13 @@ fn data(game: &Game) -> String {
         ));
     }
     format!(
-        "{{\"name\":{},\"width\":{},\"height\":{},\"background\":{},\"is3d\":{},\"things\":[{}],\"rules\":{}}}",
+        "{{\"name\":{},\"width\":{},\"height\":{},\"background\":{},\"is3d\":{},\"depthWorld\":{},\"things\":[{}],\"rules\":{}}}",
         string(&game.scene.name),
         num(game.scene.width as f64),
         num(game.scene.height as f64),
         string(&game.scene.background),
         game.is_3d(),
+        num(game.depth()),
         things.join(","),
         rules_json(game)
     )
@@ -355,6 +356,11 @@ const RUNTIME: &str = r##"
       e.x += e.vx * dt;
       e.y += e.vy * dt;
       e.z += e.zspeed * dt;
+      if (G.depthWorld > 0) {
+        var lim = G.depthWorld / 2;
+        if (e.z > lim) { e.z = lim; e.zspeed = 0; }
+        if (e.z < -lim) { e.z = -lim; e.zspeed = 0; }
+      }
       if (e.spins) e.angle += 1.8 * dt;
       e.on_ground = false;
     }
@@ -367,6 +373,9 @@ const RUNTIME: &str = r##"
         if (!s.alive || s === m || !s.still) continue;
         var across = m.x + m.w > s.x && m.x < s.x + s.w;
         if (!across) continue;
+        // A floor is only under you if you are over it in depth too.
+        var reach = ((m.d || 0) + (s.d || 0)) / 2;
+        if (Math.abs((m.z || 0) - (s.z || 0)) > reach) continue;
         var mBottom = m.y + m.h, sTop = s.y;
         if (m.vy >= 0 && mBottom <= sTop + 0.5 && mBottom > sTop - Math.max(30, m.h)) {
           m.y = sTop - m.h;
@@ -429,10 +438,22 @@ const RUNTIME: &str = r##"
   function drawBox(e) {
     var hw = e.w / 2, hh = e.h / 2, hd = e.d / 2;
     var X = e.x + hw - W / 2, Y = H / 2 - (e.y + hh);
-    var f = [proj(X - hw, Y - hh, e.z + hd), proj(X + hw, Y - hh, e.z + hd),
-             proj(X + hw, Y + hh, e.z + hd), proj(X - hw, Y + hh, e.z + hd)];
-    var b = [proj(X - hw, Y - hh, e.z - hd), proj(X + hw, Y - hh, e.z - hd),
-             proj(X + hw, Y + hh, e.z - hd), proj(X - hw, Y + hh, e.z - hd)];
+    // `spins` on a box is a turn around the vertical axis, not a flat spin.
+    // Rotate the eight corners in world space, then project: the silhouette
+    // changes the way a turning cube really does.
+    var ca = Math.cos(e.angle || 0), sa = Math.sin(e.angle || 0);
+    var turn = function (dx, dz) {
+      return { x: dx * ca + dz * sa, z: -dx * sa + dz * ca };
+    };
+    var sides = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
+    var f = sides.map(function (p) {
+      var r = turn(p[0], hd);
+      return proj(X + r.x, Y + p[1], e.z + r.z);
+    });
+    var b = sides.map(function (p) {
+      var r = turn(p[0], -hd);
+      return proj(X + r.x, Y + p[1], e.z + r.z);
+    });
     for (var i = 0; i < 4; i++) {
       var j = (i + 1) % 4;
       ctx.beginPath();

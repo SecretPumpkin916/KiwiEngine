@@ -280,7 +280,10 @@ depth each frame — `speed` for x, `zspeed` for z. `keys.held(Up)` and
 so a crate far behind you is not collected through your back; in a flat game
 both z's are zero, so the old two-axis answer is unchanged. The camera follows
 the player in x and z, which is what makes walking into the scene feel like
-walking rather than shrinking.
+walking rather than shrinking. A `spins` box turns around y (a flat square
+still turns on the screen), the world is bounded in depth by the deepest box,
+and landing checks the footprint in x/z — standing on a slab only works while
+you are actually over it.
 
 **Who can actually draw it:**
 
@@ -448,5 +451,6 @@ Not done yet:
    passed through to the target; only parts, fields, calls and key methods are
    resolved here.
 3. **Full 3D targets.** Godot and LÖVE still draw the front face of a cube and
-   warn about it; they have no 3D backend. There is no rotation or 3D physics
-   beyond walking on the ground plane and jumping on y.
+   warn about it; they have no 3D backend. `spins` turns a box around y, the
+   depth is bounded, and landing checks the x/z footprint — but there is no
+   rigid-body physics, stacking, or jumping onto another box yet.

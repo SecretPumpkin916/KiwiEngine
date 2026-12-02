@@ -76,6 +76,11 @@ pub mod prelude {
 #[derive(Resource, Clone, Copy)]
 pub struct WorldSize(pub Vec2);
 
+/// How deep the playable space is, measured from the deepest box in the scene.
+/// Flat games have zero depth and are clamped on x only, as before.
+#[derive(Resource, Clone, Copy, Default)]
+pub struct WorldDepth(pub f32);
+
 /// The score. It belongs to no thing, so it is a setting.
 #[derive(Resource, Default, Deref, DerefMut)]
 pub struct Score(pub u32);
@@ -323,6 +328,7 @@ impl Kiwi {
                 parts::spin,
                 parts::go,
                 parts::go_depth,
+                parts::keep_inside,
                 follow,
                 parts::land,
             )
@@ -397,6 +403,12 @@ fn born(
     // enough that a pixel at z = 0 is still a pixel: 2·d·tan(fov/2) == height.
     // So a 3D game can keep using the same coordinates as a flat one.
     let three_d = list.0.iter().any(|t| t.depth.is_some());
+    let world_depth = list
+        .0
+        .iter()
+        .filter_map(|t| t.depth)
+        .fold(0.0_f32, f32::max);
+    commands.insert_resource(WorldDepth(world_depth));
     if three_d {
         let fov = 45f32.to_radians();
         let dist = (world.0.y * 0.5) / (fov * 0.5).tan();
@@ -446,6 +458,7 @@ fn born(
             match t.depth {
                 // A box: real geometry, so it gets smaller/larger with z.
                 Some(d) => {
+                    e.insert(BoxDepth(d));
                     e.insert((
                         Mesh3d(meshes.add(Cuboid::new(s.x, s.y, d))),
                         MeshMaterial3d(materials.add(StandardMaterial {
