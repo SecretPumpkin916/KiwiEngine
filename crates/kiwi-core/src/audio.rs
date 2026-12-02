@@ -286,16 +286,16 @@ pub fn setup_sounds(
     info!("sounds: jump, land, bite — bright, dull, and a room (synthesised, no assets)");
 }
 
-/// How loud a landing is, and how dull: the solver's impact, the distance to the
-/// ear, and whatever is between the two.
+/// How loud a landing is, and how dull: the solver's impact, the distance from
+/// the ear, and whatever is between the two.
 ///
 /// Split out from the system because it is the one part of "a crate fell over
 /// there" that can be checked without a mixer: a thud behind a wall must come
 /// out quieter and duller than the same thud in the open, and a hard landing
 /// must beat a gentle one.
-pub fn landing(at: [f32; 3], impact: f32, walls: &[Aabb]) -> (f32, f32) {
-    let heard = acoustics::between(EAR, at, walls);
-    let d = Vec3::from(at).length();
+pub fn landing(ear: [f32; 3], at: [f32; 3], impact: f32, walls: &[Aabb]) -> (f32, f32) {
+    let heard = acoustics::between(ear, at, walls);
+    let d = (Vec3::from(at) - Vec3::from(ear)).length();
     let hit = (impact / 900.0).clamp(0.0, 1.0);
     (
         attenuate(d) * heard.through * (0.25 + 0.75 * hit),
@@ -318,11 +318,11 @@ pub const AUDIBLE: f32 = 0.01;
 /// fell behind a wall is quiet, and four of those should not crowd out the one
 /// that landed next to you. Sorting by the gain each one would actually have is
 /// the only order that keeps the mix honest.
-pub fn audible_landings(thuds: &[Thud], walls: &[Aabb]) -> Vec<(Thud, f32, f32)> {
+pub fn audible_landings(ear: [f32; 3], thuds: &[Thud], walls: &[Aabb]) -> Vec<(Thud, f32, f32)> {
     let mut heard: Vec<(Thud, f32, f32)> = thuds
         .iter()
         .map(|t| {
-            let (gain, dull) = landing(t.at, t.impact, walls);
+            let (gain, dull) = landing(ear, t.at, t.impact, walls);
             (*t, gain, dull)
         })
         .filter(|(_, gain, _)| *gain > AUDIBLE)
@@ -332,17 +332,33 @@ pub fn audible_landings(thuds: &[Thud], walls: &[Aabb]) -> Vec<(Thud, f32, f32)>
     heard
 }
 
-/// Ears at the screen's centre. Not on the camera: the camera follows the
-/// player, and a listener that moves with the sound source panning is always
-/// centred — which is why a moving microphone makes a bad listener.
+/// Marks the thing that does the hearing.
+#[derive(Component)]
+pub struct Ears;
+
+/// Ears where the player is, because that is where the camera is.
+///
+/// They used to sit at the world origin, which is correct only for a level that
+/// fits on one screen: on a wider one, every sound was placed relative to the
+/// middle of the map rather than to the player, so a coin two screens to the
+/// right arrived from the right even when it was off to your left. Bevy's
+/// `SpatialListener` does the panning, so moving it is the whole fix.
 pub fn spawn_ears(mut commands: Commands) {
-    commands.spawn((SpatialListener::new(40.0), Transform::default()));
+    commands.spawn((SpatialListener::new(40.0), Transform::default(), Ears));
 }
 
-/// Where the two ears are, in world space. The listener is spawned at the
-/// origin and never moves, so this is a constant — but naming it keeps the
-/// acoustic code reading "from the ear to the sound" rather than "from zero".
-const EAR: [f32; 3] = [0.0, 0.0, 0.0];
+/// Put the ears on the player, once a frame, before anything is heard.
+pub fn move_ears(
+    player: Query<&Transform, (With<Player>, Without<Ears>)>,
+    mut ears: Query<&mut Transform, With<Ears>>,
+) {
+    let Ok(at) = player.single() else {
+        return;
+    };
+    for mut ear in &mut ears {
+        ear.translation = at.translation;
+    }
+}
 
 fn play_one(
     commands: &mut Commands,
@@ -379,6 +395,7 @@ pub fn hear_events(
     mut sound: ResMut<Sound>,
     score: Res<Score>,
     mut thuds: ResMut<Thuds>,
+    ears: Query<&Transform, With<Ears>>,
     player: Query<(Entity, &Transform, &Velocity), With<Player>>,
     obstacles: Query<(&Transform, &BoxShape, Option<&BoxDepth>), Without<Player>>,
 ) {
@@ -394,7 +411,11 @@ pub fn hear_events(
 
     let now = velocity.0.y;
     let was_vy = sound.last.insert(entity, now).unwrap_or(0.0);
-    let distance = at.translation.length();
+    let ear = ears
+        .single()
+        .map(|t| t.translation)
+        .unwrap_or(at.translation);
+    let distance = (at.translation - ear).length();
 
     // What stands between the ear and the source. Every solid box in the level
     // is a candidate; `between` decides how much of the path each one takes and
@@ -412,14 +433,14 @@ pub fn hear_events(
             )
         })
         .collect();
-    let audible = acoustics::between(EAR, at.translation.to_array(), &walls);
+    let audible = acoustics::between(ear.to_array(), at.translation.to_array(), &walls);
     let gain = attenuate(distance) * audible.through;
 
     // Landings come from the solver, not from a player query: every body that
     // hit something hard enough is audible, and each is occluded relative to
     // wherever *it* landed. A crate falling behind a wall is the whole point of
     // the acoustics module, and it can only be heard if the crate speaks.
-    for (thud, gain, dull) in audible_landings(&thuds.0, &walls) {
+    for (thud, gain, dull) in audible_landings(ear.to_array(), &thuds.0, &walls) {
         // Falling toward the floor shortens the sound: the listener is closing
         // on where it happened.
         let pitch = 1.0 + thud.impact / GAME_SOUND_SPEED;
@@ -468,6 +489,10 @@ pub fn hear_events(
 mod tests {
     use super::*;
 
+    /// The ear at the world origin, which is where the listener starts before
+    /// `move_ears` has run. Tests that care about position build their own.
+    const EAR: [f32; 3] = [0.0, 0.0, 0.0];
+
     #[test]
     fn loud_at_the_listener_and_quiet_across_the_level() {
         assert!((attenuate(0.0) - 1.0).abs() < 1e-6);
@@ -515,12 +540,12 @@ mod tests {
                 ..loud
             })
             .collect();
-        let picked = audible_landings(&many, &[]);
+        let picked = audible_landings(EAR, &many, &[]);
         assert_eq!(picked.len(), MAX_THUDS);
         // Ordered loudest first, and dropping the ones nobody would hear.
         assert!(picked.windows(2).all(|w| w[0].1 >= w[1].1));
         assert!(
-            audible_landings(&[quiet], &[]).is_empty(),
+            audible_landings(EAR, &[quiet], &[]).is_empty(),
             "an inaudible thud was played"
         );
     }
@@ -529,8 +554,8 @@ mod tests {
     fn a_landing_behind_a_wall_is_quieter_and_duller_than_one_in_the_open() {
         let crate_at = [300.0, 40.0, 0.0];
         let wall = Aabb::new(Vec3::new(150.0, 0.0, 0.0), Vec3::new(40.0, 300.0, 300.0));
-        let open = landing(crate_at, 600.0, &[]);
-        let behind = landing(crate_at, 600.0, &[wall]);
+        let open = landing(EAR, crate_at, 600.0, &[]);
+        let behind = landing(EAR, crate_at, 600.0, &[wall]);
         assert!(
             open.0 > behind.0,
             "a wall did not quieten: {open:?} {behind:?}"
@@ -541,12 +566,12 @@ mod tests {
         );
 
         // A hard landing beats a gentle one, everywhere.
-        let soft = landing(crate_at, 200.0, &[]);
+        let soft = landing(EAR, crate_at, 200.0, &[]);
         assert!(open.0 > soft.0);
 
         // And distance: the same thud across the level is quieter than at the
         // ear, which is what makes the sound located at all.
-        let near = landing([10.0, 10.0, 0.0], 600.0, &[]);
+        let near = landing(EAR, [10.0, 10.0, 0.0], 600.0, &[]);
         assert!(near.0 > open.0);
     }
 

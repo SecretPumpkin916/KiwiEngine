@@ -341,6 +341,7 @@ impl Kiwi {
             (
                 physics::integrate,
                 parts::rescue,
+                audio::move_ears,
                 audio::hear_events,
                 follow,
                 parts::spin,

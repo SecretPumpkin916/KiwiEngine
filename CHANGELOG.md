@@ -14,6 +14,12 @@ All notable changes to this project. Format follows
   Only vertical contacts count: sliding along a wall is a contact, not a landing,
   and gravity alone (3.75 px/s per sub-step) stays under the 120 px/s threshold,
   so a settled level does not hum.
+- **The ears followed the world, not the player.** The `SpatialListener` sat at
+  the origin while the camera followed the player, so on a level wider than one
+  screen every sound was placed relative to the middle of the map: a coin two
+  screens to the right arrived from the right when it was off to your left.
+  `move_ears` now copies the player's transform onto the listener before anything
+  is heard, and the occlusion path is measured from there too.
 - **Godot and LÖVE have the room too**, from the same Schroeder network written
   in their own languages (delays divided by their sample rate), so all four
   runnable targets play four baked buffers per sound. The tail scales with the

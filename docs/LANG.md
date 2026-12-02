@@ -417,10 +417,11 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   The tail scales with the window: a 1920 px level rings twice as long as a
   960 px one, because it is a bigger room. Without it every sound happens inside
   your ear.
-- **Panning** puts a sound to the left in the left ear: Bevy's `SpatialPlayer`
-  from the emitter's `Transform`, the browser's `StereoPannerNode` from the
-  sound's x on screen, LÖVE's `Source:setPosition` with the source placed 100 px
-  in front and offset sideways — and LÖVE's own distance attenuation switched
+- **Panning** puts a sound to the left in the left ear: Bevy's `SpatialListener`
+  follows the player each frame (it used to sit at the world origin, which is
+  only right for a level that fits one screen), the browser's `StereoPannerNode`
+  takes the sound's x on screen, and LÖVE's `Source:setPosition` places the
+  source 100 px in front and offset sideways — and LÖVE's own distance attenuation switched
   off, because two attenuation models in series is one sound that vanishes at
   the wrong distance.
 - **Events** are jumps, landings and coins. A landing is not an input event but
