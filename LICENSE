@@ -1,21 +1,225 @@
-MIT License
+# Reciprocal Source License (RSL) v1.0
 
-Copyright (c) 2026 SecretPumpkin
+Copyright (C) 2026 SecretPumpkin
+Work: Kiwi
+Original location: [REPOSITORY URL]
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This License is a **conditional copyright license**. You are granted the rights set out in Section 1 **only for so long as You comply with every condition of this License**. If any condition is not met, no permission is granted, or permission terminates automatically, and Your use of the Work constitutes copyright infringement.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+---
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+## 0. Definitions
+
+**0.1 "Work"** means the software source code, object code, documentation, data, model weights, configuration files and any other copyrightable subject matter distributed with this License, together with all subsequent versions.
+
+**0.2 "Source Code"** means the preferred form for making modifications to the Work, including all scripts, configuration files and interface definitions required to build, install and run it.
+
+**0.3 "Modified Version"** means any work resulting from copying, adapting, translating, compiling or otherwise deriving from all or part of the Work.
+
+**0.4 "Larger Work"** means a work that combines the Work or a Modified Version with other independent material.
+
+**0.5 "Distribute"** means to make the Work or a Modified Version available to any third party by any means, including copying, distributing, publishing, listing on an application store, deploying as a publicly accessible network service, or embedding in a deliverable.
+
+**0.6 "Commercial Use"** means use for direct or indirect commercial advantage or monetary compensation, including sale, paid subscription, advertising revenue, use as a component of a paid product or service, and use in the internal business operations of an enterprise.
+
+**0.7 "AI System"** means any model, agent, retrieval-augmented system, code assistant or service that is trained, fine-tuned, distilled, quantized, embedded, indexed or retrieved by machine learning means, together with any service made available to third parties through it.
+
+**0.8 "Ingest"** means to input, crawl, scrape, index, embed, train on, fine-tune with, evaluate against, retrieve from, or otherwise incorporate all or part of the Work into an AI System, whether at the training, inference or data-processing stage, and whether or not the content has been reformatted, transformed or vectorized.
+
+**0.9 "Output"** means any content generated or derived by an AI System from Ingesting the Work, including code, text, datasets, model parameters, embeddings, retrieval results and any downstream modification of the foregoing.
+
+**0.10 "You"** means the natural person, legal entity or unincorporated organization exercising rights under this License. An entity and any affiliate it controls are deemed a single entity for purposes of this License.
+
+---
+
+## 1. Grant
+
+Subject to Your continued compliance with all conditions of this License, the Copyright Holder grants You a worldwide, non-exclusive, royalty-free license, transferable only together with a copy of this License, to:
+
+(a) reproduce, run and modify the Work;
+(b) Distribute the Work and Modified Versions;
+(c) use the Work for Commercial Use;
+(d) incorporate the Work into a Larger Work.
+
+This grant takes effect upon Your first use of the Work and requires no further signature.
+
+---
+
+## 2. Attribution and Marks
+
+**2.1** You must retain, in every copy, Modified Version and Larger Work, the complete and prominent copyright notice, the full text of this License and the disclaimer. You may not remove, obscure, rewrite or weaken them, including by comment.
+
+**2.2** You may not remove, conceal or alter the author's name, the project name, logos, marks or the original source URL.
+
+**2.3** When You Distribute a Modified Version, You must state clearly, in the project documentation and in any user-visible "About" screen, that the work "is based on Kiwi and modified by You", together with the original location.
+
+**2.4** Without the Copyright Holder's prior written consent, a Modified Version may not use the original project name, logo, or any name or mark confusingly similar to them.
+
+**2.5** You may not state or imply that the Copyright Holder endorses, warrants or supports Your product, service or Modified Version.
+
+**2.6** This License grants no trademark, trade name or domain name rights. Use of the marks in Section 2.2 requires separate permission.
+
+---
+
+## 3. File-Level Source Disclosure (Weak Copyleft)
+
+**3.1** When You Distribute the Work or a Modified Version to any third party, You must at the same time provide that third party with the complete Source Code under this License, and may charge no more than the cost of the medium of transmission.
+
+**3.2** The disclosure obligation is bounded by **the individual files You modify**. The following must be made available under this License:
+
+(a) every original file that You modified;
+(b) every file that You added which calls the Work's interfaces, inherits from the Work's types, or depends on the Work's internal structure in order to run;
+(c) the build scripts and configuration files necessary for (a) and (b).
+
+**3.3** Other material combined with the Work that is independent and does not fall within Section 3.2(b) is not subject to this License and may be licensed under its own terms. Merely placing the Work on the same storage medium or in the same installer as other works does not constitute modification and does not trigger this Section.
+
+**3.4** You may not impose any additional terms or technological measures on any recipient that restrict the exercise of the rights granted by this License, including any prohibition on commercial use, further distribution or modification.
+
+---
+
+## 4. Artificial Intelligence and Automated Access
+
+**4.1 Conditional permission.** Any Ingest constitutes an exercise of the reproduction and adaptation rights granted in Section 1 and is conditioned on full compliance with this Section. Any Ingest that does not comply with this Section is unauthorized from the outset.
+
+**4.2 Open-source safe harbour.** Ingest is permitted without further authorization, and Sections 4.4 to 4.6 do not apply, if the resulting AI System satisfies all of the following:
+
+(a) its model weights and inference code are made available to the public under this License or terms substantially equivalent to it;
+(b) its training data manifest, including the Work, is publicly disclosed in a verifiable manner;
+(c) Output derived from the Work is handled in accordance with Section 4.5.
+
+**4.3 Closed-source consideration.** If the AI System does not satisfy Section 4.2, You may only either (a) cease Ingesting immediately and, within thirty (30) days, irretrievably delete the Work from all datasets, indexes, caches and model copies; or (b) obtain the Copyright Holder's separate prior written commercial license. Failing both, Your conduct constitutes infringement.
+
+**4.4 Automated access.** Any automated program that accesses, crawls, scrapes or mirrors the Work must, in addition to complying with this License, comply with any robots.txt, text-and-data-mining reservation, or other machine-readable notice published by the Copyright Holder at the location of the Work. A breach of any such notice terminates all rights granted to You under this License as of the date of breach, and any content so obtained is held without authorization and must be deleted.
+
+**4.5 Output provenance.** Where an Output substantially reproduces the expression of the Work — including verbatim or near-verbatim code fragments, function bodies, comments or documentation passages — that Output is deemed a derivative of the Work, must be licensed under this License, and must be attributed to the source in a machine-readable manner. The Copyright Holder may require You to provide a provenance statement for any specific Output.
+
+**4.6 Downstream effect.** When You deliver datasets, embeddings, models, indexes or Outputs downstream, You must pass on equivalent obligations under this License and state them expressly in the delivery documentation. If a downstream recipient breaches this Section, Your rights terminate as well.
+
+**4.7 Fair quotation.** Quotation of limited portions of the Work for the purpose of criticism, teaching, academic research, news reporting or security auditing, which is not used to build an AI System offered to third parties or a commercial product, is not subject to Sections 4.2 to 4.6, provided Section 2 attribution is given.
+
+**4.8 Interpretation.** The parties acknowledge that this Section is a contractual determination of whether Ingest constitutes reproduction and adaptation. You may not argue that this Section does not apply on the ground that the model does not store the original, or that Output is not a derivative work.
+
+---
+
+## 5. Commercial Use
+
+**5.1** Commercial Use requires no license fee, but requires full compliance with Sections 2, 3 and 4.
+
+**5.2** If You wish to use the Work in closed-source form — including closed-source integration, closed-source distribution or closed-source SaaS deployment — You must obtain the Copyright Holder's separate prior written license. The Copyright Holder may charge a fee or impose conditions for that license, which is independent of this License.
+
+**5.3** This License creates no partnership, agency, employment or joint venture, and imposes no liability on the Copyright Holder for Your products.
+
+---
+
+## 6. Patents
+
+**6.1 Patent grant.** The Copyright Holder grants You a worldwide, non-exclusive, royalty-free, irrevocable (except as provided in Section 6.2) patent license to make, use, sell, offer for sale, import and otherwise exploit the Work, limited to those patent claims necessarily infringed by the Work alone.
+
+**6.2 Patent retaliation.** If You institute patent litigation against the Copyright Holder or any user of the Work, including a cross-claim in litigation, alleging that the Work or a Modified Version infringes a patent, all rights granted to You under this License, including the patent license in Section 6.1, terminate as of the date the litigation is filed.
+
+**6.3** This Section does not apply to patents You obtained independently and which are unrelated to the Work.
+
+---
+
+## 7. Termination and Cure
+
+**7.1** If You breach any condition of this License, all rights granted to You terminate automatically, without notice from the Copyright Holder.
+
+**7.2** If the breach is a first breach and You completely cease the breaching conduct, delete the infringing material and cure the outstanding obligations within thirty (30) days of receiving written notice from the Copyright Holder, Your rights are reinstated automatically upon cure.
+
+**7.3** Upon termination You must immediately cease all use, delete and destroy all copies, Modified Versions and derived data, including any Ingested content, embeddings and related caches, and provide the Copyright Holder with written confirmation of that destruction.
+
+**7.4** Sections 2, 4.5, 7.3, 8 and 9 survive termination of this License.
+
+---
+
+## 8. Disclaimer of Warranty
+
+THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. THE WORK MAY CONTAIN DEFECTS, ERRORS OR BE UNSUITABLE FOR YOUR PURPOSES. YOU BEAR THE ENTIRE RISK OF USING THE WORK.
+
+## 9. Limitation of Liability
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE TO YOU FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM THE WORK OR THIS LICENSE. TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE COPYRIGHT HOLDER'S TOTAL AGGREGATE LIABILITY TO YOU SHALL NOT EXCEED THE LICENSE FEES YOU ACTUALLY PAID FOR THE WORK, IF ANY.
+
+## 10. Governing Law and Dispute Resolution
+
+**10.1** If no governing law is specified in this License, disputes are resolved under the law applicable by operation of the conflict-of-laws rules of the forum.
+
+**10.2** Nothing in this Section limits the Copyright Holder's right to bring proceedings for copyright infringement in any jurisdiction where the infringement occurs, copyright being territorial in nature.
+
+**10.3** If any provision of this License is held invalid or unenforceable, that provision shall be limited or eliminated to the minimum extent necessary and the remaining provisions shall remain in full force and effect.
+
+## 11. Miscellaneous
+
+**11.1** This License is the entire agreement between the parties concerning the Work and supersedes any prior oral or written communication.
+
+**11.2** The Copyright Holder may publish new versions of this License. A new version applies only to versions of the Work obtained after its publication. You may continue to comply with the version applicable when You obtained the Work.
+
+**11.3** This License is executed in the English language, which shall prevail. The Chinese translation is provided for reference only and does not vary the English text.
+
+---
+
+# Annex A — How to Apply
+
+## A.1 Placement
+
+1. Save this file as `LICENSE` in the project root.
+2. Replace all `[BRACKETED]` placeholders.
+3. State the following at the top of `README.md`:
+
+```
+This project is licensed under the Reciprocal Source License (RSL) v1.0.
+
+RSL is a source-available license. It is NOT an OSI-approved open source
+license, because it conditions the rights granted on compliance with its
+AI/ingestion and file-level disclosure requirements.
+
+Full terms: see the LICENSE file.
+```
+
+## A.2 Source file header
+
+```
+Copyright (C) 2026 SecretPumpkin
+SPDX-License-Identifier: LicenseRef-RSL-1.0
+Licensed under the Reciprocal Source License (RSL) v1.0.
+Full terms in the LICENSE file at the project root.
+This is a source-available license, not an OSI-approved open source license.
+```
+
+## A.3 robots.txt (configure this — Section 4.4 depends on it)
+
+```
+# Reciprocal Source License v1.0, Section 4.4 - TDM reservation
+# The contents of this repository may not be used for AI training,
+# fine-tuning, indexing or dataset construction unless the requirements
+# of Section 4 of the LICENSE are met in full.
+
+User-agent: GPTBot
+Disallow: /
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: Google-Extended
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: *
+Allow: /
+```
+
+## A.4 Commercial licensing contact
+
+```
+For commercial or closed-source licensing, contact: secretpumpkin@keemail.me
+```
+
+---
+
+*This document is a general template and does not constitute legal advice. Have it reviewed by qualified counsel in Your jurisdiction before publishing.*

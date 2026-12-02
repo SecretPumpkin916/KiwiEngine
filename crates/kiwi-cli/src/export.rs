@@ -233,11 +233,17 @@ pub fn native(root: &Path, game: &str, os: &str) -> Result<PathBuf, String> {
     fs::write(bundle.join("Cargo.toml"), standalone_manifest(game)).map_err(|e| e.to_string())?;
     fs::write(bundle.join("src/main.rs"), &build.code).map_err(|e| e.to_string())?;
 
+    // Section 2.1 of the license: the notice and the full text travel with
+    // every copy. A bundle that links the engine is a copy of the engine.
+    let license = root.join("LICENSE");
+    fs::copy(&license, bundle.join("LICENSE")).map_err(|e| e.to_string())?;
+
     // the engine, copied in and de-workspaced
     let core_src = root.join("crates/kiwi-core/src");
     let core_out = bundle.join("kiwi-core");
     fs::create_dir_all(core_out.join("src")).map_err(|e| e.to_string())?;
     fs::write(core_out.join("Cargo.toml"), engine_manifest()).map_err(|e| e.to_string())?;
+    fs::copy(&license, core_out.join("LICENSE")).map_err(|e| e.to_string())?;
     for entry in fs::read_dir(&core_src)
         .map_err(|e| e.to_string())?
         .flatten()
@@ -255,6 +261,8 @@ pub fn native(root: &Path, game: &str, os: &str) -> Result<PathBuf, String> {
     notes.push_str(&format!("Kiwi export: {game} for {os}\n\n"));
     notes.push_str("This folder is a complete Rust project. It contains the engine\n");
     notes.push_str("source, so it builds without the Kiwi repository.\n\n");
+    notes.push_str("The engine in kiwi-core/ is under the Reciprocal Source License v1.0;\n");
+    notes.push_str("LICENSE must stay with it. Your own game code is yours to license.\n\n");
     notes.push_str("  cd here, then:\n");
 
     let mut cmd = Command::new("cargo");
@@ -341,7 +349,9 @@ fn standalone_manifest(game: &str) -> String {
 name = "{game}"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+# Your game is yours to license. The engine in kiwi-core/ is not: it is under
+# the Reciprocal Source License (see LICENSE), and the LICENSE file must stay
+# next to it in any copy you distribute.
 
 [dependencies]
 kiwi-core = {{ path = "kiwi-core" }}
@@ -364,7 +374,7 @@ fn engine_manifest() -> String {
 name = "kiwi-core"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license = "LicenseRef-RSL-1.0"
 description = "Kiwi engine: Bevy concepts, named for people"
 
 [dependencies]

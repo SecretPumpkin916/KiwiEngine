@@ -11,8 +11,10 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
-authors = ["Kiwi contributors"]
+# Source-available, not OSI open source: see LICENSE. An SPDX LicenseRef is the
+# only honest way to say that in a `license` field.
+license = "LicenseRef-RSL-1.0"
+authors = ["SecretPumpkin"]
 rust-version = "1.97.1"
 
 [workspace.lints.clippy]

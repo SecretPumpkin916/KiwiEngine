@@ -1,3 +1,9 @@
+// Copyright (C) 2026 SecretPumpkin
+// SPDX-License-Identifier: LicenseRef-RSL-1.0
+// Licensed under the Reciprocal Source License (RSL) v1.0.
+// Full terms in the LICENSE file at the project root.
+// This is a source-available license, not an OSI-approved open source license.
+
 //! # `.KiwiCat` — a whole project in one file
 //!
 //! A game is not one file: it is scripts, assets, a name, and a target. Handing

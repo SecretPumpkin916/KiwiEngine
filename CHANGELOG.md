@@ -120,6 +120,17 @@ All notable changes to this project. Format follows
 
 ### Changed
 
+- **MIT is gone; the license is the Reciprocal Source License v1.0.** Kiwi is
+  source-available now, not OSI open source: run, modify, redistribute and sell
+  are still granted, but conditioned on keeping the notices, publishing the files
+  you changed (Section 3, file-level), and the AI-ingestion terms in Section 4.
+  Closed-source distribution and closed-source SaaS need a separate written
+  license. The workspace declares `license = "LicenseRef-RSL-1.0"` — an SPDX
+  `LicenseRef`, because no OSI identifier would be true here — and `kiwi export`
+  now copies `LICENSE` into every bundle it writes, a bundle that links the
+  engine being a copy of the engine. `robots.txt` carries the Section 4.4
+  text-and-data-mining reservation.
+
 - **The compiler is a compiler.** `kiwi-script` was a line splitter; it is now a
   lexer (`lexer.rs`) feeding a parser (`parser.rs`) that builds a real tree
   (`ast.rs`) and reports every problem it can find as structured data

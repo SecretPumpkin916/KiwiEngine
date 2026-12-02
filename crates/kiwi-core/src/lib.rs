@@ -1,3 +1,9 @@
+// Copyright (C) 2026 SecretPumpkin
+// SPDX-License-Identifier: LicenseRef-RSL-1.0
+// Licensed under the Reciprocal Source License (RSL) v1.0.
+// Full terms in the LICENSE file at the project root.
+// This is a source-available license, not an OSI-approved open source license.
+
 //! # Kiwi — a small game engine that speaks plainly
 //!
 //! A thin translation layer over Bevy. One belief:

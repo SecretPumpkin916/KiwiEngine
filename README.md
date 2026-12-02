@@ -3,6 +3,14 @@
 **A game engine whose language is a slice of Rust, a compiler with five exits,
 and a project format you can hand someone.**
 
+This project is licensed under the Reciprocal Source License (RSL) v1.0.
+
+RSL is a source-available license. It is **NOT** an OSI-approved open source
+license, because it conditions the rights granted on compliance with its
+AI/ingestion and file-level disclosure requirements.
+
+Full terms: see the [LICENSE](LICENSE) file.
+
 Kiwi is three things that fit together:
 
 1. **A language that is Rust.** Not Rust-like — a subset of Rust. Braces, no
@@ -402,4 +410,11 @@ keyword in the parser, and keep the plain vocabulary.
 
 ## License
 
-MIT © 2026 SecretPumpkin. See [LICENSE](LICENSE).
+[Reciprocal Source License (RSL) v1.0](LICENSE), © 2026 SecretPumpkin.
+
+Source-available, not OSI open source. You may run, modify, redistribute and use
+it commercially; in exchange you keep the notices, publish the files you changed
+(Section 3, file-level), and either meet the open terms of Section 4 or keep your
+model out of it. Closed-source distribution, closed-source SaaS, and training on
+the code without the Section 4 conditions all need a separate written license:
+secretpumpkin@keemail.me.

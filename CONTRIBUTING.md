@@ -91,4 +91,9 @@ Include the script that triggers it, the exact `kiwi build` output, and
 
 ## License
 
-Contributions are accepted under the MIT license, same as the project.
+Contributions are accepted under the Reciprocal Source License (RSL) v1.0, same
+as the project. Because RSL is a licensor-side license with a commercial track
+(Section 5.2), sending a patch also means the Copyright Holder may license your
+contribution under those same terms, including under a separate commercial
+license. If that is not acceptable to you, say so in the pull request before we
+merge it.
