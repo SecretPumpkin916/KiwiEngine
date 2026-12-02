@@ -409,14 +409,18 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 - The whole model lives in one place — `crates/kiwi-core/src/acoustics.rs` — and
   is reimplemented term for term in the other three targets, because a browser
   build that hears a different room is a different game.
-- **Reverb.** A room, baked into the buffer rather than added by the mixer,
-  because `rodio` has no effect chain and the other targets have no mixer at
-  all. All four runnable targets apply a Schroeder network — four comb filters
-  and two all-passes, Freeverb's delays, scaled to the target's sample rate — to
-  each buffer at startup; the browser convolves with decaying noise instead.
-  The tail scales with the window: a 1920 px level rings twice as long as a
-  960 px one, because it is a bigger room. Without it every sound happens inside
-  your ear.
+- **Reverb, in three rooms.** A room is baked into the buffer rather than added
+  by the mixer, because `rodio` has no effect chain and the other targets have no
+  mixer at all. All four runnable targets apply a Schroeder network — four comb
+  filters and two all-passes, Freeverb's delays, scaled to the target's sample
+  rate — at three sizes, and the browser convolves with decaying noise at the
+  same three lengths.
+  Which one plays is decided when the sound happens: `enclosure` measures how far
+  the *nearest wall* is from the ear — in the plane you stand in, and only
+  counting boxes at your height, because a floor twenty pixels under your feet is
+  not a wall and would make every side-on level a closet. Under 120 px is a
+  closet, over 280 px is the open, and the room you are in is the room you hear.
+  Without any of this every sound happens inside your ear.
 - **Panning** puts a sound to the left in the left ear: Bevy's `SpatialListener`
   follows the player each frame (it used to sit at the world origin, which is
   only right for a level that fits one screen), the browser's `StereoPannerNode`
@@ -444,10 +448,10 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 
 Still absent, and not claimed: material properties — wood, stone and glass all
 attenuate the same, because a thing is a box and a box has no material — and a
-room shaped by geometry rather than by size: the tail scales with the window, but
-it does not know where the walls are, so a corridor and a hall of the same width
-sound the same. Diffraction is approximated by the corner detour, which is the
-right *shape* and not the right physics.
+room *shaped* rather than *sized*: three sizes measured from the nearest wall
+means a corridor and a hall of the same width sound the same, and nothing
+reflects off a specific surface. Diffraction is approximated by the corner
+detour, which is the right *shape* and not the right physics.
 
 **Where the five targets stand:**
 

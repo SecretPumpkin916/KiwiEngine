@@ -24,6 +24,7 @@ const html = readFileSync(file, "utf8");
 // stub that records all four turns "a wall makes a sound dull" from a claim into
 // a measurement: the cutoff is a number, and the number has to change.
 const voices = [];
+let rooms = 0;
 const param = (value = 0) => ({
   value,
   setValueAtTime() {},
@@ -54,6 +55,7 @@ class FakeAudio {
     return p;
   }
   createConvolver() {
+    rooms++;
     return { buffer: null, connect() {} };
   }
   createBuffer(ch, len) {
@@ -260,6 +262,22 @@ if (!blockedVoice) {
   }
 }
 
+// 7. And the room is measured, not assumed: a wall 80 px from the ear is a
+//    small room, an empty level is the open, and the page bakes three of them.
+const beside = box(W / 2 + 80, H / 2 - 150, 0, 40, 300, 300);
+const nearRoom = kiwi.enclosure(W / 2, H / 2, 0);
+if (!(Math.abs(nearRoom - 80) < 1)) {
+  fails.push(`the nearest wall is not 80 px away: enclosure = ${nearRoom}`);
+}
+for (const e of ents) e.alive = false;
+const openRoom = kiwi.enclosure(W / 2, H / 2, 0);
+if (!(openRoom >= 500)) {
+  fails.push(`an empty level was not open: enclosure = ${openRoom}`);
+}
+if (rooms < 3) {
+  fails.push(`the page baked ${rooms} room(s): a closet, a room and the open were asked for`);
+}
+
 if (fails.length) {
   console.error(`x ${fails.join("\n  ")}`);
   process.exit(1);
@@ -272,5 +290,6 @@ console.log(
     `  200 px wall through ${thick.through.toFixed(2)}  dull ${thick.dull.toFixed(2)}\n` +
     `  40 px crate through ${crate.through.toFixed(2)}  dull ${crate.dull.toFixed(2)}\n` +
     `  in the open the page plays at ${openVoice ? openVoice.filter.frequency.value.toFixed(0) : "?"} Hz` +
-    `, behind a wall at ${blockedVoice ? blockedVoice.filter.frequency.value.toFixed(0) : "?"} Hz`,
+    `, behind a wall at ${blockedVoice ? blockedVoice.filter.frequency.value.toFixed(0) : "?"} Hz\n` +
+    `  rooms baked: ${rooms}; nearest wall 80 px vs ${openRoom.toFixed(0)} px`,
 );

@@ -133,6 +133,84 @@ pub fn between(from: [f32; 3], to: [f32; 3], walls: &[Aabb]) -> Muffled {
     }
 }
 
+/// Which room a sound happened in.
+///
+/// Not where it is — *how enclosed* it is. A closet and a hall are not the same
+/// room even when the same three sounds are played in them, and a level that is
+/// one big open field should not sound like a corridor. Three sizes is enough to
+/// hear the difference and few enough that every target can bake all three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    /// Walls within ~120 px: a closet, a corridor, the inside of a crate.
+    Small = 0,
+    /// The usual case: a room about a screen across.
+    Mid = 1,
+    /// No wall nearer than ~280 px: a field, a hall, the middle of nothing.
+    Large = 2,
+}
+
+impl Room {
+    /// The room a sound is in, from how far the nearest solid surface is.
+    pub fn of(enclosure: f32) -> Room {
+        if enclosure < 120.0 {
+            Room::Small
+        } else if enclosure < 280.0 {
+            Room::Mid
+        } else {
+            Room::Large
+        }
+    }
+
+    /// The multiplier the reverb's delays and tail are baked at.
+    pub fn scale(self) -> f32 {
+        match self {
+            Room::Small => 0.5,
+            Room::Mid => 1.0,
+            Room::Large => 2.0,
+        }
+    }
+}
+
+/// How far the nearest wall is from the ear, in px.
+///
+/// Two decisions, both about what a room *is*:
+///
+/// * **The plane you stand in.** The distance is measured in x and z only. A
+///   floor is not a wall: in a side-on game the ground is twenty pixels under
+///   your feet, and a 3D distance would call every level in the world a closet.
+/// * **Only walls at your height.** A box whose vertical span does not include
+///   the ear is the ground under you or a ledge above you, not the side of the
+///   room. An empty level is `OPEN`, which is a field and not a mathematical
+///   accident.
+pub fn enclosure(ear: [f32; 3], walls: &[Aabb]) -> f32 {
+    let mut nearest = OPEN;
+    for wall in walls {
+        let (floor, ceiling) = (wall.c[1] - wall.h[1], wall.c[1] + wall.h[1]);
+        if ear[1] < floor || ear[1] > ceiling {
+            continue;
+        }
+        let mut d2 = 0.0f32;
+        for axis in [0, 2] {
+            let lo = wall.c[axis] - wall.h[axis];
+            let hi = wall.c[axis] + wall.h[axis];
+            let over = if ear[axis] < lo {
+                lo - ear[axis]
+            } else if ear[axis] > hi {
+                ear[axis] - hi
+            } else {
+                0.0
+            };
+            d2 += over * over;
+        }
+        nearest = nearest.min(d2.sqrt());
+    }
+    nearest
+}
+
+/// The distance at which a level counts as open. Beyond this, one more wall
+/// changes nothing that can be heard.
+pub const OPEN: f32 = 600.0;
+
 /// Insertion loss in decibels for a given detour, the textbook form, kept
 /// because it is the honest statement of what the `bend` term approximates.
 pub fn insertion_loss(detour: f32) -> f32 {
@@ -249,6 +327,47 @@ mod tests {
             assert!((0.0..=1.0).contains(&m.through));
             assert!((0.0..=1.0).contains(&m.dull));
         }
+    }
+
+    #[test]
+    fn a_wall_beside_you_is_a_smaller_room_than_an_empty_field() {
+        let ear = [0.0, 0.0, 0.0];
+        // Nothing anywhere: open.
+        assert_eq!(enclosure(ear, &[]), OPEN);
+        assert_eq!(Room::of(enclosure(ear, &[])), Room::Large);
+
+        // A wall 60 px away: a closet, and the distance is to the *surface*.
+        let close = wall((0.0, 0.0, 80.0), (100.0, 200.0, 20.0));
+        assert!((enclosure(ear, &[close]) - 60.0).abs() < 1e-4);
+        assert_eq!(Room::of(enclosure(ear, &[close])), Room::Small);
+
+        // The same wall pushed out to 200 px: an ordinary room.
+        let mid = wall((0.0, 0.0, 220.0), (100.0, 200.0, 20.0));
+        assert_eq!(Room::of(enclosure(ear, &[mid])), Room::Mid);
+
+        // Inside a box, the distance is zero, not negative.
+        let inside = wall((0.0, 0.0, 0.0), (50.0, 50.0, 50.0));
+        assert_eq!(enclosure(ear, &[inside]), 0.0);
+        assert_eq!(Room::of(0.0), Room::Small);
+
+        // And the nearest surface is what counts, not the last one examined.
+        let far = wall((0.0, 0.0, 900.0), (100.0, 200.0, 20.0));
+        assert!((enclosure(ear, &[far, close]) - 60.0).abs() < 1e-4);
+
+        // The floor is not a wall, and a ledge above your head is not either:
+        // a side-on level with a ground under it is not a closet.
+        let ground = wall((0.0, 470.0, 0.0), (480.0, 35.0, 0.0));
+        assert_eq!(enclosure(ear, &[ground]), OPEN);
+        let overhead = wall((0.0, -200.0, 0.0), (480.0, 20.0, 0.0));
+        assert_eq!(enclosure(ear, &[overhead]), OPEN);
+    }
+
+    #[test]
+    fn the_three_rooms_are_actually_different_sizes() {
+        assert!(Room::Small.scale() < Room::Mid.scale());
+        assert!(Room::Mid.scale() < Room::Large.scale());
+        // The mid room is the reference, the one the tail length was tuned for.
+        assert_eq!(Room::Mid.scale(), 1.0);
     }
 
     #[test]

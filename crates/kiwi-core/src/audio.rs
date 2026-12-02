@@ -37,7 +37,7 @@ use bevy::audio::{AudioPlayer, AudioSource, PlaybackMode, PlaybackSettings, Spat
 use bevy::prelude::*;
 use std::collections::HashMap;
 
-use crate::acoustics;
+use crate::acoustics::{self, Room};
 use crate::parts::{BoxDepth, BoxShape, Player, Velocity};
 use crate::physics::{Aabb, Thud, Thuds};
 use crate::{Score, WorldSize};
@@ -201,44 +201,61 @@ pub fn room(dry: &[f32], scale: f32) -> Vec<f32> {
 // Wiring
 // ============================================================
 
-/// One sound, baked four ways.
+/// One sound, baked once per room.
 ///
 /// `bright` and `dull` are the same buffer with and without the top, and a wall
-/// crossfades between them. `wet_bright` and `wet_dull` are the same two
-/// buffers after the room: reverb is a property of the space, and a muffled
-/// sound in a big room is still in a big room.
+/// crossfades between them. Behind them are three rooms — small, usual, open —
+/// each baked as a wet pair, because a sound in a closet and the same sound in a
+/// field are not the same sound, and a level is not one room. Which one plays is
+/// decided at the moment of the sound, from `acoustics::enclosure`: how far the
+/// nearest wall is from the ear.
 #[derive(Default, Clone)]
 pub struct Voice {
     bright: Option<Handle<AudioSource>>,
     dull: Option<Handle<AudioSource>>,
-    wet_bright: Option<Handle<AudioSource>>,
-    wet_dull: Option<Handle<AudioSource>>,
+    /// One wet pair per `Room`, indexed by its discriminant.
+    wet: [(Option<Handle<AudioSource>>, Option<Handle<AudioSource>>); 3],
 }
 
 impl Voice {
-    fn bake(assets: &mut Assets<AudioSource>, dry: &[f32], scale: f32) -> Self {
+    fn bake(assets: &mut Assets<AudioSource>, dry: &[f32]) -> Self {
         let dull = lowpass(dry, DULL_HZ);
         let mut add = |bytes: Vec<u8>| {
             Some(assets.add(AudioSource {
                 bytes: bytes.into(),
             }))
         };
+        let mut wet: [(Option<Handle<AudioSource>>, Option<Handle<AudioSource>>); 3] =
+            std::array::from_fn(|_| (None, None));
+        for size in [Room::Small, Room::Mid, Room::Large] {
+            let scale = size.scale();
+            wet[size as usize] = (add(wav(&room(dry, scale))), add(wav(&room(&dull, scale))));
+        }
         Self {
             bright: add(wav(dry)),
             dull: add(wav(&dull)),
-            wet_bright: add(wav(&room(dry, scale))),
-            wet_dull: add(wav(&room(&dull, scale))),
+            wet,
         }
     }
 
-    /// Play it: dry and wet, each split between bright and dull by `occlusion`.
-    fn play(&self, commands: &mut Commands, at: Vec3, gain: f32, dull: f32, pitch: f32) {
+    /// Play it: dry and wet, each split between bright and dull by `occlusion`,
+    /// through the room the sound happened in.
+    fn play(
+        &self,
+        commands: &mut Commands,
+        at: Vec3,
+        gain: f32,
+        dull: f32,
+        pitch: f32,
+        room: Room,
+    ) {
         let dull = dull.clamp(0.0, 1.0);
+        let (wet_bright, wet_dull) = &self.wet[room as usize];
         for (handle, level) in [
             (&self.bright, gain * (1.0 - dull)),
             (&self.dull, gain * dull),
-            (&self.wet_bright, gain * (1.0 - dull) * WET),
-            (&self.wet_dull, gain * dull * WET),
+            (wet_bright, gain * (1.0 - dull) * WET),
+            (wet_dull, gain * dull * WET),
         ] {
             if let Some(h) = handle {
                 play_one(commands, h, at, level, pitch);
@@ -278,11 +295,10 @@ pub fn setup_sounds(
     let mut bite = sweep(880.0, 880.0, 55, 2.0, 0.22);
     bite.extend(sweep(1320.0, 1320.0, 90, 1.8, 0.22));
 
-    // A 960 px level is the reference room; a wider one rings longer.
-    let scale = (world.0.x / 960.0).clamp(0.6, 2.0);
-    sound.jump = Voice::bake(&mut assets, &jump, scale);
-    sound.land = Voice::bake(&mut assets, &land, scale);
-    sound.bite = Voice::bake(&mut assets, &bite, scale);
+    let _ = world;
+    sound.jump = Voice::bake(&mut assets, &jump);
+    sound.land = Voice::bake(&mut assets, &land);
+    sound.bite = Voice::bake(&mut assets, &bite);
     info!("sounds: jump, land, bite — bright, dull, and a room (synthesised, no assets)");
 }
 
@@ -384,9 +400,17 @@ fn play_one(
     ));
 }
 
-/// Play a sound through a wall, in a room.
-fn play(commands: &mut Commands, voice: &Voice, at: Vec3, gain: f32, dullness: f32, pitch: f32) {
-    voice.play(commands, at, gain, dullness, pitch);
+/// Play a sound through a wall, in the room it happened in.
+fn play(
+    commands: &mut Commands,
+    voice: &Voice,
+    at: Vec3,
+    gain: f32,
+    dullness: f32,
+    pitch: f32,
+    room: Room,
+) {
+    voice.play(commands, at, gain, dullness, pitch, room);
 }
 
 /// Listen for the three things worth hearing.
@@ -434,6 +458,9 @@ pub fn hear_events(
         })
         .collect();
     let audible = acoustics::between(ear.to_array(), at.translation.to_array(), &walls);
+    // The room is measured at the ear, because a room is what you are standing
+    // in: the same crate landing sounds tight in a closet and open in a field.
+    let room = Room::of(acoustics::enclosure(ear.to_array(), &walls));
     let gain = attenuate(distance) * audible.through;
 
     // Landings come from the solver, not from a player query: every body that
@@ -451,6 +478,7 @@ pub fn hear_events(
             gain,
             dull,
             pitch,
+            room,
         );
     }
     thuds.0.clear();
@@ -467,6 +495,7 @@ pub fn hear_events(
             gain,
             audible.dull,
             pitch,
+            room,
         );
     }
 
@@ -480,6 +509,7 @@ pub fn hear_events(
             gain,
             audible.dull,
             1.0,
+            room,
         );
         sound.last_score = score.0;
     }

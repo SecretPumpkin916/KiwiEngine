@@ -206,7 +206,10 @@ end
 local function add_score(n)
     score = score + (n or 0)
     local p = find("Player")
-    play("bite", 1, 0, 1, p and (p.x + (p.w or 0) / 2) or W / 2)
+    if p then
+        local cx = p.x + (p.w or 0) / 2
+        play("bite", 1, 0, 1, cx, room_of(enclosure({{ cx, p.y + (p.h or 0) / 2, p.z or 0 }})))
+    end
 end
 
 local function vanish(who)
@@ -217,8 +220,9 @@ local function jump(who, v)
     if who then
         who.vy = -(v or 0)
         if who.part == "Player" then
-            play("jump", 1, 0, 1 - math.min(math.abs(v or 0) / 2400, 0.12),
-                who.x + (who.w or 0) / 2)
+            local cx = who.x + (who.w or 0) / 2
+            play("jump", 1, 0, 1 - math.min(math.abs(v or 0) / 2400, 0.12), cx,
+                room_of(enclosure({{ cx, who.y + (who.h or 0) / 2, who.z or 0 }})))
         end
     end
 end
@@ -412,21 +416,22 @@ local function to_source(samples)
 end
 
 function build_sounds()
-    -- A bigger level is a bigger room: the tail scales with the window.
-    local scale = math.min(2, math.max(0.6, W / 960))
+    -- Three rooms, because a level is not one room: a closet, an ordinary room
+    -- and the open. Which one a sound is played in is measured when it happens,
+    -- from how far the nearest wall is (see `enclosure`).
     local raw = {{
         jump = synth(420, 660, 120, 1.6, 0.32),
         land = synth(150, 90, 140, 2.4, 0.34),
         bite = synth(880, 880, 60, 2.0, 0.22),
     }}
+    local scales = {{ 0.5, 1.0, 2.0 }}
     for kind, dry in pairs(raw) do
         local dull = dull_of(dry, 700)
-        SOUND[kind] = {{
-            to_source(dry),
-            to_source(dull),
-            to_source(room(dry, scale)),
-            to_source(room(dull, scale)),
-        }}
+        local wet = {{}}
+        for i = 1, #scales do
+            wet[i] = {{ to_source(room(dry, scales[i])), to_source(room(dull, scales[i])) }}
+        end
+        SOUND[kind] = {{ dry = {{ to_source(dry), to_source(dull) }}, wet = wet }}
     end
 end
 
@@ -440,27 +445,33 @@ end
 -- has already done that with a model the other three targets agree on. Two
 -- attenuation models in series is not twice the realism; it is a sound that
 -- disappears at the wrong distance.
-play = function(kind, gain, dullness, pitch, x)
+local function play_one(stream, level, pitch, x)
+    local src = stream:clone()
+    src:setVolume(math.min(1, level))
+    src:setPitch(pitch or 1)
+    -- Distance is switched off: this engine already attenuated it with a model
+    -- all four targets share, and two models in series is a sound that vanishes
+    -- at the wrong distance.
+    src:setAttenuationModel("none")
+    -- 100 px in front of the listener, offset sideways: LÖVE pans a mono source
+    -- by where it sits, so this is the stereo image.
+    src:setPosition((x or W / 2) - W / 2, 0, -100)
+    love.audio.play(src)
+end
+
+-- `room` is 0, 1 or 2: a closet, a room, the open. `dullness` is how much of the
+-- sound arrives through a wall. The two dry buffers play at (1 - dullness) and
+-- dullness, and the two wet ones at 22 % of those.
+play = function(kind, gain, dullness, pitch, x, room)
     local pair = SOUND[kind]
     if not pair or gain <= 0.004 then return end
-    -- Dry and wet, each split between bright and dull: a muffled sound in a
-    -- room is still in a room.
     local WET = 0.22
-    local levels = {{
-        gain * (1 - dullness),
-        gain * dullness,
-        gain * (1 - dullness) * WET,
-        gain * dullness * WET,
-    }}
-    for i = 1, #pair do
-        local level = levels[i]
+    local wet = pair.wet[math.min(3, math.max(1, (room or 1) + 1))]
+    for i = 1, 2 do
+        local level = (i == 1) and gain * (1 - dullness) or gain * dullness
         if level > 0.004 then
-            local src = pair[i]:clone()
-            src:setVolume(math.min(1, level))
-            src:setPitch(pitch or 1)
-            src:setAttenuationModel("none")
-            src:setPosition((x or W / 2) - W / 2, 0, -100)
-            love.audio.play(src)
+            play_one(pair.dry[i], level, pitch, x)
+            play_one(wet[i], level * WET, pitch, x)
         end
     end
 end
@@ -529,15 +540,48 @@ local function acoustics(a, b)
         math.min(1, solid_ * (1 - 0.55 * bend))
 end
 
+-- How far the nearest wall is, in px. Measured in x and z only, and only
+-- against boxes at that height: the floor is not a wall, or every side-on level
+-- would be a closet. 600 px is a field, not a mathematical accident.
+local OPEN_ROOM = 600
+
+local function enclosure(at)
+    local nearest = OPEN_ROOM
+    for _, e in ipairs(ents) do
+        if e.alive and solid(e) and (e.w or 0) > 0 then
+            local c = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
+            local h = {{ (e.w or 0) / 2, (e.h or 0) / 2, (e.d or 0) / 2 }}
+            if at[2] >= c[2] - h[2] and at[2] <= c[2] + h[2] then
+                local d2 = 0
+                for k = 1, 3, 2 do
+                    local over = 0
+                    if at[k] < c[k] - h[k] then
+                        over = c[k] - h[k] - at[k]
+                    elseif at[k] > c[k] + h[k] then
+                        over = at[k] - c[k] - h[k]
+                    end
+                    d2 = d2 + over * over
+                end
+                if math.sqrt(d2) < nearest then nearest = math.sqrt(d2) end
+            end
+        end
+    end
+    return nearest
+end
+
+local function room_of(distance)
+    if distance < 120 then return 0 elseif distance < 280 then return 1 else return 2 end
+end
+
 -- What the ear hears of another thing's noise. The ear is on the player,
 -- because that is where the camera is.
 local function hear_at(e)
-    if not player or e == player then return 1, 0 end
+    if not player or e == player then return 1, 0, 1 end
     local ear = {{ player.x + (player.w or 0) / 2, player.y + (player.h or 0) / 2, player.z or 0 }}
     local src = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
     local through, dullness = acoustics(ear, src)
     local d = dist3(ear, src)
-    return through / (1 + (d / 260) ^ 2), dullness
+    return through / (1 + (d / 260) ^ 2), dullness, room_of(enclosure(ear))
 end
 
 -- Every box that found a floor this step makes a noise. Collected first and
@@ -553,7 +597,7 @@ hear_landings = function()
             -- 0.25 at a resting contact, 1.0 at a hard landing: the same curve
             -- as kiwi_core::audio::landing and the browser.
             local impact = 0.25 + 0.75 * math.min(1, math.max(0, (e._impact or 0) / 900))
-            local gain, dullness = hear_at(e)
+            local gain, dullness, room = hear_at(e)
             local loud = gain * impact
             if loud > AUDIBLE then
                 hits[#hits + 1] = {{
@@ -561,6 +605,7 @@ hear_landings = function()
                     gain = loud,
                     dull = dullness,
                     pitch = 1 + (e._impact or 0) / 2400,
+                    room = room,
                 }}
             end
         end
@@ -568,7 +613,7 @@ hear_landings = function()
     table.sort(hits, function(a, b) return a.gain > b.gain end)
     for i = 1, math.min(#hits, MAX_THUDS) do
         local h = hits[i]
-        play("land", h.gain, h.dull, h.pitch, h.x)
+        play("land", h.gain, h.dull, h.pitch, h.x, h.room)
     end
 end
 

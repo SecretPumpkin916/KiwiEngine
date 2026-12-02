@@ -14,6 +14,16 @@ All notable changes to this project. Format follows
   Only vertical contacts count: sliding along a wall is a contact, not a landing,
   and gravity alone (3.75 px/s per sub-step) stays under the 120 px/s threshold,
   so a settled level does not hum.
+- **The room is measured, not assumed.** There are three of them now — a closet,
+  a room, the open — baked per sound in all four targets, and which one plays is
+  decided when the sound happens. `acoustics::enclosure` is the distance to the
+  nearest *wall* from the ear: measured in x and z only, and only against boxes
+  at the ear's height. Both of those are load-bearing. A 3D distance to the
+  nearest surface would call every side-on level a closet, because the ground is
+  twenty pixels under your feet, and it would call the inside of a crate a
+  cathedral. The cost is about 200 ms of startup in a debug build spent baking
+  wet buffers; the release profile is where that belongs, and the sound of a
+  crate landing in a corridor and in a field is no longer the same.
 - **The ears followed the world, not the player.** The `SpatialListener` sat at
   the origin while the camera followed the player, so on a level wider than one
   screen every sound was placed relative to the middle of the map: a coin two

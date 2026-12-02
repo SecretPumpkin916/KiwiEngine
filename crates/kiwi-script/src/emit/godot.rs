@@ -580,10 +580,12 @@ func _wav(samples: PackedFloat32Array) -> AudioStreamWAV:
 	stream.data = data
 	return stream
 
+# Three rooms, because a level is not one room: a closet, an ordinary room and
+# the open. Which one a sound is played in is measured at the moment it happens,
+# from how far the nearest wall is (see `_enclosure`).
+const ROOM_SCALES := [0.5, 1.0, 2.0]
+
 func build_sounds() -> void:
-	# A bigger level is a bigger room: the tail scales with the window, so a
-	# 1920 px level rings twice as long as a 960 px one.
-	var scale: float = clamp(W / 960.0, 0.6, 2.0)
 	for pair in [
 		["jump", _synth(420.0, 660.0, 120, 1.6, 0.32)],
 		["land", _synth(150.0, 90.0, 140, 2.4, 0.34)],
@@ -591,44 +593,49 @@ func build_sounds() -> void:
 	]:
 		var dry: PackedFloat32Array = pair[1]
 		var dull := _dull(dry, 700.0)
-		sounds[pair[0]] = [
-			_wav(dry), _wav(dull), _wav(_room(dry, scale)), _wav(_room(dull, scale))
-		]
+		var wet: Array = []
+		for scale in ROOM_SCALES:
+			wet.append([_wav(_room(dry, scale)), _wav(_room(dull, scale))])
+		sounds[pair[0]] = {"dry": [_wav(dry), _wav(dull)], "wet": wet}
 
 # `dull` is how much of the sound should arrive through a wall, 0..1: the two dry
 # buffers are played at (1 - dull) and dull, and the two wet ones at 22 % of
 # those, which sums back to one sound in a room.
-func _play(kind: String, x: float, y: float, z: float, gain: float, dull: float, pitch: float) -> void:
+func _spawn(stream, x: float, y: float, z: float, level: float, pitch: float) -> void:
+	var p = AudioStreamPlayer3D.new() if THREE_D else AudioStreamPlayer2D.new()
+	p.stream = stream
+	p.volume_db = linear_to_db(level)
+	p.pitch_scale = pitch
+	p.finished.connect(p.queue_free)
+	add_child(p)
+	if THREE_D:
+		p.position = Vector3(x - W / 2.0, H / 2.0 - y, z)
+	else:
+		p.position = Vector2(x - W / 2.0, H / 2.0 - y)
+	p.play()
+
+func _play(kind: String, x: float, y: float, z: float, gain: float,
+		dull: float, pitch: float, room := 1) -> void:
 	if gain <= 0.004 or not sounds.has(kind):
 		return
-	var pair = sounds[kind]
 	# Dry and wet, each split between bright and dull by how occluded it is. The
 	# wet pair is the same sound after the room, at 22 %: a muffled sound in a
 	# room is still in a room.
 	const WET := 0.22
-	var levels := [gain * (1.0 - dull), gain * dull,
-		gain * (1.0 - dull) * WET, gain * dull * WET]
-	for i in range(4):
-		var level: float = levels[i]
-		if level <= 0.004 or i >= pair.size():
+	var dry = sounds[kind]["dry"]
+	var wet = sounds[kind]["wet"][room]
+	for i in range(2):
+		var level: float = gain * ((1.0 - dull) if i == 0 else dull)
+		if level <= 0.004:
 			continue
-		var p = AudioStreamPlayer3D.new() if THREE_D else AudioStreamPlayer2D.new()
-		p.stream = pair[i]
-		p.volume_db = linear_to_db(level)
-		p.pitch_scale = pitch
-		p.finished.connect(p.queue_free)
-		add_child(p)
-		if THREE_D:
-			p.position = Vector3(x - W / 2.0, H / 2.0 - y, z)
-		else:
-			p.position = Vector2(x - W / 2.0, H / 2.0 - y)
-		p.play()
+		_spawn(dry[i], x, y, z, level, pitch)
+		_spawn(wet[i], x, y, z, level * WET, pitch)
 
 # What the ear hears of another thing's noise. The ear is the camera, and the
 # camera is on the player, so walking behind a wall changes what you hear.
-func _hear(e) -> Vector2:
+func _hear(e) -> Vector3:
 	if player == null or player.is_empty() or e == player:
-		return Vector2(1.0, 0.0)
+		return Vector3(1.0, 0.0, 1.0)
 	var ear := Vector3(
 		player["x"] + player.get("w", 0.0) / 2.0,
 		player["y"] + player.get("h", 0.0) / 2.0,
@@ -639,7 +646,7 @@ func _hear(e) -> Vector2:
 		e.get("z", 0.0))
 	var air := _acoustics(ear, src)
 	var gain: float = air.x / (1.0 + pow(ear.distance_to(src) / REF_DIST, 2.0))
-	return Vector2(gain, air.y)
+	return Vector3(gain, air.y, float(_room_of(_enclosure(ear))))
 "##;
 
 /// Physics, as generated GDScript: the same solver as `kiwi-core`, in sub-steps,
@@ -836,7 +843,7 @@ func _hear_landings() -> void:
 		var heard := _hear(e)
 		var gain: float = heard.x * impact
 		if gain > AUDIBLE:
-			hits.append({"e": e, "gain": gain, "dull": heard.y, "pitch": pitch})
+			hits.append({"e": e, "gain": gain, "dull": heard.y, "pitch": pitch, "room": int(heard.z)})
 	hits.sort_custom(func(a, b): return a["gain"] > b["gain"])
 	for i in range(mini(hits.size(), MAX_THUDS)):
 		var h = hits[i]
@@ -845,7 +852,7 @@ func _hear_landings() -> void:
 			e["x"] + e.get("w", 0.0) / 2.0,
 			e["y"] + e.get("h", 0.0),
 			e.get("z", 0.0),
-			h["gain"], h["dull"], h["pitch"])
+			h["gain"], h["dull"], h["pitch"], h["room"])
 
 # ---- acoustics ----
 #
@@ -854,6 +861,36 @@ func _hear_landings() -> void:
 # round what is in the way. Returns (through, dull).
 const WALL_THICKNESS := 48.0
 const BEND := 220.0
+
+# How far the nearest wall is from a point, in px. Measured in x and z only, and
+# only against boxes at that height: the floor is not a wall, or every side-on
+# level would be a closet. 600 px is a field, not a mathematical accident.
+const OPEN_ROOM := 600.0
+
+func _enclosure(at: Vector3) -> float:
+	var nearest := OPEN_ROOM
+	for e in ents:
+		if not e["alive"] or not _solid(e) or not (e.get("w", 0.0) > 0.0):
+			continue
+		var c := Vector3(e["x"] + e.get("w", 0.0) / 2.0, e["y"] + e.get("h", 0.0) / 2.0, e.get("z", 0.0))
+		var h := Vector3(e.get("w", 0.0) / 2.0, e.get("h", 0.0) / 2.0, e.get("d", 0.0) / 2.0)
+		if at[1] < c[1] - h[1] or at[1] > c[1] + h[1]:
+			continue
+		var d2 := 0.0
+		for k in range(3):
+			if k == 1:
+				continue
+			var over := 0.0
+			if at[k] < c[k] - h[k]:
+				over = c[k] - h[k] - at[k]
+			elif at[k] > c[k] + h[k]:
+				over = at[k] - c[k] - h[k]
+			d2 += over * over
+		nearest = min(nearest, sqrt(d2))
+	return nearest
+
+func _room_of(distance: float) -> int:
+	return 0 if distance < 120.0 else (1 if distance < 280.0 else 2)
 
 func _acoustics(from: Vector3, to: Vector3) -> Vector2:
 	var length := from.distance_to(to)

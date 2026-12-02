@@ -648,8 +648,8 @@ const RUNTIME: &str = r##"
   // A room, in 0.4 seconds of noise — longer for a bigger level, because it is
   // a bigger room. Reverb is not decoration: it is the only cue that tells you
   // a sound happened *somewhere* rather than in your ear.
-  function makeIR(a) {
-    var len = Math.floor(a.sampleRate * 0.4 * Math.min(2, Math.max(0.6, W / 960)));
+  function makeIR(a, scale) {
+    var len = Math.floor(a.sampleRate * 0.4 * scale);
     var buf = a.createBuffer(2, len, a.sampleRate);
     for (var ch = 0; ch < 2; ch++) {
       var d = buf.getChannelData(ch);
@@ -661,18 +661,28 @@ const RUNTIME: &str = r##"
     return buf;
   }
 
+  // Three rooms, because a level is not one room: a closet, a normal room, and
+  // the open. The right one is chosen per sound from how far the nearest wall is
+  // (see `enclosure`), so the same crate landing sounds tight up close to a wall
+  // and open in the middle of a field.
+  var ROOM_SCALES = [0.5, 1.0, 2.0];
+
   function audioBus(a) {
     if (bus) return bus;
     var dry = a.createGain();
     dry.gain.value = 1.0;
     dry.connect(a.destination);
-    var conv = a.createConvolver();
-    conv.buffer = makeIR(a);
-    var wet = a.createGain();
-    wet.gain.value = 0.22;
-    conv.connect(wet);
-    wet.connect(a.destination);
-    bus = { dry: dry, wet: conv };
+    var wet = [];
+    for (var i = 0; i < ROOM_SCALES.length; i++) {
+      var conv = a.createConvolver();
+      conv.buffer = makeIR(a, ROOM_SCALES[i]);
+      var send = a.createGain();
+      send.gain.value = 0.22;
+      conv.connect(send);
+      send.connect(a.destination);
+      wet.push(conv);
+    }
+    bus = { dry: dry, wet: wet };
     return bus;
   }
 
@@ -723,6 +733,38 @@ const RUNTIME: &str = r##"
       if (t0 > t1) return null;
     }
     return [t0, t1];
+  }
+
+  // How far the nearest wall is from the ear, in px. Measured in x and z only,
+  // and only against boxes at the ear's height: the floor is not a wall, or every
+  // side-on level in the world would be a closet. `OPEN` is a field, not a
+  // mathematical accident.
+  var OPEN_ROOM = 600;
+
+  function enclosure(x, y, z) {
+    var ear = [W / 2, H / 2, camZ];
+    var point = [x, y, z];
+    var nearest = OPEN_ROOM;
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i];
+      if (!e.alive || !e.still || !(e.w > 0)) continue;
+      var c = [e.x + e.w / 2, e.y + e.h / 2, e.z || 0];
+      var h = [e.w / 2, e.h / 2, (e.d || 0) / 2];
+      if (point[1] < c[1] - h[1] || point[1] > c[1] + h[1]) continue;
+      var d2 = 0;
+      for (var k = 0; k < 3; k += 2) {
+        var lo = c[k] - h[k], hi = c[k] + h[k];
+        var over = point[k] < lo ? lo - point[k] : (point[k] > hi ? point[k] - hi : 0);
+        d2 += over * over;
+      }
+      var d = Math.sqrt(d2);
+      if (d < nearest) nearest = d;
+    }
+    return nearest;
+  }
+
+  function roomOf(d) {
+    return d < 120 ? 0 : (d < 280 ? 1 : 2);
   }
 
   // What the level does to a sound on its way from (x, y, z) to the ear.
@@ -797,6 +839,7 @@ const RUNTIME: &str = r##"
     var t = a.currentTime;
     var out = audioBus(a);
     var p = pitch || 1;
+    var room = roomOf(enclosure(x, y, z));
 
     function voice(f0, f1, ms, type, level, delay) {
       var o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
@@ -819,7 +862,7 @@ const RUNTIME: &str = r##"
         tail = p;
       }
       tail.connect(out.dry);
-      tail.connect(out.wet);
+      tail.connect(out.wet[room]);
       o.start(t + delay);
       o.stop(t + delay + ms / 1000 + 0.02);
     }
@@ -1033,6 +1076,7 @@ const RUNTIME: &str = r##"
     score: function () { return score; },
     units: function () { return { w: W, h: H, is3d: !!G.is3d }; },
     acoustics: function (x, y, z) { return acoustics(x, y, z); },
+    enclosure: function (x, y, z) { return enclosure(x, y, z); },
     hear: function (kind, x, y, z, force, pitch) { hear(kind, x, y, z, force, pitch); }
   };
 
