@@ -149,6 +149,32 @@ impl Aabb {
     }
 }
 
+/// Something hit something hard enough to be heard.
+///
+/// A landing is not an input event and not a rule: it is a fact the solver
+/// discovers, which is why it comes out of the solver. `impact` is the approach
+/// speed in px/s, so the volume of a thud is the speed of the fall and not a
+/// constant someone picked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thud {
+    /// Where it happened: the centre of the box that landed.
+    pub at: [f32; 3],
+    /// How fast it was going when it stopped, px/s.
+    pub impact: f32,
+}
+
+/// The thuds produced this frame, waiting to be heard.
+///
+/// A resource rather than an event because the solver is a pure function in a
+/// system; this is the one-line seam between "what happened" and "what it
+/// sounded like".
+#[derive(Resource, Default)]
+pub struct Thuds(pub Vec<Thud>);
+
+/// Below this, a contact is a box settling, not a box landing (px/s). Gravity
+/// alone gives a resting body 3.75 px/s per sub-step, which must stay silent.
+pub const THUD_MIN: f32 = 120.0;
+
 /// One thing the solver moves.
 #[derive(Clone, Copy, Debug)]
 pub struct Body {
@@ -228,9 +254,9 @@ fn extent(b: &Body, ax: [f32; 2]) -> f32 {
 /// horizontal plane plus the vertical axis. That is the whole difference
 /// between an axis-aligned box and a box: four directions become eight, and a
 /// tilted crate finally occupies the space it is drawn in.
-fn resolve(a: &mut Body, b: &mut Body) {
+fn resolve(a: &mut Body, b: &mut Body) -> Option<Thud> {
     if !a.moving() && !b.moving() {
-        return;
+        return None;
     }
 
     let axes = [
@@ -251,7 +277,7 @@ fn resolve(a: &mut Body, b: &mut Body) {
         let d = (b.p[0] - a.p[0]) * ax[0] + (b.p[2] - a.p[2]) * ax[1];
         let ov = span - d.abs();
         if ov < -CONTACT_EPS {
-            return; // a real gap on this axis: no contact at all
+            return None; // a real gap on this axis: no contact at all
         }
         if ov < best {
             best = ov;
@@ -266,7 +292,7 @@ fn resolve(a: &mut Body, b: &mut Body) {
         let d = b.p[1] - a.p[1];
         let ov = span_y - d.abs();
         if ov < -CONTACT_EPS {
-            return;
+            return None;
         }
         if ov < best {
             best = ov;
@@ -275,14 +301,14 @@ fn resolve(a: &mut Body, b: &mut Body) {
     }
 
     if best == f32::MAX {
-        return;
+        return None;
     }
     let penetration = best.max(0.0);
 
     let (wa, wb) = (a.inv_mass, b.inv_mass);
     let wsum = wa + wb;
     if wsum <= 0.0 {
-        return;
+        return None;
     }
 
     // Separate along the true normal, weighted by inverse mass.
@@ -294,6 +320,13 @@ fn resolve(a: &mut Body, b: &mut Body) {
 
     // Stop the approach, and give the lever arm its due.
     let vn = (a.v[0] - b.v[0]) * n[0] + (a.v[1] - b.v[1]) * n[1] + (a.v[2] - b.v[2]) * n[2];
+    // Landing is only the vertical case: sliding along a wall is a contact, not
+    // a thud, and the sound of it would be a lie.
+    let mut thud = None;
+    if vn < 0.0 && n[1].abs() > 0.5 && -vn > THUD_MIN {
+        let at = if a.moving() { a.p } else { b.p };
+        thud = Some(Thud { at, impact: -vn });
+    }
     if vn < 0.0 {
         let e = a.bounce.max(b.bounce);
         let j = -(1.0 + e) * vn / wsum;
@@ -322,15 +355,17 @@ fn resolve(a: &mut Body, b: &mut Body) {
     } else if n[1] < -0.5 {
         b.grounded = true;
     }
+    thud
 }
 
 /// Move every body for `dt`: gravity, integration, then contact resolution.
 ///
 /// Pure: same bodies in, same bodies out, no world, no window.
-pub fn solve_world(bodies: &mut [Body], dt: f32) {
+pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
     if bodies.is_empty() {
-        return;
+        return Vec::new();
     }
+    let mut thuds = Vec::new();
     let steps = ((dt / MAX_STEP).ceil() as usize).clamp(1, 256);
     let h = dt / steps as f32;
 
@@ -364,7 +399,9 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) {
                 let (head, tail) = bodies.split_at_mut(i + 1);
                 let a = &mut head[i];
                 for b in tail.iter_mut() {
-                    resolve(a, b);
+                    if let Some(thud) = resolve(a, b) {
+                        thuds.push(thud);
+                    }
                 }
             }
         }
@@ -379,6 +416,7 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) {
             }
         }
     }
+    thuds
 }
 
 /// Build the solver's view of the world, then write the answer back.
@@ -390,6 +428,7 @@ pub fn integrate(
     time: Res<Time>,
     world: Res<WorldSize>,
     depth: Res<WorldDepth>,
+    mut thuds: ResMut<Thuds>,
     mut q: Query<(
         Entity,
         &mut Transform,
@@ -482,7 +521,9 @@ pub fn integrate(
         bodies[i].v[1] = *y;
     }
 
-    solve_world(&mut bodies, frame);
+    // The solver is pure; what it heard on the way is handed to the audio
+    // system rather than played from inside the physics.
+    thuds.0.extend(solve_world(&mut bodies, frame));
 
     let mut i = 0;
     for (entity, mut t, shape, d, mut vel, mut zvel, standing, _, _, _, _, _, mut omega) in
@@ -766,6 +807,70 @@ mod tests {
             w[0].omega.abs() > 0.02,
             "an off-centre hit did not turn it: {}",
             w[0].omega
+        );
+    }
+
+    #[test]
+    fn a_fall_that_stops_is_a_thud_and_a_rest_is_not() {
+        let mut w = vec![floor(), cube_at(0.0, 100.0, 20.0)];
+        // One step of a real fall: it is in the air, so nothing lands yet.
+        let air = solve_world(&mut w, 1.0 / 60.0);
+        assert!(
+            air.is_empty(),
+            "a falling box thudded before it landed: {air:?}"
+        );
+
+        // Drop it the rest of the way and step until it is on the floor.
+        let mut landed = Vec::new();
+        for _ in 0..120 {
+            landed.extend(solve_world(&mut w, 1.0 / 60.0));
+        }
+        assert!(
+            !landed.is_empty(),
+            "a box fell 20 px onto a floor in silence"
+        );
+        // The thud is as loud as the fall: ~sqrt(2·900·20) px/s.
+        assert!(
+            landed[0].impact > 120.0 && landed[0].impact < 400.0,
+            "impact = {}",
+            landed[0].impact
+        );
+        assert!((landed[0].at[1] - w[1].p[1]).abs() < 40.0);
+
+        // And then it rests: gravity alone must stay under the threshold,
+        // or a settled level would hum.
+        for _ in 0..60 {
+            let quiet = solve_world(&mut w, 1.0 / 60.0);
+            assert!(quiet.is_empty(), "a resting box kept thudding: {quiet:?}");
+        }
+    }
+
+    #[test]
+    fn sliding_into_a_wall_is_a_contact_not_a_thud() {
+        let wall = Body {
+            p: [40.0, 0.0, 0.0],
+            half: [10.0, 40.0, 40.0],
+            v: [0.0; 3],
+            inv_mass: 0.0,
+            gravity: 0.0,
+            bounce: 0.0,
+            drag: 0.0,
+            angle: 0.0,
+            omega: 0.0,
+            inertia: 0.0,
+            cos: 1.0,
+            sin: 0.0,
+            grounded: false,
+        };
+        let mut w = vec![wall, cube_at(0.0, 0.0, 20.0)];
+        w[1].v = [900.0, 0.0, 0.0];
+        let mut heard = Vec::new();
+        for _ in 0..30 {
+            heard.extend(solve_world(&mut w, 1.0 / 60.0));
+        }
+        assert!(
+            heard.is_empty(),
+            "a box scraping along a wall made landing noises: {heard:?}"
         );
     }
 

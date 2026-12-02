@@ -18,6 +18,53 @@ import { createContext, runInContext } from "node:vm";
 const file = process.argv[2] || "games/box3d/dist/game.html";
 const html = readFileSync(file, "utf8");
 
+// ---- a mixer that remembers ----
+//
+// The page's `hear` builds an oscillator, a gain, a low-pass and a panner. A
+// stub that records all four turns "a wall makes a sound dull" from a claim into
+// a measurement: the cutoff is a number, and the number has to change.
+const voices = [];
+const param = (value = 0) => ({
+  value,
+  setValueAtTime() {},
+  exponentialRampToValueAtTime() {},
+  linearRampToValueAtTime() {},
+});
+class FakeAudio {
+  constructor() {
+    this.currentTime = 0;
+    this.sampleRate = 8000;
+    this.state = "running";
+  }
+  resume() {}
+  createOscillator() {
+    return { type: "", frequency: param(), connect() {}, start() {}, stop() {} };
+  }
+  createGain() {
+    return { gain: param(1), connect() {} };
+  }
+  createBiquadFilter() {
+    const f = { type: "", frequency: param(20000), connect() {} };
+    voices.push({ filter: f });
+    return f;
+  }
+  createStereoPanner() {
+    const p = { pan: param(0), connect() {} };
+    if (voices.length) voices[voices.length - 1].panner = p;
+    return p;
+  }
+  createConvolver() {
+    return { buffer: null, connect() {} };
+  }
+  createBuffer(ch, len) {
+    const data = Array.from({ length: ch }, () => new Float32Array(len));
+    return { getChannelData: (i) => data[i] };
+  }
+  get destination() {
+    return {};
+  }
+}
+
 const ctx2d = new Proxy(
   {
     fill() {},
@@ -53,7 +100,12 @@ const raf = (fn) => {
   }
   return frames;
 };
-const win = { devicePixelRatio: 1, addEventListener: () => {}, requestAnimationFrame: raf };
+const win = {
+  devicePixelRatio: 1,
+  AudioContext: FakeAudio,
+  addEventListener: () => {},
+  requestAnimationFrame: raf,
+};
 const doc = {
   getElementById: () => canvas,
   querySelector: () => null,
@@ -175,6 +227,39 @@ if (!near(aside.through, 1)) {
   fails.push(`a wall beside the line muffled the sound: ${aside.through.toFixed(3)}`);
 }
 
+// 6. And the page actually plays it that way: a sound on the other side of a
+//    wall comes out of a low-pass set low, and one in the open does not.
+const voicesHeard = (x, y) => {
+  voices.length = 0;
+  kiwi.hear("land", x, y, 0, 1, 1);
+  return voices[0];
+};
+
+wall.x = W / 2 + 150;
+wall.y = H / 2 - 40 - 150;
+wall.w = 40;
+wall.h = 300;
+wall.d = 300;
+const blockedVoice = voicesHeard(sx, sy);
+const openVoice = voicesHeard(W / 2 + 5, H / 2 - 5);
+
+if (!blockedVoice) {
+  fails.push("the page played nothing: hear() built no voice");
+} else {
+  const dullCutoff = blockedVoice.filter.frequency.value;
+  const openCutoff = openVoice.filter.frequency.value;
+  if (!(dullCutoff < openCutoff * 0.5)) {
+    fails.push(
+      `a wall did not dull the sound: cutoff ${dullCutoff.toFixed(0)} vs ${openCutoff.toFixed(0)}`,
+    );
+  }
+  // A sound on the right is louder in the right ear.
+  const pan = blockedVoice.panner && blockedVoice.panner.pan.value;
+  if (pan === undefined || !(pan > 0)) {
+    fails.push(`a sound on the right was not panned right: pan = ${pan}`);
+  }
+}
+
 if (fails.length) {
   console.error(`x ${fails.join("\n  ")}`);
   process.exit(1);
@@ -185,5 +270,7 @@ console.log(
     `  open       through ${air.through.toFixed(2)}  dull ${air.dull.toFixed(2)}\n` +
     `  40 px wall through ${blocked.through.toFixed(2)}  dull ${blocked.dull.toFixed(2)}\n` +
     `  200 px wall through ${thick.through.toFixed(2)}  dull ${thick.dull.toFixed(2)}\n` +
-    `  40 px crate through ${crate.through.toFixed(2)}  dull ${crate.dull.toFixed(2)}`,
+    `  40 px crate through ${crate.through.toFixed(2)}  dull ${crate.dull.toFixed(2)}\n` +
+    `  in the open the page plays at ${openVoice ? openVoice.filter.frequency.value.toFixed(0) : "?"} Hz` +
+    `, behind a wall at ${blockedVoice ? blockedVoice.filter.frequency.value.toFixed(0) : "?"} Hz`,
 );

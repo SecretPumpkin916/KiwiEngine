@@ -409,23 +409,35 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 - The whole model lives in one place — `crates/kiwi-core/src/acoustics.rs` — and
   is reimplemented term for term in the other three targets, because a browser
   build that hears a different room is a different game.
-- **Reverb.** A room built from 0.4 s of decaying noise, as a convolution
-  impulse. Without it every sound happens inside your ear.
+- **Reverb.** A room, baked into the buffer rather than added by the mixer,
+  because `rodio` has no effect chain and the other targets have no mixer at
+  all. Native and script targets run a Schroeder network — four comb filters and
+  two all-passes, Freeverb's delays — over each buffer at startup; the browser
+  convolves with 0.4 s of decaying noise. Without it every sound happens inside
+  your ear.
 - **Panning** puts a sound to the left in the left ear: Bevy's `SpatialPlayer`
   from the emitter's `Transform`, the browser's `StereoPannerNode` from the
-  sound's x on screen.
-- **Events** are jumps, landings and coins. A landing is louder the harder the
-  fall.
+  sound's x on screen, LÖVE's `Source:setPosition` with the source placed 100 px
+  in front and offset sideways — and LÖVE's own distance attenuation switched
+  off, because two attenuation models in series is one sound that vanishes at
+  the wrong distance.
+- **Events** are jumps, landings and coins. A landing is not an input event but
+  a fact the solver discovers: `solve_world` returns the thuds of the frame —
+  position and approach speed — and the audio system plays them. Every body that
+  lands is audible, not just the player, which is what makes occlusion worth
+  having: a crate falling behind a wall is the one sound that proves the wall is
+  there. A landing is louder the harder the fall (`0.25 + 0.75·v/900`), and only
+  a *vertical* contact counts: sliding along a wall is not a landing.
 
 - **Doppler**, exaggerated on purpose. A landing shortens as you fall toward it
   and a jump leans flat as you leave the floor. The real speed of sound is
   ~89 000 px/s at this scale, where a 900 px/s fall shifts the pitch by one
   percent — inaudible. The engine uses 2 400, and says so.
 
-Still absent, and not claimed: reverb in the native build (a delay network needs
-a level design that can afford one), and material properties — wood, stone and
-glass all attenuate the same, because a thing is a box and a box has no
-material. Diffraction is approximated by the corner detour, which is the right
+Still absent, and not claimed: material properties — wood, stone and glass all
+attenuate the same, because a thing is a box and a box has no material — and a
+room whose size comes from the level: the reverb is one room, the same
+everywhere. Diffraction is approximated by the corner detour, which is the right
 *shape* and not the right physics.
 
 **Where the five targets stand:**
@@ -434,8 +446,8 @@ material. Diffraction is approximated by the corner detour, which is the right
 |---|---|---|---|
 | `bevy` | multi-body PBD, OBB, torque: stacks, pushes, tips | PBR, cascaded shadows, MSAA | synthesised, spatial, occluded, Doppler |
 | `html` | multi-body PBD, OBB, torque: stacks, pushes, tips | per-face normals, highlight, haze | synthesised, panned, occluded, reverb, Doppler |
-| `godot` | PBD in 1/240 s sub-steps, momentum exchange, stacking | PBR + `DirectionalLight3D` | synthesised, occluded, diffracted, Doppler |
-| `love` | PBD in 1/240 s sub-steps, momentum exchange, stacking | projected faces, no depth test | synthesised, occluded, diffracted (mono) |
+| `godot` | PBD in 1/240 s sub-steps, momentum exchange, stacking | PBR + `DirectionalLight3D` | synthesised, occluded, diffracted, Doppler, in a room |
+| `love` | PBD in 1/240 s sub-steps, momentum exchange, stacking | projected faces, no depth test | synthesised, occluded, diffracted, panned, in a room |
 | `json` | — | — | — |
 
 ## 6. `.kiwiwarp` — graphs

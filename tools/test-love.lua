@@ -17,6 +17,7 @@ local path = arg and arg[1] or "games/first-game/dist/love/main.lua"
 -- ---- a mixer that counts instead of playing ----
 local played = 0
 local sounds_built = 0
+local panned = { positions = {}, model = nil }
 
 love = {
   window = {
@@ -40,11 +41,25 @@ love = {
   },
   audio = {
     newSource = function(data, kind)
-      return {
-        clone = function(self) return self end,
-        setVolume = function(self, v) end,
-        setPitch = function(self, p) end,
+      local src = {
+        clone = function(self)
+          return {
+            setVolume = function(_, v) end,
+            setPitch = function(_, p) end,
+            setAttenuationModel = function(_, m)
+              if m ~= nil then panned.model = m end
+            end,
+            setPosition = function(_, x, y, z)
+              panned.positions[#panned.positions + 1] = x
+            end,
+          }
+        end,
+        setVolume = function() end,
+        setPitch = function() end,
+        setAttenuationModel = function() end,
+        setPosition = function() end,
       }
+      return src
     end,
     play = function(src) played = played + 1 end,
   },
@@ -109,6 +124,28 @@ end
 if played <= landed then
   fails[#fails + 1] = "a crate landing made no sound"
 end
+-- The stereo image: sounds are placed relative to the listener, and at least
+-- one of them (the crate, which is pushed to the right half) lands to the right.
+if #panned.positions == 0 then
+  fails[#fails + 1] = "the LÖVE build never placed a sound in space"
+else
+  -- Two things landed at different places (the player at the left, the crate
+  -- to its right), so the two placements must differ: panning is positional,
+  -- not a constant.
+  local lo, hi = 1e9, -1e9
+  for _, x in ipairs(panned.positions) do
+    if x < lo then lo = x end
+    if x > hi then hi = x end
+  end
+  if hi - lo < 50 then
+    fails[#fails + 1] = string.format(
+      "every sound was placed at the same spot (%.0f..%.0f): no panning", lo, hi)
+  end
+end
+if panned.model ~= "none" then
+  fails[#fails + 1] = string.format(
+    "distance is being attenuated twice in LÖVE: model = %s", tostring(panned.model))
+end
 if sounds_built < 6 then
   fails[#fails + 1] = string.format("%d sounds were built, expected 6 (three, bright and dull)", sounds_built)
 end
@@ -120,5 +157,5 @@ if #fails > 0 then
 end
 
 print(string.format(
-  "+ love %s\n  crate %.0f -> %.0f px, resting at y %.0f\n  wall unmoved at %.0f, %d voices played, %d buffers baked",
-  path, start_x, crate.x, crate.y, wall.x, played, sounds_built))
+  "+ love %s\n  crate %.0f -> %.0f px, resting at y %.0f\n  wall unmoved at %.0f, %d voices played, %d buffers baked, %d placed in space",
+  path, start_x, crate.x, crate.y, wall.x, played, sounds_built, #panned.positions))

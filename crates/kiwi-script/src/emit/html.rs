@@ -433,9 +433,12 @@ const RUNTIME: &str = r##"
              (a.v[2] - b.v[2]) * n[2];
     if (vn < 0) {
       // Remember how hard it hit: the velocity is about to be zeroed, and a
-      // landing that reads zero speed is a landing that is always quiet.
-      if (-vn > a.impact) a.impact = -vn;
-      if (-vn > b.impact) b.impact = -vn;
+      // landing that reads zero speed is a landing that is always quiet. Only a
+      // vertical hit counts — scraping along a wall is a contact, not a thud.
+      if (Math.abs(n[1]) > 0.5) {
+        if (-vn > a.impact) a.impact = -vn;
+        if (-vn > b.impact) b.impact = -vn;
+      }
       var e = Math.max(a.bounce, b.bounce);
       var j = -(1 + e) * vn / ws;
       for (var i = 0; i < 3; i++) {
@@ -562,8 +565,12 @@ const RUNTIME: &str = r##"
         if (e.z < -lim) { e.z = -lim; e.zspeed = 0; }
       }
 
-      // Landing is an event, and the harder the fall the louder it is.
-      if (b.grounded && !was && e.player) {
+      // Landing is an event, and the harder the fall the louder it is. Every
+      // body makes one, not just the player: a crate falling behind a wall is
+      // the whole point of the acoustics model, and it can only be heard if the
+      // crate speaks. Gravity alone is 120 px/s under this threshold, so a
+      // settled level is silent.
+      if (b.grounded && !was && b.impact > 120) {
         hear('land', e.x + e.w / 2, e.y + e.h, e.z,
              Math.min(1, b.impact / 900 + 0.25), 1 + b.impact / GAME_SPEED_OF_SOUND);
       }
@@ -996,7 +1003,8 @@ const RUNTIME: &str = r##"
     ents: function () { return ents; },
     score: function () { return score; },
     units: function () { return { w: W, h: H, is3d: !!G.is3d }; },
-    acoustics: function (x, y, z) { return acoustics(x, y, z); }
+    acoustics: function (x, y, z) { return acoustics(x, y, z); },
+    hear: function (kind, x, y, z, force, pitch) { hear(kind, x, y, z, force, pitch); }
   };
 
   restart();

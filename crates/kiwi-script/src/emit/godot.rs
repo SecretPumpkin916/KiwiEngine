@@ -772,7 +772,9 @@ func _hear_landings() -> void:
 			continue
 		if not e.get("on_ground", false) or e.get("_was_ground", false):
 			continue
-		var impact: float = clamp(e.get("_impact", 0.0) / 900.0, 0.25, 1.0)
+		# 0.25 at a resting contact, 1.0 at a hard landing — the same curve as
+		# `kiwi_core::audio::landing`, so a crate sounds as loud in all targets.
+		var impact: float = 0.25 + 0.75 * clamp(e.get("_impact", 0.0) / 900.0, 0.0, 1.0)
 		var pitch: float = 1.0 + e.get("_impact", 0.0) / GAME_SPEED_OF_SOUND
 		var heard := _hear(e)
 		_play("land",

@@ -38,8 +38,8 @@ use bevy::prelude::*;
 use std::collections::HashMap;
 
 use crate::acoustics;
-use crate::parts::{BoxDepth, BoxShape, Player, Standing, Velocity};
-use crate::physics::Aabb;
+use crate::parts::{BoxDepth, BoxShape, Player, Velocity};
+use crate::physics::{Aabb, Thuds};
 use crate::Score;
 
 /// The listener's distance at which a sound still plays at full volume (px).
@@ -143,25 +143,119 @@ pub fn lowpass(samples: &[f32], cutoff_hz: f32) -> Vec<f32> {
         .collect()
 }
 
+/// A room, applied to the buffer.
+///
+/// Four parallel comb filters and two all-pass filters — the Schroeder
+/// topology, with the delays Freeverb uses at 44.1 kHz. It is not a
+/// convolution with a measured impulse response; it is what a room does,
+/// cheaply: a comb bank makes the tail, the all-passes smear the combs so the
+/// tail does not sound like four echoes.
+///
+/// Why this and not a mixer effect: `rodio` has no effect chain, and the other
+/// three targets all bake their sound one way or another. A reverb that lives
+/// in the sample is a reverb every target can have.
+pub fn room(dry: &[f32]) -> Vec<f32> {
+    // Tunings from Freeverb: prime-ish delays, so the combs do not line up.
+    const COMBS: [usize; 4] = [1116, 1188, 1277, 1356];
+    const ALLPASS: [usize; 2] = [556, 441];
+    // Half a second of tail after the sound itself ends.
+    let n = dry.len() + RATE as usize / 2;
+    let mut wet = vec![0.0f32; n];
+
+    for &delay in &COMBS {
+        let mut line = vec![0.0f32; delay];
+        let (mut idx, mut damp) = (0usize, 0.0f32);
+        for i in 0..n {
+            let x = if i < dry.len() { dry[i] } else { 0.0 };
+            let out = line[idx];
+            // A low-pass in the feedback path is what makes a tail sound like
+            // a room instead of a metallic ring.
+            damp = out * 0.8 + damp * 0.2;
+            line[idx] = x + damp * 0.84;
+            idx = (idx + 1) % delay;
+            wet[i] += out * 0.25;
+        }
+    }
+
+    for &delay in &ALLPASS {
+        let mut line = vec![0.0f32; delay];
+        let mut idx = 0usize;
+        for value in wet.iter_mut() {
+            let buffered = line[idx];
+            let x = *value;
+            line[idx] = x + buffered * 0.5;
+            *value = buffered - x;
+            idx = (idx + 1) % delay;
+        }
+    }
+
+    wet.into_iter().map(|v| v.clamp(-1.0, 1.0)).collect()
+}
+
 // ============================================================
 // Wiring
 // ============================================================
 
-/// The three sounds, plus enough memory to notice an event.
+/// One sound, baked four ways.
 ///
-/// Each sound exists twice: `jump` is the bright one, `jump_dull` the same
-/// buffer through a 700 Hz low-pass. A wall crossfades between them.
+/// `bright` and `dull` are the same buffer with and without the top, and a wall
+/// crossfades between them. `wet_bright` and `wet_dull` are the same two
+/// buffers after the room: reverb is a property of the space, and a muffled
+/// sound in a big room is still in a big room.
+#[derive(Default, Clone)]
+pub struct Voice {
+    bright: Option<Handle<AudioSource>>,
+    dull: Option<Handle<AudioSource>>,
+    wet_bright: Option<Handle<AudioSource>>,
+    wet_dull: Option<Handle<AudioSource>>,
+}
+
+impl Voice {
+    fn bake(assets: &mut Assets<AudioSource>, dry: &[f32]) -> Self {
+        let dull = lowpass(dry, DULL_HZ);
+        let mut add = |bytes: Vec<u8>| {
+            Some(assets.add(AudioSource {
+                bytes: bytes.into(),
+            }))
+        };
+        Self {
+            bright: add(wav(dry)),
+            dull: add(wav(&dull)),
+            wet_bright: add(wav(&room(dry))),
+            wet_dull: add(wav(&room(&dull))),
+        }
+    }
+
+    /// Play it: dry and wet, each split between bright and dull by `occlusion`.
+    fn play(&self, commands: &mut Commands, at: Vec3, gain: f32, dull: f32, pitch: f32) {
+        let dull = dull.clamp(0.0, 1.0);
+        for (handle, level) in [
+            (&self.bright, gain * (1.0 - dull)),
+            (&self.dull, gain * dull),
+            (&self.wet_bright, gain * (1.0 - dull) * WET),
+            (&self.wet_dull, gain * dull * WET),
+        ] {
+            if let Some(h) = handle {
+                play_one(commands, h, at, level, pitch);
+            }
+        }
+    }
+}
+
+/// How loud the room is, relative to the sound itself. The browser uses 0.22
+/// for its convolution send, and the two builds are meant to feel the same.
+const WET: f32 = 0.22;
+
+/// The three sounds, plus enough memory to notice an event.
 #[derive(Resource, Default)]
 pub struct Sound {
-    pub jump: Option<Handle<AudioSource>>,
-    pub land: Option<Handle<AudioSource>>,
-    pub bite: Option<Handle<AudioSource>>,
-    pub jump_dull: Option<Handle<AudioSource>>,
-    pub land_dull: Option<Handle<AudioSource>>,
-    pub bite_dull: Option<Handle<AudioSource>>,
-    /// What each player was doing last frame. An event is a *change*, and
-    /// `Standing` is rewritten every frame, so a change has to be remembered.
-    last: HashMap<Entity, (bool, f32)>,
+    pub jump: Voice,
+    pub land: Voice,
+    pub bite: Voice,
+    /// What each player was doing last frame. A jump is a *change* in vertical
+    /// speed, and `Velocity` is rewritten every frame, so a change has to be
+    /// remembered.
+    last: HashMap<Entity, f32>,
     last_score: u32,
 }
 
@@ -175,18 +269,27 @@ pub fn setup_sounds(mut sound: ResMut<Sound>, mut assets: ResMut<Assets<AudioSou
     let mut bite = sweep(880.0, 880.0, 55, 2.0, 0.22);
     bite.extend(sweep(1320.0, 1320.0, 90, 1.8, 0.22));
 
-    let mut add = |bytes: Vec<u8>| {
-        Some(assets.add(AudioSource {
-            bytes: bytes.into(),
-        }))
-    };
-    sound.jump = add(wav(&jump));
-    sound.land = add(wav(&land));
-    sound.bite = add(wav(&bite));
-    sound.jump_dull = add(wav(&lowpass(&jump, DULL_HZ)));
-    sound.land_dull = add(wav(&lowpass(&land, DULL_HZ)));
-    sound.bite_dull = add(wav(&lowpass(&bite, DULL_HZ)));
-    info!("sounds: jump, land, bite — bright and dull (synthesised, no assets)");
+    sound.jump = Voice::bake(&mut assets, &jump);
+    sound.land = Voice::bake(&mut assets, &land);
+    sound.bite = Voice::bake(&mut assets, &bite);
+    info!("sounds: jump, land, bite — bright, dull, and a room (synthesised, no assets)");
+}
+
+/// How loud a landing is, and how dull: the solver's impact, the distance to the
+/// ear, and whatever is between the two.
+///
+/// Split out from the system because it is the one part of "a crate fell over
+/// there" that can be checked without a mixer: a thud behind a wall must come
+/// out quieter and duller than the same thud in the open, and a hard landing
+/// must beat a gentle one.
+pub fn landing(at: [f32; 3], impact: f32, walls: &[Aabb]) -> (f32, f32) {
+    let heard = acoustics::between(EAR, at, walls);
+    let d = Vec3::from(at).length();
+    let hit = (impact / 900.0).clamp(0.0, 1.0);
+    (
+        attenuate(d) * heard.through * (0.25 + 0.75 * hit),
+        heard.dull,
+    )
 }
 
 /// Ears at the screen's centre. Not on the camera: the camera follows the
@@ -225,27 +328,9 @@ fn play_one(
     ));
 }
 
-/// Play a sound through a wall.
-///
-/// Two voices at most, and usually one: below 5 % dullness the bright buffer
-/// alone is indistinguishable, and above 95 % the dull one alone. In between
-/// they overlap, which is a crossfade — a filter, paid for in one extra spawn.
-fn play(
-    commands: &mut Commands,
-    bright: &Option<Handle<AudioSource>>,
-    dull: &Option<Handle<AudioSource>>,
-    at: Vec3,
-    gain: f32,
-    dullness: f32,
-    pitch: f32,
-) {
-    let dullness = dullness.clamp(0.0, 1.0);
-    if let Some(h) = bright {
-        play_one(commands, h, at, gain * (1.0 - dullness), pitch);
-    }
-    if let Some(h) = dull {
-        play_one(commands, h, at, gain * dullness, pitch);
-    }
+/// Play a sound through a wall, in a room.
+fn play(commands: &mut Commands, voice: &Voice, at: Vec3, gain: f32, dullness: f32, pitch: f32) {
+    voice.play(commands, at, gain, dullness, pitch);
 }
 
 /// Listen for the three things worth hearing.
@@ -253,19 +338,22 @@ pub fn hear_events(
     mut commands: Commands,
     mut sound: ResMut<Sound>,
     score: Res<Score>,
-    player: Query<(Entity, &Transform, &Velocity, &Standing), With<Player>>,
+    mut thuds: ResMut<Thuds>,
+    player: Query<(Entity, &Transform, &Velocity), With<Player>>,
     obstacles: Query<(&Transform, &BoxShape, Option<&BoxDepth>), Without<Player>>,
 ) {
-    let Ok((entity, at, velocity, standing)) = player.single() else {
+    let Ok((entity, at, velocity)) = player.single() else {
         // With no player there is nothing to listen from; keep the score in
         // step so a coin eaten on the frame the player vanished is not
-        // replayed later.
+        // replayed later, and drop the thuds so they do not pile up waiting for
+        // an ear that never arrives.
         sound.last_score = score.0;
+        thuds.0.clear();
         return;
     };
 
-    let now = (standing.0, velocity.0.y);
-    let (was_standing, was_vy) = sound.last.insert(entity, now).unwrap_or((false, 0.0));
+    let now = velocity.0.y;
+    let was_vy = sound.last.insert(entity, now).unwrap_or(0.0);
     let distance = at.translation.length();
 
     // What stands between the ear and the source. Every solid box in the level
@@ -287,19 +375,21 @@ pub fn hear_events(
     let audible = acoustics::between(EAR, at.translation.to_array(), &walls);
     let gain = attenuate(distance) * audible.through;
 
-    // Landing: feet found something this frame. The harder the fall, the louder.
-    if standing.0 && !was_standing {
-        let impact = (was_vy.abs() / 900.0).clamp(0.25, 1.0);
+    // Landings come from the solver, not from a player query: every body that
+    // hit something hard enough is audible, and each is occluded relative to
+    // wherever *it* landed. A crate falling behind a wall is the whole point of
+    // the acoustics module, and it can only be heard if the crate speaks.
+    for thud in thuds.0.drain(..) {
+        let (gain, dull) = landing(thud.at, thud.impact, &walls);
         // Falling toward the floor shortens the sound: the listener is closing
         // on where it happened.
-        let pitch = 1.0 + was_vy.abs() / GAME_SOUND_SPEED;
+        let pitch = 1.0 + thud.impact / GAME_SOUND_SPEED;
         play(
             &mut commands,
             &sound.land,
-            &sound.land_dull,
-            at.translation,
-            gain * impact,
-            audible.dull,
+            Vec3::from(thud.at),
+            gain,
+            dull,
             pitch,
         );
     }
@@ -312,7 +402,6 @@ pub fn hear_events(
         play(
             &mut commands,
             &sound.jump,
-            &sound.jump_dull,
             at.translation,
             gain,
             audible.dull,
@@ -326,7 +415,6 @@ pub fn hear_events(
         play(
             &mut commands,
             &sound.bite,
-            &sound.bite_dull,
             at.translation,
             gain,
             audible.dull,
@@ -367,6 +455,57 @@ mod tests {
         // 16-bit mono at 44.1 kHz.
         assert_eq!(u16::from_le_bytes(bytes[20..22].try_into().unwrap()), 1);
         assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), RATE);
+    }
+
+    #[test]
+    fn a_landing_behind_a_wall_is_quieter_and_duller_than_one_in_the_open() {
+        let crate_at = [300.0, 40.0, 0.0];
+        let wall = Aabb::new(Vec3::new(150.0, 0.0, 0.0), Vec3::new(40.0, 300.0, 300.0));
+        let open = landing(crate_at, 600.0, &[]);
+        let behind = landing(crate_at, 600.0, &[wall]);
+        assert!(
+            open.0 > behind.0,
+            "a wall did not quieten: {open:?} {behind:?}"
+        );
+        assert!(
+            open.1 < behind.1,
+            "a wall did not dull: {open:?} {behind:?}"
+        );
+
+        // A hard landing beats a gentle one, everywhere.
+        let soft = landing(crate_at, 200.0, &[]);
+        assert!(open.0 > soft.0);
+
+        // And distance: the same thud across the level is quieter than at the
+        // ear, which is what makes the sound located at all.
+        let near = landing([10.0, 10.0, 0.0], 600.0, &[]);
+        assert!(near.0 > open.0);
+    }
+
+    #[test]
+    fn the_room_outlasts_the_sound_and_then_dies() {
+        // A 50 ms click: after it stops, the room must still be audible...
+        let click = sweep(600.0, 600.0, 50, 1.0, 0.5);
+        let wet = room(&click);
+        let energy = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
+        let dry_energy = energy(&click);
+        assert!(wet.len() > click.len() + RATE as usize / 4);
+        let tail = energy(&wet[click.len()..]);
+        assert!(
+            tail > dry_energy * 0.05,
+            "the room is silent right after the sound: {tail} vs {dry_energy}"
+        );
+
+        // ...and it must decay, not ring forever.
+        let quarter = wet.len() / 4;
+        let early = energy(&wet[quarter..quarter + 2_000]);
+        let late = energy(&wet[wet.len() - 2_000..]);
+        assert!(
+            late < early * 0.2,
+            "the tail never decays: {late} vs {early}"
+        );
+        // Nothing clips, and it starts quiet so there is no click at the head.
+        assert!(wet.iter().all(|v| v.abs() <= 1.0));
     }
 
     #[test]

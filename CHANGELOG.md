@@ -6,6 +6,31 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **Every landing is audible, not just yours.** `solve_world` now returns the
+  frame's thuds — where something hit and how fast — and the audio system plays
+  them; the old path only ever heard the player, because only the player carries
+  `Standing`. A crate falling behind a wall is the one sound that proves the wall
+  is there, and it could not be heard while the solver kept quiet about it.
+  Only vertical contacts count: sliding along a wall is a contact, not a landing,
+  and gravity alone (3.75 px/s per sub-step) stays under the 120 px/s threshold,
+  so a settled level does not hum.
+- **The native build has a room.** `audio::room` runs a Schroeder network — four
+  comb filters with Freeverb's delays, two all-passes, a damped feedback path —
+  over each buffer at startup, and every sound is now baked four ways: bright,
+  dull, wet, wet-dull. A muffled sound in a room is still in a room. Reverb was
+  the last "not done, and here is why" in `docs/LANG.md` that could be closed
+  honestly without a delay network in the mixer.
+- **LÖVE pans.** Sources are placed 100 px in front of the listener and offset by
+  the sound's x, with LÖVE's own distance attenuation switched off — two
+  attenuation models in series is a sound that vanishes at the wrong distance.
+  `tools/test-love.lua` asserts that two landings at different places are placed
+  at different points, and that the model is `none`.
+- **The loudness curve is the same in all four targets**: `0.25 + 0.75·v/900`.
+  It used to be a clamp in two of them and a different formula in the third.
+- **`tools/test-hear.mjs` listens, instead of asking.** A stub `AudioContext`
+  records the low-pass cutoff the page actually sets: 20 kHz in the open, 6.3 kHz
+  behind a wall, and the panner puts a sound on the right on the right.
+
 - **Sound has a room, not a wall count.** `crates/kiwi-core/src/acoustics.rs` is
   the new single source of truth: the *span* of the ear-to-sound path inside each
   box sets how much gets through (`1 − Π(1 − t/(t+48))`), and the detour around

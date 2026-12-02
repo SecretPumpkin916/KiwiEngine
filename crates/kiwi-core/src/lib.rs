@@ -69,7 +69,7 @@ pub mod prelude {
     pub use crate::audio::{attenuate, Sound};
     pub use crate::dsl::*;
     pub use crate::parts::*;
-    pub use crate::physics::{Aabb, Body};
+    pub use crate::physics::{Aabb, Body, Thud};
     pub use crate::rules::{EatCoins, FallOut, Jump, LeftRight, Rule};
     pub use crate::{Kiwi, Score, SpawnPoint, Thing, WorldSize};
     pub use bevy::prelude::{Color, Vec2, Vec3};
@@ -321,6 +321,7 @@ impl Kiwi {
         // settings
         self.app.insert_resource(WorldSize(self.size));
         self.app.insert_resource(Score::default());
+        self.app.insert_resource(physics::Thuds::default());
         self.app
             .insert_resource(ClearColor(Color::srgb(0.949, 0.961, 0.984)));
         self.app.insert_resource(ThingsToSpawn(self.things.clone()));

@@ -205,7 +205,8 @@ end
 
 local function add_score(n)
     score = score + (n or 0)
-    play("bite", 1, 0, 1)
+    local p = find("Player")
+    play("bite", 1, 0, 1, p and (p.x + (p.w or 0) / 2) or W / 2)
 end
 
 local function vanish(who)
@@ -216,7 +217,8 @@ local function jump(who, v)
     if who then
         who.vy = -(v or 0)
         if who.part == "Player" then
-            play("jump", 1, 0, 1 - math.min(math.abs(v or 0) / 2400, 0.12))
+            play("jump", 1, 0, 1 - math.min(math.abs(v or 0) / 2400, 0.12),
+                who.x + (who.w or 0) / 2)
         end
     end
 end
@@ -379,10 +381,15 @@ function build_sounds()
 end
 
 -- `dullness` is how much of the sound arrives through a wall: the two buffers
--- play at (1 - dullness) and dullness, which sums back to one sound. There is
--- no panning here — LÖVE's spatial audio wants a 3D listener and this backend
--- is 2D — so the stereo image lives in the browser and in Godot.
-play = function(kind, gain, dullness, pitch)
+-- play at (1 - dullness) and dullness, which sums back to one sound.
+--
+-- `x` is where the sound is on screen. LÖVE pans a mono source by where it sits
+-- relative to the listener, so the source is placed 100 px in front and offset
+-- sideways — and its distance attenuation is switched off, because this engine
+-- has already done that with a model the other three targets agree on. Two
+-- attenuation models in series is not twice the realism; it is a sound that
+-- disappears at the wrong distance.
+play = function(kind, gain, dullness, pitch, x)
     local pair = SOUND[kind]
     if not pair or gain <= 0.004 then return end
     for i = 1, 2 do
@@ -391,6 +398,8 @@ play = function(kind, gain, dullness, pitch)
             local src = pair[i]:clone()
             src:setVolume(math.min(1, level))
             src:setPitch(pitch or 1)
+            src:setAttenuationModel("none")
+            src:setPosition((x or W / 2) - W / 2, 0, -100)
             love.audio.play(src)
         end
     end
@@ -475,10 +484,12 @@ end
 hear_landings = function()
     for _, e in ipairs(ents) do
         if e.alive and e.on_ground and not e._was_ground then
-            local impact = math.min(1, math.max(0.25, (e._impact or 0) / 900))
+            -- 0.25 at a resting contact, 1.0 at a hard landing: the same curve
+            -- as kiwi_core::audio::landing and the browser.
+            local impact = 0.25 + 0.75 * math.min(1, math.max(0, (e._impact or 0) / 900))
             local pitch = 1 + (e._impact or 0) / 2400
             local gain, dullness = hear_at(e)
-            play("land", gain * impact, dullness, pitch)
+            play("land", gain * impact, dullness, pitch, e.x + (e.w or 0) / 2)
         end
     end
 end
