@@ -299,6 +299,96 @@ The camera is the part worth knowing: it is placed exactly far enough that one
 pixel at `z = 0` is one pixel on screen (`2·d·tan(fov/2) = height`). That is why
 a 3D level can keep using the coordinates of a flat one, and only `z` is new.
 
+### 5.2 Physics, light, sound
+
+Three things a game needs that a language cannot express, because they are
+things the *engine* does every frame. None of them adds a keyword.
+
+#### Physics
+
+Bevy ships no physics engine. The usual answer is a crate — but a crate brings
+`RigidBody`, `Collider`, `Restitution`, `Sleeping`, and a unit system, and those
+words would land in a language whose whole promise is six. So Kiwi has a solver
+for the one shape it draws: an axis-aligned box.
+
+```text
+  gravity -> sub-steps of at most 1/240 s -> x, then z, then y
+```
+
+- **Sub-stepping is inside the solver**, not in the caller. A 100 ms frame at
+  3000 px/s moves 300 px; a 32 px floor is not a floor then, it is a rumour. The
+  solver never integrates more than `1/240` at once, so a slow frame costs more
+  steps rather than a tunnelled collision.
+- **Axis separation.** Each axis is resolved alone, and a box is pushed out
+  toward the side it came from. That is why standing on a floor while walking
+  along it does not catch on the floor's corner.
+- **A terminal velocity of 1400 px/s.** Gravity keeps accelerating; a box at
+  10 000 px/s has left the world.
+- **Solid means solid.** Anything with a body blocks you sideways, in x, z and
+  y. `edible` things do not: you walk through a coin to collect it.
+- **`bounce: 0.6`** in a spawn block is a rubber ball; the default is a thud.
+  It goes through the same `Extra` map as every custom field, so it needs no
+  new syntax.
+
+`ground` is not a special case in the solver — it is simply a body that never
+moves, and a platform you can land on is a body whose top your feet meet.
+
+#### Light
+
+The native build uses `bevy_pbr` as it is meant to be used: one directional
+light with three shadow cascades (sharp up close, coarse far away), 4x MSAA,
+a filmic tonemapper, and a roughness per material (a floor is rough, a crate
+catches a highlight).
+
+The browser has no GPU pipeline, so it computes light itself, per face:
+
+```text
+colour = albedo · (hemisphere ambient + 0.68 · max(0, N·L))
+       + highlight · (N·H)^28
+       then mixed toward the background by distance
+```
+
+- `N` is the face's own normal, rotated with the box — which is why five faces
+  of a turning cube are five different shades.
+- The hemisphere ambient term is `0.28 + 0.14·N.y`: a face pointing up catches
+  more sky. It is the cheapest honest approximation of an environment.
+- The highlight is Blinn-Phong against the halfway vector of the key light and
+  the eye.
+- Distance haze washes far geometry toward the background colour. Air is a
+  thing that exists.
+
+Both builds are lit from the same direction (`(0.4, 0.9, 1.2)`), so a screenshot
+of one predicts the other.
+
+#### Sound
+
+There are no audio files. Three waveforms are generated as PCM at startup and
+handed to the audio backend as bytes — a jump sweeps 420→660 Hz upward, a
+landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
+
+- **Attenuation** is inverse square from a 260 px reference:
+  `1 / (1 + (d/260)²)`. The `1 +` is what keeps a coin at your feet from
+  clipping the mixer, and it is the same curve in both builds.
+- **Panning** puts a sound to the left in the left ear: Bevy's `SpatialPlayer`
+  from the emitter's `Transform`, the browser's `StereoPannerNode` from the
+  sound's x on screen.
+- **Events** are jumps, landings and coins. A landing is louder the harder the
+  fall, because the impact speed is in the volume.
+
+What is not there, and is not claimed: occlusion (sound through walls), reverb,
+Doppler. Those need a scene-wide acoustic model; this is a box solver with three
+oscillators.
+
+**Where the five targets stand:**
+
+| | physics | light | sound |
+|---|---|---|---|
+| `bevy` | sub-stepped, all axes | PBR, cascaded shadows, MSAA | synthesised, spatial |
+| `html` | sub-stepped, all axes | per-face normals, highlight, haze | synthesised, panned |
+| `godot` | per-frame, all axes (no sub-steps) | PBR + `DirectionalLight3D` | none |
+| `love` | per-frame, all axes (no sub-steps) | projected faces, no depth test | none |
+| `json` | — | — | — |
+
 ## 6. `.kiwiwarp` — graphs
 
 ```rust

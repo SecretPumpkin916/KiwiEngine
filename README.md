@@ -24,6 +24,11 @@ Kiwi is three things that fit together:
 3. **A project format.** `.KiwiCat` holds a whole game — scripts, assets, name —
    in one file. And `kiwi export --os …` turns it into an executable.
 
+It has a real solver, real light and real sound: sub-stepped axis-aligned
+collision, per-face lighting with a highlight and distance haze in the browser,
+cascaded shadows and MSAA natively, and three synthesised sounds placed by
+distance and stereo position — all with no new keywords and no asset files.
+
 It also goes 3D, in the same language: `Cube { w, h, d }` instead of `Square`,
 `at (x, y, z)` instead of `at (x, y)`, and `zspeed` for walking through depth.
 The camera follows the player, `near` measures all three axes, and the native

@@ -28,6 +28,7 @@ type_complexity = "allow"
 # Only the pieces a 2D game actually needs. Do not drag all of Bevy in.
 bevy = { version = "0.20", default-features = false, features = [
     "bevy_asset",
+    "bevy_audio",
     "bevy_core_pipeline",
     "bevy_log",
     "bevy_pbr",
@@ -41,6 +42,9 @@ bevy = { version = "0.20", default-features = false, features = [
     # 3D: without the LUTs, Bevy's tonemapper paints every box magenta.
     "tonemapping_luts",
     "zstd_rust",
+    # Sound is synthesised at runtime and handed over as WAV bytes, so the
+    # decoder has to be compiled in.
+    "wav",
     "multi_threaded",
 ] }
 

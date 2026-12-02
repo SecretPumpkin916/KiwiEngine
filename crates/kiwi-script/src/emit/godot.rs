@@ -188,6 +188,45 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
 
     // ---- physics + rules ----
     let _ = writeln!(main);
+    let _ = writeln!(main, "# Do boxes overlap on every axis that has a width?");
+    let _ = writeln!(main, "func _overlap(a: Dictionary, b: Dictionary) -> bool:");
+    let _ = writeln!(main, "\tvar dx = abs((a[\"x\"] + a.get(\"w\", 0.0) / 2.0) - (b[\"x\"] + b.get(\"w\", 0.0) / 2.0))");
+    let _ = writeln!(main, "\tvar dy = abs((a[\"y\"] + a.get(\"h\", 0.0) / 2.0) - (b[\"y\"] + b.get(\"h\", 0.0) / 2.0))");
+    let _ = writeln!(
+        main,
+        "\tvar sx = a.get(\"w\", 0.0) / 2.0 + b.get(\"w\", 0.0) / 2.0"
+    );
+    let _ = writeln!(
+        main,
+        "\tvar sy = a.get(\"h\", 0.0) / 2.0 + b.get(\"h\", 0.0) / 2.0"
+    );
+    let _ = writeln!(main, "\tif dx >= sx - 0.01 or dy >= sy - 0.01:");
+    let _ = writeln!(main, "\t\treturn false");
+    let _ = writeln!(
+        main,
+        "\tvar sz = a.get(\"d\", 0.0) / 2.0 + b.get(\"d\", 0.0) / 2.0"
+    );
+    let _ = writeln!(
+        main,
+        "\tif sz > 0.0 and abs(a.get(\"z\", 0.0) - b.get(\"z\", 0.0)) >= sz - 0.01:"
+    );
+    let _ = writeln!(main, "\t\treturn false");
+    let _ = writeln!(main, "\treturn true");
+    let _ = writeln!(main);
+    let _ = writeln!(main, "# Solid things stop you sideways. Coins do not.");
+    let _ = writeln!(main, "func _blocked(e: Dictionary, list: Array) -> bool:");
+    let _ = writeln!(main, "\tfor w in list:");
+    let _ = writeln!(main, "\t\tif w == e or not w[\"alive\"]:");
+    let _ = writeln!(main, "\t\t\tcontinue");
+    let _ = writeln!(
+        main,
+        "\t\tif not (w.get(\"ground\", false) or w.get(\"solid\", false)):"
+    );
+    let _ = writeln!(main, "\t\t\tcontinue");
+    let _ = writeln!(main, "\t\tif _overlap(e, w):");
+    let _ = writeln!(main, "\t\t\treturn true");
+    let _ = writeln!(main, "\treturn false");
+    let _ = writeln!(main);
     let _ = writeln!(main, "func _process(delta: float) -> void:");
     let _ = writeln!(main, "\tclock += delta");
     let _ = writeln!(main, "\tfor e in ents:");
@@ -197,13 +236,22 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     let _ = writeln!(main, "\t\tvar g = e.get(\"fall\", 0.0)");
     let _ = writeln!(main, "\t\tif g > 0.0:");
     let _ = writeln!(main, "\t\t\te[\"vy\"] = e[\"vy\"] + g * delta");
-    let _ = writeln!(main, "\t\te[\"x\"] = e[\"x\"] + e[\"vx\"] * delta");
+    // x and z move and are checked *before* y falls, so a box that has just
+    // sunk a millimetre into the floor is not mistaken for one inside a wall.
+    let _ = writeln!(main, "\t\tvar px = e[\"x\"]");
+    let _ = writeln!(main, "\t\te[\"x\"] = px + e[\"vx\"] * delta");
+    let _ = writeln!(main, "\t\tif _blocked(e, ents):");
+    let _ = writeln!(main, "\t\t\te[\"x\"] = px");
+    let _ = writeln!(main, "\t\t\te[\"vx\"] = 0.0");
+    if three_d {
+        let _ = writeln!(main, "\t\tvar pz = e[\"z\"]");
+        let _ = writeln!(main, "\t\te[\"z\"] = pz + e.get(\"zspeed\", 0.0) * delta");
+        let _ = writeln!(main, "\t\tif _blocked(e, ents):");
+        let _ = writeln!(main, "\t\t\te[\"z\"] = pz");
+        let _ = writeln!(main, "\t\t\te[\"zspeed\"] = 0.0");
+    }
     let _ = writeln!(main, "\t\te[\"y\"] = e[\"y\"] + e[\"vy\"] * delta");
     if three_d {
-        let _ = writeln!(
-            main,
-            "\t\te[\"z\"] = e[\"z\"] + e.get(\"zspeed\", 0.0) * delta"
-        );
         let _ = writeln!(main, "\t\tif abs(e[\"z\"]) > {:.1}:", game.depth() * 0.5);
         let _ = writeln!(
             main,

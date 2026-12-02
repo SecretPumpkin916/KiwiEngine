@@ -149,6 +149,8 @@ const RUNTIME: &str = r##"
   };
 
   window.addEventListener('keydown', function (e) {
+    // The first key press is the gesture that lets the page make sound.
+    wake();
     var k = CODE[e.code];
     if (k) { if (!held[k]) just[k] = true; held[k] = true; e.preventDefault(); }
     if (e.code === 'KeyR') restart();
@@ -260,13 +262,33 @@ const RUNTIME: &str = r##"
         var dz = (a.z || 0) - (b.z || 0);
         return dx * dx + dy * dy + dz * dz <= d * d;
       }
-      case 'add_score': score += args[0] || 0; return score;
+      case 'add_score': {
+        score += args[0] || 0;
+        // A coin is a world event, heard where the player is — which is where
+        // the coin was when it vanished.
+        var hero = heroAt();
+        if (hero) hear('bite', hero.x + hero.w / 2, hero.y + hero.h / 2, hero.z);
+        return score;
+      }
       case 'vanish': if (args[0]) args[0].alive = false; return 0;
-      case 'jump': if (args[0]) { args[0].vy = -(args[1] || 0); } return 0;
+      case 'jump':
+        if (args[0]) {
+          args[0].vy = -(args[1] || 0);
+          hear('jump', args[0].x + (args[0].w || 0) / 2,
+               args[0].y + (args[0].h || 0) / 2, args[0].z);
+        }
+        return 0;
       case 'restart': restart(); return 0;
       case 'random': return Math.random() * (args[0] || 1);
       default: return 0;
     }
+  }
+
+  function heroAt() {
+    for (var i = 0; i < ents.length; i++) {
+      if (ents[i].alive && ents[i].player) return ents[i];
+    }
+    return null;
   }
 
   // ---- setting a field ----
@@ -332,6 +354,81 @@ const RUNTIME: &str = r##"
   function truth(v) { return !!v; }
 
   // ---- physics ----
+  //
+  // The same solver as kiwi-core's physics.rs, in the browser's coordinates:
+  // here y points down, so gravity is +y and "landed" is the bottom edge
+  // meeting a top edge. Sub-stepping lives inside `solveBox`, which is why a
+  // slow frame cannot tunnel a fast fall through a thin floor.
+  var MAX_STEP = 1 / 240, MAX_FALL = 1400;
+
+  function solidAt(e) {
+    return {
+      x: e.x + e.w / 2, y: e.y + e.h / 2, z: e.z || 0,
+      hw: e.w / 2, hh: e.h / 2, hd: (e.d || 0) / 2
+    };
+  }
+
+  // An axis with no extent on either box cannot separate them: a flat game has
+  // zero thickness in z, and pretending otherwise makes every pair of boxes
+  // miss each other entirely.
+  function hit(cx, cy, cz, hw, hh, hd, s) {
+    var ax = hw + s.hw, ay = hh + s.hh, az = hd + s.hd;
+    if (ax > 0 && Math.abs(cx - s.x) >= ax - 1e-4) return false;
+    if (ay > 0 && Math.abs(cy - s.y) >= ay - 1e-4) return false;
+    if (az > 0 && Math.abs(cz - s.z) >= az - 1e-4) return false;
+    return true;
+  }
+
+  function solveBox(cx, cy, cz, hw, hh, hd, vx, vy, vz, solids, dt, bounce) {
+    var steps = Math.max(1, Math.min(256, Math.ceil(dt / MAX_STEP)));
+    var h = dt / steps, grounded = false;
+    for (var st = 0; st < steps; st++) {
+      // x, then z, then y. Each axis resolved alone: that is why standing on a
+      // floor while walking along it does not catch on the floor's corner.
+      if (vx !== 0) {
+        var bx = cx; cx += vx * h;
+        for (var i = 0; i < solids.length; i++) {
+          var s = solids[i];
+          if (!hit(cx, cy, cz, hw, hh, hd, s)) continue;
+          cx = bx <= s.x ? s.x - s.hw - hw : s.x + s.hw + hw;
+          vx = 0;
+        }
+      }
+      if (vz !== 0) {
+        var bz = cz; cz += vz * h;
+        for (var i = 0; i < solids.length; i++) {
+          var s = solids[i];
+          if (!hit(cx, cy, cz, hw, hh, hd, s)) continue;
+          cz = bz <= s.z ? s.z - s.hd - hd : s.z + s.hd + hd;
+          vz = 0;
+        }
+      }
+      if (vy !== 0) {
+        var by = cy; cy += vy * h;
+        for (var i = 0; i < solids.length; i++) {
+          var s = solids[i];
+          if (!hit(cx, cy, cz, hw, hh, hd, s)) continue;
+          var wasAbove = by <= s.y;
+          cy = wasAbove ? s.y - s.hh - hh : s.y + s.hh + hh;
+          if (vy > 0 && wasAbove) {
+            grounded = true;
+            vy = bounce > 0 && vy > 160 ? -vy * bounce : 0;
+          } else {
+            vy = 0;
+          }
+        }
+      }
+    }
+    // Resting is not the same as moving. A box on a floor has vy already zero,
+    // so it never enters the collision branch; probe just below the feet.
+    if (!grounded && vy <= 0) {
+      for (var i = 0; i < solids.length; i++) {
+        if (hit(cx, cy + 0.01, cz, hw, hh, hd, solids[i])) { grounded = true; break; }
+      }
+    }
+    return { x: cx, y: cy, z: cz, vx: vx, vy: vy, vz: vz, grounded: grounded };
+  }
+
   function step(dt) {
     clock += dt;
 
@@ -349,39 +446,44 @@ const RUNTIME: &str = r##"
       }
     }
 
+    // Coins are not solid: you walk through one to collect it. The player is
+    // not solid to itself.
+    var solids = [];
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
+      if (!e.alive || e.edible || e.player || !(e.w > 0) || !(e.h > 0)) continue;
+      solids.push(solidAt(e));
+    }
+
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i];
+      if (!e.alive) continue;
+      // Spinning is visual, not physical: a crate that never moves still turns.
+      if (e.spins) e.angle += 1.8 * dt;
+      // Only things that can move are integrated. A ground slab has no speed
+      // and no gravity, and moving it would push its own collision box around.
+      if (!e.player && !(e.fall > 0)) continue;
+
+      var wasGround = e.on_ground;
       e.vx = e.speed;
-      if (e.fall) e.vy += e.fall * dt;
-      e.x += e.vx * dt;
-      e.y += e.vy * dt;
-      e.z += e.zspeed * dt;
+      if (e.fall) e.vy = Math.min(MAX_FALL, e.vy + e.fall * dt);
+
+      var hw = e.w / 2, hh = e.h / 2, hd = (e.d || 0) / 2;
+      var out = solveBox(e.x + hw, e.y + hh, e.z || 0, hw, hh, hd,
+                         e.vx, e.vy, e.zspeed || 0, solids, dt, e.fields.bounce || 0);
+      e.x = out.x - hw; e.y = out.y - hh; e.z = out.z;
+      e.vx = out.vx; e.vy = out.vy; e.zspeed = out.vz;
+      e.on_ground = out.grounded;
+
+      // Landing is an event, and the harder the fall the louder it is.
+      if (out.grounded && !wasGround && e.player) {
+        hear('land', e.x + hw, e.y + hh, e.z, Math.min(1, Math.abs(out.vy) / 900 + 0.25));
+      }
+
       if (G.depthWorld > 0) {
         var lim = G.depthWorld / 2;
         if (e.z > lim) { e.z = lim; e.zspeed = 0; }
         if (e.z < -lim) { e.z = -lim; e.zspeed = 0; }
-      }
-      if (e.spins) e.angle += 1.8 * dt;
-      e.on_ground = false;
-    }
-
-    for (var a = 0; a < ents.length; a++) {
-      var m = ents[a];
-      if (!m.alive || !m.fall) continue;
-      for (var b = 0; b < ents.length; b++) {
-        var s = ents[b];
-        if (!s.alive || s === m || !s.still) continue;
-        var across = m.x + m.w > s.x && m.x < s.x + s.w;
-        if (!across) continue;
-        // A floor is only under you if you are over it in depth too.
-        var reach = ((m.d || 0) + (s.d || 0)) / 2;
-        if (Math.abs((m.z || 0) - (s.z || 0)) > reach) continue;
-        var mBottom = m.y + m.h, sTop = s.y;
-        if (m.vy >= 0 && mBottom <= sTop + 0.5 && mBottom > sTop - Math.max(30, m.h)) {
-          m.y = sTop - m.h;
-          m.vy = 0;
-          m.on_ground = true;
-        }
       }
     }
 
@@ -410,7 +512,76 @@ const RUNTIME: &str = r##"
     ctx.closePath();
   }
 
-  // ---- seeing in depth ----
+  // ---- hearing ----
+  //
+  // No audio files: an oscillator, an envelope, and the two numbers that make
+  // a sound feel located — how far away it is, and how far to one side.
+  var actx = null;
+  function ac() {
+    if (actx) return actx;
+    var C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return null;
+    try { actx = new C(); } catch (e) { return null; }
+    return actx;
+  }
+  // Browsers refuse to start audio before a gesture. The first key press is
+  // that gesture; calling this from the key handler is what unblocks it.
+  function wake() {
+    var a = ac();
+    if (a && a.state === 'suspended') a.resume();
+  }
+
+  var REF_DISTANCE = 260;
+
+  function hear(kind, x, y, z, force) {
+    var a = ac();
+    if (!a) return;
+    wake();
+    var dx = x - W / 2, dy = y - H / 2, dz = (z || 0) - camZ;
+    var d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    // Inverse square from a reference distance, the same curve as
+    // kiwi-core::audio::attenuate. Never infinite at zero, never zero.
+    var gain = 1 / (1 + Math.pow(d / REF_DISTANCE, 2));
+    // A sound to the right is louder in the right ear. 400 px is roughly where
+    // the pan reaches full, which is the width of the screen.
+    var pan = Math.max(-1, Math.min(1, dx / 400));
+    if (force) gain *= force;
+    if (gain < 0.004) return;
+
+    var t = a.currentTime;
+    function voice(f0, f1, ms, type, level, delay) {
+      var o = a.createOscillator(), g = a.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, t + delay);
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + delay + ms / 1000);
+      // An exponential envelope is what turns a click into a sound.
+      g.gain.setValueAtTime(0.0001, t + delay);
+      g.gain.exponentialRampToValueAtTime(level, t + delay + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + delay + ms / 1000);
+      var out = g;
+      if (a.createStereoPanner) {
+        var p = a.createStereoPanner();
+        p.pan.value = pan;
+        g.connect(p);
+        out = p;
+      }
+      o.connect(g);
+      out.connect(a.destination);
+      o.start(t + delay);
+      o.stop(t + delay + ms / 1000 + 0.02);
+    }
+
+    if (kind === 'jump') {
+      voice(420, 660, 130, 'sine', gain * 0.22, 0);
+    } else if (kind === 'land') {
+      voice(150, 90, 150, 'triangle', gain * 0.26, 0);
+    } else {
+      voice(880, 880, 60, 'square', gain * 0.09, 0);
+      voice(1320, 1320, 90, 'square', gain * 0.09, 0.06);
+    }
+  }
+
+  // ---- seeing ----
   //
   // The camera is exactly far enough that a pixel at z = 0 is a pixel on
   // screen: the same rule kiwi-core uses, so both targets frame a 3D scene the
@@ -424,52 +595,112 @@ const RUNTIME: &str = r##"
     return { x: W / 2 + (x - camX) * s, y: H / 2 - y * s, s: s };
   }
 
-  function shade(hex, k) {
+  // ---- light ----
+  //
+  // One key light from above, right and in front — the same direction as the
+  // DirectionalLight kiwi-core spawns, so the two builds are lit from the same
+  // place and a screenshot of one predicts the other.
+  //
+  // Three terms, and each is there for a reason:
+  //   * Lambert diffuse — a face turned away from the light is dark.
+  //   * Hemisphere ambient — a face pointing up catches more sky.
+  //   * Blinn-Phong highlight — a box reads as a solid, not a folded drawing.
+  //   * Distance haze — far things wash toward the background, which is how
+  //     depth is read in a real scene that has air in it.
+  var LIGHT = (function () {
+    var l = [0.4, 0.9, 1.2];
+    var n = Math.sqrt(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
+    return [l[0] / n, l[1] / n, l[2] / n];
+  })();
+  var HALF = (function () {
+    // Halfway between the light and the eye (0,0,1): the vector a highlight is
+    // measured against.
+    var h = [LIGHT[0], LIGHT[1], LIGHT[2] + 1];
+    var n = Math.sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
+    return [h[0] / n, h[1] / n, h[2] / n];
+  })();
+
+  function rgbOf(hex) {
     var h = String(hex).replace('#', '');
-    if (h.length !== 6) return hex;
+    if (h.length !== 6) return null;
     var n = parseInt(h, 16);
-    return 'rgb(' + Math.round(((n >> 16) & 255) * k) + ',' +
-           Math.round(((n >> 8) & 255) * k) + ',' +
-           Math.round((n & 255) * k) + ')';
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
 
-  // A box is two projected faces plus the four sides between them. Eight
-  // corners, five fills: enough to read as solid, cheap enough per frame.
+  function lit(hex, normal, fog) {
+    var c = rgbOf(hex) || [255, 255, 255];
+    var d = 0, spec = 0, sky = 0.30;
+    if (normal) {
+      d = normal[0] * LIGHT[0] + normal[1] * LIGHT[1] + normal[2] * LIGHT[2];
+      if (d < 0) d = 0;
+      sky = 0.28 + 0.14 * normal[1];
+      if (d > 0) {
+        var s = normal[0] * HALF[0] + normal[1] * HALF[1] + normal[2] * HALF[2];
+        if (s > 0) spec = Math.pow(s, 28) * 0.30;
+      }
+    }
+    var k = sky + 0.68 * d;
+    var r = c[0] * k + 255 * spec;
+    var g = c[1] * k + 255 * spec;
+    var b = c[2] * k + 255 * spec;
+    if (fog > 0) {
+      var bg = rgbOf(G.background || '#f2f5fb') || [242, 245, 251];
+      r += (bg[0] - r) * fog;
+      g += (bg[1] - g) * fog;
+      b += (bg[2] - b) * fog;
+    }
+    return 'rgb(' + Math.min(255, Math.round(r)) + ',' +
+           Math.min(255, Math.round(g)) + ',' +
+           Math.min(255, Math.round(b)) + ')';
+  }
+
+  // A box is two projected faces plus the four walls between them. Eight
+  // corners, five fills — but each fill now takes its colour from its own
+  // normal, so the five faces are five different shades for a reason.
   function drawBox(e) {
     var hw = e.w / 2, hh = e.h / 2, hd = e.d / 2;
     var X = e.x + hw - W / 2, Y = H / 2 - (e.y + hh);
+    var z = e.z || 0;
     // `spins` on a box is a turn around the vertical axis, not a flat spin.
-    // Rotate the eight corners in world space, then project: the silhouette
-    // changes the way a turning cube really does.
+    // Rotate the eight corners in world space, then project.
     var ca = Math.cos(e.angle || 0), sa = Math.sin(e.angle || 0);
-    var turn = function (dx, dz) {
-      return { x: dx * ca + dz * sa, z: -dx * sa + dz * ca };
-    };
+    function turn(dx, dz) { return [dx * ca + dz * sa, -dx * sa + dz * ca]; }
+
+    var fog = G.is3d
+      ? Math.max(0, Math.min(0.35, (CAM - (z - camZ) - 750) / 1800))
+      : 0;
+
     var sides = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
-    var f = sides.map(function (p) {
-      var r = turn(p[0], hd);
-      return proj(X + r.x, Y + p[1], e.z + r.z);
-    });
-    var b = sides.map(function (p) {
-      var r = turn(p[0], -hd);
-      return proj(X + r.x, Y + p[1], e.z + r.z);
-    });
+    var near = [], far = [];
+    for (var i = 0; i < 4; i++) {
+      var a = turn(sides[i][0], hd);
+      near[i] = proj(X + a[0], Y + sides[i][1], z + a[1]);
+      var b = turn(sides[i][0], -hd);
+      far[i] = proj(X + b[0], Y + sides[i][1], z + b[1]);
+    }
+
+    // Wall normals, in the box's own frame: bottom, right, top, left.
+    var walls = [[0, -1, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0]];
     for (var i = 0; i < 4; i++) {
       var j = (i + 1) % 4;
+      var w = walls[i], r = turn(w[0], w[2]);
       ctx.beginPath();
-      ctx.moveTo(f[i].x, f[i].y); ctx.lineTo(f[j].x, f[j].y);
-      ctx.lineTo(b[j].x, b[j].y); ctx.lineTo(b[i].x, b[i].y);
+      ctx.moveTo(near[i].x, near[i].y); ctx.lineTo(near[j].x, near[j].y);
+      ctx.lineTo(far[j].x, far[j].y); ctx.lineTo(far[i].x, far[i].y);
       ctx.closePath();
-      ctx.fillStyle = shade(e.color, i === 1 ? 0.9 : 0.72);
+      ctx.fillStyle = lit(e.color, [r[0], w[1], r[1]], fog);
       ctx.fill();
     }
+
+    // The face toward the viewer, straight on.
+    var f = turn(0, 1);
     ctx.beginPath();
-    ctx.moveTo(f[0].x, f[0].y);
-    for (var k = 1; k < 4; k++) ctx.lineTo(f[k].x, f[k].y);
+    ctx.moveTo(near[0].x, near[0].y);
+    for (var k = 1; k < 4; k++) ctx.lineTo(near[k].x, near[k].y);
     ctx.closePath();
-    ctx.fillStyle = e.color;
+    ctx.fillStyle = lit(e.color, [f[0], 0, f[1]], fog);
     ctx.fill();
-    ctx.strokeStyle = shade(e.color, 0.62);
+    ctx.strokeStyle = lit(e.color, [f[0], 0, f[1]], fog);
     ctx.lineWidth = 1;
     ctx.stroke();
   }

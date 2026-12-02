@@ -101,6 +101,28 @@ local function find(name)
     return nil
 end
 
+-- Do two boxes overlap on every axis that has a width? An axis with no extent
+-- (a flat game has no z) cannot separate them.
+local function overlap(a, b)
+    local dx = math.abs((a.x + (a.w or 0) / 2) - (b.x + (b.w or 0) / 2))
+    local dy = math.abs((a.y + (a.h or 0) / 2) - (b.y + (b.h or 0) / 2))
+    if dx >= (a.w or 0) / 2 + (b.w or 0) / 2 - 0.01 then return false end
+    if dy >= (a.h or 0) / 2 + (b.h or 0) / 2 - 0.01 then return false end
+    local sz = (a.d or 0) / 2 + (b.d or 0) / 2
+    if sz > 0 and math.abs((a.z or 0) - (b.z or 0)) >= sz - 0.01 then return false end
+    return true
+end
+
+-- Solid things stop you sideways. Coins do not.
+local function blocked(e)
+    for _, w in ipairs(ents or {{}}) do
+        if w ~= e and w.alive and (w.ground or w.solid) and overlap(e, w) then
+            return true
+        end
+    end
+    return false
+end
+
 local function near(a, b, d)
     d = d or 20
     if not a or not b then return false end
@@ -175,15 +197,21 @@ end"##
             e.vx = e.speed or 0
             local g = e.fall or 0
             if g > 0 then e.vy = e.vy + g * dt end
-            e.x = e.x + e.vx * dt
-            e.y = e.y + e.vy * dt
+            -- x and z are checked before y falls, so a box that has just sunk a
+            -- hair into the floor is not mistaken for one inside a wall.
+            local px = e.x
+            e.x = px + e.vx * dt
+            if blocked(e) then e.x = px; e.vx = 0 end
             if DEPTH_WORLD then
-                e.z = (e.z or 0) + (e.zspeed or 0) * dt
+                local pz = e.z or 0
+                e.z = pz + (e.zspeed or 0) * dt
+                if blocked(e) then e.z = pz; e.zspeed = 0 end
                 if math.abs(e.z) > DEPTH_WORLD / 2 then
                     e.z = (e.z > 0 and 1 or -1) * DEPTH_WORLD / 2
                     e.zspeed = 0
                 end
             end
+            e.y = e.y + e.vy * dt
             if e.spins then e.angle = (e.angle or 0) + 1.8 * dt end
             e.on_ground = false
         end

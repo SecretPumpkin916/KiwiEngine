@@ -402,7 +402,15 @@ fn godot_builds_a_real_3d_scene() {
 fn depth_is_something_a_player_can_do() {
     let html = build_box(Target::Html);
     assert!(
-        html.code.contains("e.z += e.zspeed"),
+        html.code.contains("function solveBox"),
+        "the browser has no solver"
+    );
+    assert!(
+        html.code.contains("Math.ceil(dt / MAX_STEP)"),
+        "the browser solves a whole frame at once, so a fast fall tunnels"
+    );
+    assert!(
+        html.code.contains("vz !== 0"),
         "the browser cannot walk in depth"
     );
     assert!(
@@ -442,7 +450,43 @@ fn depth_has_edges_and_boxes_turn() {
         "a spinning box still looks flat"
     );
     assert!(
-        html.code.contains("(m.d || 0) + (s.d || 0)"),
-        "landing ignores depth"
+        html.code.contains("az = hd + s.hd"),
+        "collision ignores depth"
+    );
+}
+
+#[test]
+fn the_browser_has_light_and_sound() {
+    let html = build_box(Target::Html);
+
+    // Light: a real normal per face, a highlight, and haze with distance.
+    assert!(html.code.contains("function lit"), "no lighting model");
+    assert!(
+        html.code.contains("Math.pow(s, 28)"),
+        "no specular term: every face is flat"
+    );
+    assert!(
+        html.code.contains("0.28 + 0.14 * normal[1]"),
+        "no hemisphere ambient: the underside of a box is as bright as its top"
+    );
+
+    // Sound: inverse-square attenuation, stereo placement, and three events.
+    assert!(html.code.contains("function hear"), "no sound");
+    assert!(
+        html.code.contains("1 + Math.pow(d / REF_DISTANCE, 2)"),
+        "attenuation is not inverse square"
+    );
+    assert!(
+        html.code.contains("createStereoPanner"),
+        "no panning: a sound on the left arrives in the middle"
+    );
+    assert!(html.code.contains("hear('land'"), "landing is silent");
+    assert!(html.code.contains("hear('bite'"), "a coin is silent");
+    assert!(html.code.contains("hear('jump'"), "jumping is silent");
+
+    // And the browser must not page in an audio file: there is none.
+    assert!(
+        !html.code.contains("new Audio("),
+        "sound came from a file after all"
     );
 }

@@ -46,12 +46,16 @@
 //!     .run();
 //! ```
 
+use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 
+pub mod audio;
 pub mod dsl;
 pub mod ir;
 pub mod parts;
+pub mod physics;
 pub mod rules;
 
 pub use dsl::*;
@@ -60,8 +64,10 @@ pub use rules::*;
 
 /// `use kiwi_core::prelude::*;` is all you need. Nothing else to memorise.
 pub mod prelude {
+    pub use crate::audio::{attenuate, Sound};
     pub use crate::dsl::*;
     pub use crate::parts::*;
+    pub use crate::physics::{Aabb, Solids};
     pub use crate::rules::{EatCoins, FallOut, Jump, LeftRight, Rule};
     pub use crate::{Kiwi, Score, SpawnPoint, Thing, WorldSize};
     pub use bevy::prelude::{Color, Vec2, Vec3};
@@ -318,19 +324,24 @@ impl Kiwi {
         self.app.insert_resource(ThingsToSpawn(self.things.clone()));
 
         // Spawning the things is always the first thing that happens.
-        self.app.add_systems(Startup, born);
+        self.app.add_systems(
+            Startup,
+            (born, audio::setup_sounds, audio::spawn_ears).chain(),
+        );
 
-        // Built-in part behaviour, ordered: force -> move -> collide.
+        // Built-in behaviour, in the only order that is physically honest:
+        // rules decide what a thing *wants* to do, then the solver finds out
+        // what it *can* do, then the camera and the visuals catch up.
+        self.app.insert_resource(physics::Solids::default());
+        self.app.insert_resource(audio::Sound::default());
         self.app.add_systems(
             Update,
             (
-                parts::pull_down,
-                parts::spin,
-                parts::go,
-                parts::go_depth,
-                parts::keep_inside,
+                physics::gather_solids,
+                physics::integrate,
+                audio::hear_events,
                 follow,
-                parts::land,
+                parts::spin,
             )
                 .chain(),
         );
@@ -340,15 +351,20 @@ impl Kiwi {
             info!("v3 rules: {}", self.script_ir.len());
             self.app
                 .insert_resource(ir::IrRules(self.script_ir.clone()));
-            self.app
-                .add_systems(Update, (ir::stash_keys, ir::run_rules).chain());
+            self.app.add_systems(
+                Update,
+                (ir::stash_keys, ir::run_rules)
+                    .chain()
+                    .before(physics::gather_solids),
+            );
         }
 
         // Script rules: one table, one interpreter.
         if !self.script.is_empty() {
             info!("script rules: {}", self.script.len());
             self.app.insert_resource(RuleSet(self.script.clone()));
-            self.app.add_systems(Update, dsl::run_rules);
+            self.app
+                .add_systems(Update, dsl::run_rules.before(physics::gather_solids));
         }
 
         // Then the rules you wrote in Rust.
@@ -416,14 +432,33 @@ fn born(
             Camera3d::default(),
             Projection::Perspective(PerspectiveProjection { fov, ..default() }),
             Transform::from_xyz(0.0, 0.0, dist).looking_at(Vec3::ZERO, Vec3::Y),
+            // Edge geometry is what a box is made of. At 1x MSAA every corner
+            // of every crate is a staircase; 4x is four samples per pixel for
+            // the one shape this engine draws.
+            Msaa::Sample4,
+            // A filmic curve, so a highlight rolls off instead of clipping to
+            // white. Bevy's default already does this; naming it means a
+            // change of default cannot silently flatten the lighting.
+            Tonemapping::TonyMcMapface,
         ));
         // A box lit from nowhere is a silhouette. One key light, one sky.
+        //
+        // The light casts shadows in three cascades: near geometry gets a
+        // sharp map, distant geometry gets a coarse one. One cascade for the
+        // whole scene is either blurry up close or wasteful far away.
         commands.spawn((
             DirectionalLight {
                 illuminance: 9_000.0,
                 shadow_maps_enabled: true,
                 ..default()
             },
+            CascadeShadowConfigBuilder {
+                num_cascades: 3,
+                first_cascade_far_bound: 240.0,
+                maximum_distance: 900.0,
+                ..default()
+            }
+            .build(),
             Transform::from_xyz(0.4, 0.9, 1.2).looking_at(Vec3::ZERO, Vec3::Y),
         ));
         commands.insert_resource(GlobalAmbientLight {
@@ -463,7 +498,11 @@ fn born(
                         Mesh3d(meshes.add(Cuboid::new(s.x, s.y, d))),
                         MeshMaterial3d(materials.add(StandardMaterial {
                             base_color: color,
-                            perceptual_roughness: 0.72,
+                            // A floor is rough; a crate catches a highlight.
+                            // One roughness for everything is why a first 3D
+                            // scene looks like plastic toys on plastic.
+                            perceptual_roughness: if t.is_ground { 0.92 } else { 0.55 },
+                            metallic: 0.0,
                             ..default()
                         })),
                     ));

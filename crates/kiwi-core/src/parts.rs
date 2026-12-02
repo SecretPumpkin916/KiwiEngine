@@ -88,14 +88,11 @@ pub struct Standing(pub bool);
 //
 // These are not rules; they are the engine's common sense. You never write
 // them. Stick the part on and they start working.
-
-/// Anything with "falls" drops a little each frame.
-pub fn pull_down(time: Res<Time>, mut q: Query<(&Falling, &mut Velocity)>) {
-    let dt = time.delta_secs();
-    for (falling, mut v) in &mut q {
-        v.0.y -= falling.gravity * dt;
-    }
-}
+//
+// Gravity, movement and collision are not here any more: they live in
+// `crate::physics`, because they are one solver acting on the whole world, not
+// six independent per-part habits. Splitting them by part is what let a fast
+// fall tunnel through a thin floor.
 
 /// Anything with "spins" turns a little each frame.
 pub fn spin(time: Res<Time>, mut q: Query<(&Spins, &mut Transform, Option<&BoxDepth>)>) {
@@ -105,88 +102,6 @@ pub fn spin(time: Res<Time>, mut q: Query<(&Spins, &mut Transform, Option<&BoxDe
             t.rotate_y(step);
         } else {
             t.rotate_z(step);
-        }
-    }
-}
-
-/// Everything that is moving shifts by its velocity.
-pub fn go(time: Res<Time>, mut q: Query<(&mut Transform, &Velocity)>) {
-    let dt = time.delta_secs();
-    for (mut t, v) in &mut q {
-        t.translation.x += v.0.x * dt;
-        t.translation.y += v.0.y * dt;
-    }
-}
-
-/// Depth is a place you can walk through, not just a number on a thing.
-pub fn go_depth(time: Res<Time>, mut q: Query<(&mut Transform, &DepthVelocity)>) {
-    let dt = time.delta_secs();
-    for (mut t, v) in &mut q {
-        t.translation.z += v.0 * dt;
-    }
-}
-
-/// When the player meets the ground, it stands on the ground.
-pub fn land(
-    mut player: Query<
-        (
-            &mut Transform,
-            &mut Velocity,
-            &mut Standing,
-            &BoxShape,
-            Option<&BoxDepth>,
-        ),
-        (With<Player>, Without<Ground>),
-    >,
-    ground: Query<(&Transform, &BoxShape, Option<&BoxDepth>), With<Ground>>,
-) {
-    let Ok((mut pt, mut pv, mut standing, pshape, pdepth)) = player.single_mut() else {
-        return;
-    };
-
-    let half_h = pshape.size.y * 0.5;
-
-    // Clear "standing" first; whoever touches ground switches it back on.
-    let was_standing = standing.0;
-    standing.0 = false;
-
-    let half_d = pdepth.map(|d| d.0 * 0.5).unwrap_or(0.0);
-    for (gt, gshape, gdepth) in &ground {
-        // A floor is only under you if you are actually over it in depth.
-        let reach = half_d + gdepth.map(|d| d.0 * 0.5).unwrap_or(0.0);
-        if (pt.translation.z - gt.translation.z).abs() > reach {
-            continue;
-        }
-        let top = gt.translation.y + gshape.size.y * 0.5;
-        let bottom = pt.translation.y - half_h;
-
-        // Falling, and the feet have already sunk into the surface.
-        if pv.0.y <= 0.0 && bottom <= top && bottom > top - 40.0 {
-            pt.translation.y = top + half_h;
-            pv.0.y = 0.0;
-            standing.0 = true;
-        }
-    }
-
-    // The exact frame it lands.
-    if standing.0 && !was_standing {
-        info!("landed");
-    }
-}
-
-/// The world's edge: do not let things fly out sideways.
-pub fn keep_inside(
-    world: Res<WorldSize>,
-    depth: Res<crate::WorldDepth>,
-    mut q: Query<(&mut Transform, &BoxShape)>,
-) {
-    for (mut t, shape) in &mut q {
-        let half_w = shape.size.x * 0.5;
-        let limit = (world.0.x * 0.5 - half_w).max(0.0);
-        t.translation.x = t.translation.x.clamp(-limit, limit);
-        if depth.0 > 0.0 {
-            let limit = (depth.0 * 0.5).max(0.0);
-            t.translation.z = t.translation.z.clamp(-limit, limit);
         }
     }
 }

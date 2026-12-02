@@ -139,6 +139,15 @@ if (frames > 0 && calls.fill % (frames * 5) !== 0) {
   fails.push(`${calls.fill} fills over ${frames} frames is not 5 faces per box per frame`);
 }
 
+// Five fills, five different normals, so five different colours. If every face
+// is the same colour the light is not being computed at all — a box would read
+// as a flat sticker with a drawn outline.
+const faces = calls.styles.slice(0, 5);
+const shades = new Set(faces);
+if (faces.length === 5 && shades.size < 3) {
+  fails.push(`a box used ${shades.size} colour(s) across five faces: no lighting`);
+}
+
 if (fails.length) {
   console.error(`x ${fails.join("\n  ")}`);
   process.exit(1);
@@ -147,5 +156,6 @@ if (fails.length) {
 console.log(
   `+ ${file}\n` +
     `  ${boxes.length} boxes, ${game.things.length} things, is3d=${game.is3d}\n` +
-    `  ${frames} frames: ${calls.fill} fills (${calls.fill / frames} per frame)`,
+    `  ${frames} frames: ${calls.fill} fills (${calls.fill / frames} per frame)\n` +
+    `  one box: ${[...new Set(faces)].join(" / ")}`,
 );

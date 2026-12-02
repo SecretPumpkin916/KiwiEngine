@@ -56,6 +56,29 @@ All notable changes to this project. Format follows
   Walking off it in depth drops you, because the slab is only under you while
   you are over it.
 
+- **Physics is a solver now, not six habits.** `crates/kiwi-core/src/physics.rs`
+  is a pure, tested function: gravity, sub-steps of at most 1/240 s, and
+  axis-separated AABB collision in x, z and y. Sub-stepping lives *inside* the
+  function, so no caller can forget it — a 3000 px/s fall can no longer cross a
+  32 px floor in one frame. Solids stop you sideways as well as downward
+  (edible things do not), `bounce: 0.6` in a spawn block makes a rubber ball,
+  and the terminal velocity is 1400 px/s. The browser runs the same algorithm;
+  Godot and LÖVE resolve all axes too, one frame at a time.
+- **Light that is computed, in both builds.** The native side now actually uses
+  `bevy_pbr`: three shadow cascades, 4x MSAA, a named filmic tonemapper, and a
+  roughness per material. The browser computes per-face lighting itself —
+  Lambert against the face's rotated normal, a hemisphere ambient term
+  (`0.28 + 0.14·N.y`), a Blinn-Phong highlight, and distance haze. Five faces of
+  a turning cube are now five different colours instead of two hard-coded ones.
+- **Sound, synthesised.** No audio files: a jump sweeps up, a landing down, a
+  coin is two tones a fifth apart, all generated as PCM at startup. Attenuation
+  is inverse square from a 260 px reference, panning follows the sound's x, and
+  the three events are jumps, landings and coins — a hard landing is louder than
+  a soft one. `bevy_audio` on the native side, WebAudio in the browser.
+- **The player can no longer stand on air.** Landing checks the x/z footprint,
+  and the platform's sides are solid too — so walking off a ledge in depth
+  drops you, and walking into one stops you.
+
 ### Added
 
 - **`kiwi editor --window`** — the editor in a real window, not a tab. It is not
