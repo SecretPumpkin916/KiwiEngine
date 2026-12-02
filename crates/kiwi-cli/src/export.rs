@@ -36,7 +36,7 @@ pub fn compile(root: &Path, game: &str, target: Target) -> Build {
             }
         }
     }
-    kiwi_script::compile(&files, target)
+    kiwi_script::compile_v3(&files, target)
 }
 
 /// A game as a `.KiwiCat`: manifest, scripts, and any `assets/` beside them.

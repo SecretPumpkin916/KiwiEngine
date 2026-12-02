@@ -412,7 +412,7 @@ fn tree(root: &Path) -> Value {
 }
 
 fn compile_game(root: &Path, game: &str, target: kiwi_script::Target) -> kiwi_script::Build {
-    kiwi_script::compile(&scripts(root, game), target)
+    kiwi_script::compile_v3(&scripts(root, game), target)
 }
 
 /// Every script in a game, sorted, as `(path, text)`.

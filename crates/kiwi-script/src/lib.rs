@@ -53,18 +53,22 @@
 //! assert_eq!(file.structs().count(), 1);
 //! ```
 //!
-//! ## Usage (v1, what the backends still take)
+//! ## Usage (v3, what every backend takes)
 //!
 //! ```
-//! use kiwi_script::{compile, Target};
+//! use kiwi_script::{compile_v3, Target};
 //!
 //! let files = vec![(
-//!     "scene.kiwi".to_string(),
-//!     "scene \"Demo\"\n  thing Player at (10, 10)\n    square 20 x 20 #17A34A\n    player\n".to_string(),
+//!     "level.kiwi".to_string(),
+//!     "#![scene(name = \"Demo\", window = (640, 360))]\n\
+//!      use kiwi::prelude::*;\n\
+//!      #[part]\n\
+//!      struct Player { pos: Vec2, player: bool }\n"
+//!         .to_string(),
 //! )];
-//! let build = compile(&files, Target::Json);
-//! assert!(build.ok());
-//! assert!(build.code.contains("\"format\": \"kiwi-ir\""));
+//! let build = compile_v3(&files, Target::Json);
+//! assert!(build.ok(), "{:?}", build.diagnostics);
+//! assert!(!build.code.is_empty());
 //! ```
 
 pub mod ast;
@@ -163,11 +167,14 @@ pub fn compile_v3(files: &[(String, String)], target: Target) -> Build {
     }
 }
 
-/// Compile every file into one build.
+/// Compile every file with the **v2** pipeline.
 ///
-/// Files are ordered `.kiwi`, `.kiwiwarp`, `.kiwistar`, because a timeline refers
-/// to a graph and a graph may refer to things from the scene.
-pub fn compile(files: &[(String, String)], target: Target) -> Build {
+/// This is the pipeline the language had before `v3`, and the old tests still
+/// pin its output. Nothing in the CLI calls it: `kiwi build`, `kiwi check`,
+/// `kiwi run`, `kiwi export` and the editor's Build button all go through
+/// [`compile_v3`]. It was called `compile` until an editor that reported 82
+/// errors on a file `kiwi build` compiled cleanly showed what that name cost.
+pub fn compile_legacy(files: &[(String, String)], target: Target) -> Build {
     let mut ordered: Vec<&(String, String)> = files.iter().collect();
     ordered.sort_by_key(|(path, _)| rank(path));
 
@@ -451,7 +458,7 @@ rule "Fall"
 "#;
 
     fn one(src: &str) -> Build {
-        compile(&[("scene.kiwi".to_string(), src.to_string())], Target::Bevy)
+        compile_legacy(&[("scene.kiwi".to_string(), src.to_string())], Target::Bevy)
     }
 
     #[test]
@@ -551,7 +558,7 @@ rule "Fall"
                 "star \"Level 1\"\n  axis 0 12\n  segment 0 4 use \"Jumping\"\n".to_string(),
             ),
         ];
-        let b = compile(&files, Target::Bevy);
+        let b = compile_legacy(&files, Target::Bevy);
         assert!(b.ok(), "{:?}", b.diagnostics);
         assert!(b.code.contains("When::InTime(0.00, 4.00)"));
     }
@@ -565,7 +572,7 @@ rule "Fall"
                 "star \"L\"\n  axis 0 12\n  segment 0 4 use \"Nope\"\n".to_string(),
             ),
         ];
-        let b = compile(&files, Target::Bevy);
+        let b = compile_legacy(&files, Target::Bevy);
         assert!(!b.ok());
         let d = b.errors().next().unwrap();
         assert!(d.message.contains("not a graph"), "{}", d.message);
@@ -573,7 +580,7 @@ rule "Fall"
 
     #[test]
     fn html_target_is_a_whole_page() {
-        let b = compile(&[("scene.kiwi".to_string(), EN.to_string())], Target::Html);
+        let b = compile_legacy(&[("scene.kiwi".to_string(), EN.to_string())], Target::Html);
         assert!(b.ok(), "{:?}", b.diagnostics);
         assert!(b.code.starts_with("<!doctype html>"));
         assert!(b.code.contains("requestAnimationFrame"));
@@ -584,7 +591,7 @@ rule "Fall"
     fn each_engine_target_produces_a_whole_project() {
         let files = vec![("scene.kiwi".to_string(), EN.to_string())];
 
-        let godot = compile(&files, Target::Godot);
+        let godot = compile_legacy(&files, Target::Godot);
         assert!(godot.ok(), "{:?}", godot.diagnostics);
         let paths: Vec<&str> = godot.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths.len(), 3);
@@ -599,7 +606,7 @@ rule "Fall"
         assert!(script.content.starts_with("extends Node2D"));
         assert!(script.content.contains(r#""t": "hits""#));
 
-        let love = compile(&files, Target::Love);
+        let love = compile_legacy(&files, Target::Love);
         assert!(love.ok(), "{:?}", love.diagnostics);
         let main = love
             .files
@@ -613,7 +620,7 @@ rule "Fall"
 
     #[test]
     fn json_target_is_balanced() {
-        let b = compile(&[("scene.kiwi".to_string(), EN.to_string())], Target::Json);
+        let b = compile_legacy(&[("scene.kiwi".to_string(), EN.to_string())], Target::Json);
         assert!(b.ok());
         assert!(b.code.contains("\"format\": \"kiwi-ir\""));
         assert!(b.code.contains("\"t\":\"hits\""));

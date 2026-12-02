@@ -48,6 +48,14 @@ All notable changes to this project. Format follows
 
 ### Fixed
 
+- **The editor's Build button compiled the project with the v2 pipeline.** So
+  `kiwi build first-game` said clean while the window's PROBLEMS panel said
+  "81 errors, 1 warning" about the same files — 82 `unknown word` diagnostics
+  from a parser the language no longer uses, on a file the real compiler accepts.
+  `kiwi export` had the same wrong turn. Both now call `compile_v3`, and the old
+  entry point is renamed `compile_legacy` so the next person cannot pick it by
+  accident: the name `compile` was the whole bug.
+
 - The Play panel was painted on top of every other view, as a black rectangle.
   `hidden` was doing the switching, and `.preview{display:flex}` beats the
   `[hidden]` default, so the attribute was silently ignored. One
