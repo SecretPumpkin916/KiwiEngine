@@ -531,6 +531,43 @@ func _dull(samples: PackedFloat32Array, cutoff: float) -> PackedFloat32Array:
 			out[i] = y
 	return out
 
+# A room, applied to the buffer. Four comb filters and two all-passes: the
+# Schroeder topology, with Freeverb's delays halved because this mixer runs at
+# 22 050 Hz rather than 44 100. Not a measurable impulse response — the shape of
+# what a room does, cheaply.
+func _room(samples: PackedFloat32Array, scale: float) -> PackedFloat32Array:
+	var combs := [1116, 1188, 1277, 1356]
+	var allpass := [556, 441]
+	var n := samples.size() + int(11025.0 * scale)
+	var wet := PackedFloat32Array()
+	wet.resize(n)
+	for c in combs:
+		var delay: int = maxi(8, int(c * scale * 0.5))
+		var line := PackedFloat32Array()
+		line.resize(delay)
+		var idx := 0
+		var damp := 0.0
+		for i in n:
+			var x := samples[i] if i < samples.size() else 0.0
+			var out := line[idx]
+			# A low-pass in the feedback path is what makes a tail sound like a
+			# room instead of a metallic ring.
+			damp = out * 0.8 + damp * 0.2
+			line[idx] = x + damp * 0.84
+			idx = (idx + 1) % delay
+			wet[i] += out * 0.25
+	for c in allpass:
+		var delay: int = maxi(4, int(c * scale * 0.5))
+		var line := PackedFloat32Array()
+		line.resize(delay)
+		var idx := 0
+		for i in n:
+			var out := line[idx]
+			line[idx] = wet[i] + out * 0.5
+			wet[i] = out - wet[i]
+			idx = (idx + 1) % delay
+	return wet
+
 func _wav(samples: PackedFloat32Array) -> AudioStreamWAV:
 	var data := PackedByteArray()
 	data.resize(samples.size() * 2)
@@ -544,22 +581,36 @@ func _wav(samples: PackedFloat32Array) -> AudioStreamWAV:
 	return stream
 
 func build_sounds() -> void:
-	var jump := _synth(420.0, 660.0, 120, 1.6, 0.32)
-	var land := _synth(150.0, 90.0, 140, 2.4, 0.34)
-	var bite := _synth(880.0, 880.0, 60, 2.0, 0.22)
-	sounds["jump"] = [_wav(jump), _wav(_dull(jump, 700.0))]
-	sounds["land"] = [_wav(land), _wav(_dull(land, 700.0))]
-	sounds["bite"] = [_wav(bite), _wav(_dull(bite, 700.0))]
+	# A bigger level is a bigger room: the tail scales with the window, so a
+	# 1920 px level rings twice as long as a 960 px one.
+	var scale: float = clamp(W / 960.0, 0.6, 2.0)
+	for pair in [
+		["jump", _synth(420.0, 660.0, 120, 1.6, 0.32)],
+		["land", _synth(150.0, 90.0, 140, 2.4, 0.34)],
+		["bite", _synth(880.0, 880.0, 60, 2.0, 0.22)],
+	]:
+		var dry: PackedFloat32Array = pair[1]
+		var dull := _dull(dry, 700.0)
+		sounds[pair[0]] = [
+			_wav(dry), _wav(dull), _wav(_room(dry, scale)), _wav(_room(dull, scale))
+		]
 
-# `dull` is how much of the sound should arrive through a wall, 0..1: the two
-# buffers are played at (1 - dull) and dull, which sums back to one sound.
+# `dull` is how much of the sound should arrive through a wall, 0..1: the two dry
+# buffers are played at (1 - dull) and dull, and the two wet ones at 22 % of
+# those, which sums back to one sound in a room.
 func _play(kind: String, x: float, y: float, z: float, gain: float, dull: float, pitch: float) -> void:
 	if gain <= 0.004 or not sounds.has(kind):
 		return
 	var pair = sounds[kind]
-	for i in range(2):
-		var level: float = gain * (1.0 - dull) if i == 0 else gain * dull
-		if level <= 0.004:
+	# Dry and wet, each split between bright and dull by how occluded it is. The
+	# wet pair is the same sound after the room, at 22 %: a muffled sound in a
+	# room is still in a room.
+	const WET := 0.22
+	var levels := [gain * (1.0 - dull), gain * dull,
+		gain * (1.0 - dull) * WET, gain * dull * WET]
+	for i in range(4):
+		var level: float = levels[i]
+		if level <= 0.004 or i >= pair.size():
 			continue
 		var p = AudioStreamPlayer3D.new() if THREE_D else AudioStreamPlayer2D.new()
 		p.stream = pair[i]

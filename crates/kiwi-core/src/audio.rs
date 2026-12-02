@@ -40,7 +40,7 @@ use std::collections::HashMap;
 use crate::acoustics;
 use crate::parts::{BoxDepth, BoxShape, Player, Velocity};
 use crate::physics::{Aabb, Thud, Thuds};
-use crate::Score;
+use crate::{Score, WorldSize};
 
 /// The listener's distance at which a sound still plays at full volume (px).
 /// Everything further away is quieter by the inverse-square law.
@@ -154,15 +154,19 @@ pub fn lowpass(samples: &[f32], cutoff_hz: f32) -> Vec<f32> {
 /// Why this and not a mixer effect: `rodio` has no effect chain, and the other
 /// three targets all bake their sound one way or another. A reverb that lives
 /// in the sample is a reverb every target can have.
-pub fn room(dry: &[f32]) -> Vec<f32> {
+pub fn room(dry: &[f32], scale: f32) -> Vec<f32> {
     // Tunings from Freeverb: prime-ish delays, so the combs do not line up.
     const COMBS: [usize; 4] = [1116, 1188, 1277, 1356];
     const ALLPASS: [usize; 2] = [556, 441];
-    // Half a second of tail after the sound itself ends.
-    let n = dry.len() + RATE as usize / 2;
+    // Half a second of tail after the sound itself ends, scaled by the level:
+    // a 1920 px scene rings twice as long as a 960 px one, because it is a
+    // bigger room. `scale` is clamped by the caller.
+    let scale = scale.clamp(0.5, 3.0);
+    let n = dry.len() + (RATE as f32 * 0.5 * scale) as usize;
     let mut wet = vec![0.0f32; n];
 
-    for &delay in &COMBS {
+    for &comb in &COMBS {
+        let delay = ((comb as f32 * scale) as usize).max(8);
         let mut line = vec![0.0f32; delay];
         let (mut idx, mut damp) = (0usize, 0.0f32);
         for i in 0..n {
@@ -177,7 +181,8 @@ pub fn room(dry: &[f32]) -> Vec<f32> {
         }
     }
 
-    for &delay in &ALLPASS {
+    for &pass in &ALLPASS {
+        let delay = ((pass as f32 * scale) as usize).max(4);
         let mut line = vec![0.0f32; delay];
         let mut idx = 0usize;
         for value in wet.iter_mut() {
@@ -211,7 +216,7 @@ pub struct Voice {
 }
 
 impl Voice {
-    fn bake(assets: &mut Assets<AudioSource>, dry: &[f32]) -> Self {
+    fn bake(assets: &mut Assets<AudioSource>, dry: &[f32], scale: f32) -> Self {
         let dull = lowpass(dry, DULL_HZ);
         let mut add = |bytes: Vec<u8>| {
             Some(assets.add(AudioSource {
@@ -221,8 +226,8 @@ impl Voice {
         Self {
             bright: add(wav(dry)),
             dull: add(wav(&dull)),
-            wet_bright: add(wav(&room(dry))),
-            wet_dull: add(wav(&room(&dull))),
+            wet_bright: add(wav(&room(dry, scale))),
+            wet_dull: add(wav(&room(&dull, scale))),
         }
     }
 
@@ -260,7 +265,11 @@ pub struct Sound {
 }
 
 /// Build the waveforms once, and put two ears at the centre of the screen.
-pub fn setup_sounds(mut sound: ResMut<Sound>, mut assets: ResMut<Assets<AudioSource>>) {
+pub fn setup_sounds(
+    mut sound: ResMut<Sound>,
+    mut assets: ResMut<Assets<AudioSource>>,
+    world: Res<WorldSize>,
+) {
     // A jump goes up: 420 -> 660 Hz over 120 ms.
     let jump = sweep(420.0, 660.0, 120, 1.6, 0.32);
     // A landing goes down, and is duller because a thud is mostly low.
@@ -269,9 +278,11 @@ pub fn setup_sounds(mut sound: ResMut<Sound>, mut assets: ResMut<Assets<AudioSou
     let mut bite = sweep(880.0, 880.0, 55, 2.0, 0.22);
     bite.extend(sweep(1320.0, 1320.0, 90, 1.8, 0.22));
 
-    sound.jump = Voice::bake(&mut assets, &jump);
-    sound.land = Voice::bake(&mut assets, &land);
-    sound.bite = Voice::bake(&mut assets, &bite);
+    // A 960 px level is the reference room; a wider one rings longer.
+    let scale = (world.0.x / 960.0).clamp(0.6, 2.0);
+    sound.jump = Voice::bake(&mut assets, &jump, scale);
+    sound.land = Voice::bake(&mut assets, &land, scale);
+    sound.bite = Voice::bake(&mut assets, &bite, scale);
     info!("sounds: jump, land, bite — bright, dull, and a room (synthesised, no assets)");
 }
 
@@ -543,7 +554,7 @@ mod tests {
     fn the_room_outlasts_the_sound_and_then_dies() {
         // A 50 ms click: after it stops, the room must still be audible...
         let click = sweep(600.0, 600.0, 50, 1.0, 0.5);
-        let wet = room(&click);
+        let wet = room(&click, 1.0);
         let energy = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
         let dry_energy = energy(&click);
         assert!(wet.len() > click.len() + RATE as usize / 4);

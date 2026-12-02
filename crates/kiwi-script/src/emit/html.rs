@@ -645,10 +645,11 @@ const RUNTIME: &str = r##"
     if (a && a.state === 'suspended') a.resume();
   }
 
-  // A room, in 0.4 seconds of noise. Reverb is not decoration: it is the only
-  // cue that tells you a sound happened *somewhere* rather than in your ear.
+  // A room, in 0.4 seconds of noise — longer for a bigger level, because it is
+  // a bigger room. Reverb is not decoration: it is the only cue that tells you
+  // a sound happened *somewhere* rather than in your ear.
   function makeIR(a) {
-    var len = Math.floor(a.sampleRate * 0.4);
+    var len = Math.floor(a.sampleRate * 0.4 * Math.min(2, Math.max(0.6, W / 960)));
     var buf = a.createBuffer(2, len, a.sampleRate);
     for (var ch = 0; ch < 2; ch++) {
       var d = buf.getChannelData(ch);

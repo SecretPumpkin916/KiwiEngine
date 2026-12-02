@@ -411,9 +411,11 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   build that hears a different room is a different game.
 - **Reverb.** A room, baked into the buffer rather than added by the mixer,
   because `rodio` has no effect chain and the other targets have no mixer at
-  all. Native and script targets run a Schroeder network — four comb filters and
-  two all-passes, Freeverb's delays — over each buffer at startup; the browser
-  convolves with 0.4 s of decaying noise. Without it every sound happens inside
+  all. All four runnable targets apply a Schroeder network — four comb filters
+  and two all-passes, Freeverb's delays, scaled to the target's sample rate — to
+  each buffer at startup; the browser convolves with decaying noise instead.
+  The tail scales with the window: a 1920 px level rings twice as long as a
+  960 px one, because it is a bigger room. Without it every sound happens inside
   your ear.
 - **Panning** puts a sound to the left in the left ear: Bevy's `SpatialPlayer`
   from the emitter's `Transform`, the browser's `StereoPannerNode` from the
@@ -441,15 +443,16 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 
 Still absent, and not claimed: material properties — wood, stone and glass all
 attenuate the same, because a thing is a box and a box has no material — and a
-room whose size comes from the level: the reverb is one room, the same
-everywhere. Diffraction is approximated by the corner detour, which is the right
-*shape* and not the right physics.
+room shaped by geometry rather than by size: the tail scales with the window, but
+it does not know where the walls are, so a corridor and a hall of the same width
+sound the same. Diffraction is approximated by the corner detour, which is the
+right *shape* and not the right physics.
 
 **Where the five targets stand:**
 
 | | physics | light | sound |
 |---|---|---|---|
-| `bevy` | multi-body PBD, OBB, torque: stacks, pushes, tips | PBR, cascaded shadows, MSAA | synthesised, spatial, occluded, Doppler |
+| `bevy` | multi-body PBD, OBB, torque: stacks, pushes, tips | PBR, cascaded shadows, MSAA | synthesised, spatial, occluded, diffracted, Doppler, in a room |
 | `html` | multi-body PBD, OBB, torque: stacks, pushes, tips | per-face normals, highlight, haze | synthesised, panned, occluded, reverb, Doppler |
 | `godot` | PBD in 1/240 s sub-steps, momentum exchange, stacking | PBR + `DirectionalLight3D` | synthesised, occluded, diffracted, Doppler, in a room |
 | `love` | PBD in 1/240 s sub-steps, momentum exchange, stacking | projected faces, no depth test | synthesised, occluded, diffracted, panned, in a room |

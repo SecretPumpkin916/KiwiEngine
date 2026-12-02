@@ -14,6 +14,10 @@ All notable changes to this project. Format follows
   Only vertical contacts count: sliding along a wall is a contact, not a landing,
   and gravity alone (3.75 px/s per sub-step) stays under the 120 px/s threshold,
   so a settled level does not hum.
+- **Godot and LÖVE have the room too**, from the same Schroeder network written
+  in their own languages (delays divided by their sample rate), so all four
+  runnable targets play four baked buffers per sound. The tail scales with the
+  window in every target: a 1920 px level rings twice as long as a 960 px one.
 - **A frame may sound four landings, and no more.** Collapsing a shelf sent eight
   boxes down in one frame, and eight thuds times four baked voices is thirty-two
   new players at once: a click, not a rumble. Each frame keeps the loudest four

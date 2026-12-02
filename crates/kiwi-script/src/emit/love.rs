@@ -363,6 +363,46 @@ local function dull_of(samples, cutoff)
     return cur
 end
 
+-- A room, applied to the buffer: four comb filters and two all-passes, the
+-- Schroeder topology with Freeverb's delays divided by four because this mixer
+-- runs at 11 025 Hz. Not a measured impulse response — the shape of what a room
+-- does, cheaply.
+local function room(samples, scale)
+    local combs = {{1116, 1188, 1277, 1356}}
+    local allpass = {{556, 441}}
+    local n = #samples + math.floor(RATE / 2 * scale)
+    local wet = {{}}
+    for i = 1, n do wet[i] = 0 end
+    for _, c in ipairs(combs) do
+        local delay = math.max(4, math.floor(c * scale * 0.25))
+        local line = {{}}
+        for i = 1, delay do line[i] = 0 end
+        local idx, damp = 1, 0
+        for i = 1, n do
+            local x = (i <= #samples) and samples[i] or 0
+            local out = line[idx]
+            -- A low-pass in the feedback path: a tail, not a metallic ring.
+            damp = out * 0.8 + damp * 0.2
+            line[idx] = x + damp * 0.84
+            idx = idx % delay + 1
+            wet[i] = wet[i] + out * 0.25
+        end
+    end
+    for _, c in ipairs(allpass) do
+        local delay = math.max(2, math.floor(c * scale * 0.25))
+        local line = {{}}
+        for i = 1, delay do line[i] = 0 end
+        local idx = 1
+        for i = 1, n do
+            local out = line[idx]
+            line[idx] = wet[i] + out * 0.5
+            wet[i] = out - wet[i]
+            idx = idx % delay + 1
+        end
+    end
+    return wet
+end
+
 local function to_source(samples)
     local data = love.sound.newSoundData(#samples, RATE, 16, 1)
     for i = 1, #samples do
@@ -372,16 +412,27 @@ local function to_source(samples)
 end
 
 function build_sounds()
-    local jump_s = synth(420, 660, 120, 1.6, 0.32)
-    local land_s = synth(150, 90, 140, 2.4, 0.34)
-    local bite_s = synth(880, 880, 60, 2.0, 0.22)
-    SOUND.jump = {{ to_source(jump_s), to_source(dull_of(jump_s, 700)) }}
-    SOUND.land = {{ to_source(land_s), to_source(dull_of(land_s, 700)) }}
-    SOUND.bite = {{ to_source(bite_s), to_source(dull_of(bite_s, 700)) }}
+    -- A bigger level is a bigger room: the tail scales with the window.
+    local scale = math.min(2, math.max(0.6, W / 960))
+    local raw = {{
+        jump = synth(420, 660, 120, 1.6, 0.32),
+        land = synth(150, 90, 140, 2.4, 0.34),
+        bite = synth(880, 880, 60, 2.0, 0.22),
+    }}
+    for kind, dry in pairs(raw) do
+        local dull = dull_of(dry, 700)
+        SOUND[kind] = {{
+            to_source(dry),
+            to_source(dull),
+            to_source(room(dry, scale)),
+            to_source(room(dull, scale)),
+        }}
+    end
 end
 
--- `dullness` is how much of the sound arrives through a wall: the two buffers
--- play at (1 - dullness) and dullness, which sums back to one sound.
+-- `dullness` is how much of the sound arrives through a wall: the two dry
+-- buffers play at (1 - dullness) and dullness, and the two wet ones at 22 % of
+-- those, which sums back to one sound in a room.
 --
 -- `x` is where the sound is on screen. LÖVE pans a mono source by where it sits
 -- relative to the listener, so the source is placed 100 px in front and offset
@@ -392,8 +443,17 @@ end
 play = function(kind, gain, dullness, pitch, x)
     local pair = SOUND[kind]
     if not pair or gain <= 0.004 then return end
-    for i = 1, 2 do
-        local level = (i == 1) and gain * (1 - dullness) or gain * dullness
+    -- Dry and wet, each split between bright and dull: a muffled sound in a
+    -- room is still in a room.
+    local WET = 0.22
+    local levels = {{
+        gain * (1 - dullness),
+        gain * dullness,
+        gain * (1 - dullness) * WET,
+        gain * dullness * WET,
+    }}
+    for i = 1, #pair do
+        local level = levels[i]
         if level > 0.004 then
             local src = pair[i]:clone()
             src:setVolume(math.min(1, level))
