@@ -10,6 +10,7 @@ use kiwi::prelude::*;
 struct Player {
     pos: Vec2,
     speed: f32,
+    zspeed: f32,
     fall: f32,
     body: Cube,
     on_ground: bool,
@@ -38,25 +39,26 @@ spawn Floor at (0.0, 470.0, -180.0) {
 
 spawn Player at (120.0, 120.0, 80.0) {
     speed: 220.0,
+    zspeed: 0.0,
     fall: 900.0,
     body: Cube { w: 44.0, h: 44.0, d: 44.0, color: "#4C8DFF" },
     on_ground: false,
     player: true,
 };
 
-spawn Crate at (320.0, 300.0, 200.0) {
+spawn Crate at (320.0, 420.0, 200.0) {
     body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#FFC53D" },
     edible: true,
     spins: true,
 };
 
-spawn Crate at (520.0, 300.0, 0.0) {
+spawn Crate at (520.0, 420.0, 0.0) {
     body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#FFC53D" },
     edible: true,
     spins: true,
 };
 
-spawn Crate at (720.0, 300.0, -220.0) {
+spawn Crate at (720.0, 420.0, -220.0) {
     body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#FFC53D" },
     edible: true,
     spins: true,
@@ -71,6 +73,13 @@ fn steer(keys: Res<Keys>, q: Query<&mut Player>) {
             p.speed = 220.0;
         } else {
             p.speed = 0.0;
+        }
+        if keys.held(Up) {
+            p.zspeed = 220.0;
+        } else if keys.held(Down) {
+            p.zspeed = -220.0;
+        } else {
+            p.zspeed = 0.0;
         }
     }
 }

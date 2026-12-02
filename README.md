@@ -25,8 +25,9 @@ Kiwi is three things that fit together:
    in one file. And `kiwi export --os …` turns it into an executable.
 
 It also goes 3D, in the same language: `Cube { w, h, d }` instead of `Square`,
-`at (x, y, z)` instead of `at (x, y)`. Rules stay on the plane they always ran
-on, and the native build puts a perspective camera in front of the boxes.
+`at (x, y, z)` instead of `at (x, y)`, and `zspeed` for walking through depth.
+The camera follows the player, `near` measures all three axes, and the native
+build puts a perspective camera in front of the boxes.
 
 ```rust
 #![scene(name = "First Level", window = (960, 540), background = "#F2F5FB")]

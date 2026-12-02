@@ -841,6 +841,25 @@ mod tests {
     }
 
     #[test]
+    fn zspeed_is_known_without_a_declaration() {
+        let files = vec![(
+            "level.kiwi".to_string(),
+            r#"
+            #![scene(name = "X")]
+            #[part]
+            struct Player { pos: Vec2 }
+            #[rule("Depth")]
+            fn depth(q: Query<&mut Player>) {
+                for p in &mut q { p.zspeed = 120.0; }
+            }
+            "#
+            .to_string(),
+        )];
+        let (_, errs) = build(&files);
+        assert!(errs.is_empty(), "zspeed is an engine field: {errs:#?}");
+    }
+
+    #[test]
     fn a_missing_part_function_and_method_are_named() {
         let files = vec![(
             "level.kiwi".to_string(),

@@ -273,10 +273,14 @@ spawn Crate at (320.0, 300.0, 200.0) {
 - **`Cube { w, h, d }`** is `Square` with a thickness. One `Cube` anywhere in the
   scene is what makes the scene 3D — there is no `mode = "3d"` to forget.
 
-**What does not change: rules.** `near`, gravity, `speed` and every `when` still
-work on x and y. Depth is *where a thing sits*, not what it does — a crate far
-behind the player is still reached, because the game is played on a plane. That
-is deliberate: one rule table has to mean the same thing in five targets.
+**What changes in rules: `z`, `zspeed`, and distance.** A script can read and
+write `z` directly, or give a thing `zspeed` and let the engine walk it through
+depth each frame — `speed` for x, `zspeed` for z. `keys.held(Up)` and
+`keys.held(Down)` are the natural source. `near` now measures x, y **and z**,
+so a crate far behind you is not collected through your back; in a flat game
+both z's are zero, so the old two-axis answer is unchanged. The camera follows
+the player in x and z, which is what makes walking into the scene feel like
+walking rather than shrinking.
 
 **Who can actually draw it:**
 
@@ -443,6 +447,6 @@ Not done yet:
 2. **Type-checking expressions that are not things.** A `Vec3` in a rule is
    passed through to the target; only parts, fields, calls and key methods are
    resolved here.
-3. **3D rules on z.** Depth changes where a thing is seen, not what a rule
-   does: `near` still measures x and y. Godot and LÖVE draw the front face of a
-   cube and warn about it.
+3. **Full 3D targets.** Godot and LÖVE still draw the front face of a cube and
+   warn about it; they have no 3D backend. There is no rotation or 3D physics
+   beyond walking on the ground plane and jumping on y.

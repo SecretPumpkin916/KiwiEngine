@@ -23,6 +23,19 @@ All notable changes to this project. Format follows
   `/` as its working directory and the editor would otherwise find no project.
   Verified with `open dist/Kiwi.app`, not just by listing files.
 
+- **Depth became playable, not just visible.** Rules can read and write `z`,
+  give a thing `zspeed` to walk through depth, and use `keys.held(Up/Down)` to
+  drive it. `near` now measures x, y and z — in a flat game the two z's are
+  zero, so old games are unchanged — and the camera follows the player in the
+  native and browser builds. `games/box3d` needs the third axis: its crates sit
+  at three depths and cannot be collected by walking past them on one plane.
+  `tools/test-play.mjs` holds W in the generated page and compares drift: idle
+  0.01 px, walking 4745 px.
+- **`Thing::field(name, value)` exists.** The Bevy backend has been emitting
+  `.field(...)` for custom spawn numbers all along, so `spawn X { lives: 3.0 }`
+  generated Rust that did not compile; no bundled game used one, so it stayed
+  hidden until a `zspeed` field exposed it.
+
 ### Added
 
 - **`kiwi editor --window`** — the editor in a real window, not a tab. It is not

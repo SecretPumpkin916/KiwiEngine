@@ -65,6 +65,14 @@ pub struct Extra(pub std::collections::BTreeMap<String, f64>);
 #[derive(Component, Default)]
 pub struct Velocity(pub Vec2);
 
+/// How fast it is moving away from or toward the viewer.
+///
+/// Kept separate from `Velocity`: the flat game's rules speak in x and y, and
+/// an engine that changed the meaning of `speed` under them would break every
+/// script ever written. `zspeed` is new vocabulary for a new dimension.
+#[derive(Component, Default)]
+pub struct DepthVelocity(pub f32);
+
 /// Whether its feet are on the ground right now.
 #[derive(Component, Default)]
 pub struct Standing(pub bool);
@@ -97,6 +105,14 @@ pub fn go(time: Res<Time>, mut q: Query<(&mut Transform, &Velocity)>) {
     for (mut t, v) in &mut q {
         t.translation.x += v.0.x * dt;
         t.translation.y += v.0.y * dt;
+    }
+}
+
+/// Depth is a place you can walk through, not just a number on a thing.
+pub fn go_depth(time: Res<Time>, mut q: Query<(&mut Transform, &DepthVelocity)>) {
+    let dt = time.delta_secs();
+    for (mut t, v) in &mut q {
+        t.translation.z += v.0 * dt;
     }
 }
 

@@ -16,6 +16,14 @@ pub fn generate(game: &Game) -> String {
     out = out.replace("__TITLE__", &title);
     out = out.replace("__DATA__", &data);
     out = out.replace("__RUNTIME__", RUNTIME);
+    let keys = if game.is_3d() {
+        "<kbd>A</kbd> <kbd>D</kbd> left / right &nbsp; <kbd>W</kbd> <kbd>S</kbd> depth \
+         &nbsp; <kbd>space</kbd> jump &nbsp; <kbd>R</kbd> restart"
+    } else {
+        "<kbd>A</kbd> <kbd>D</kbd> / <kbd>&larr;</kbd> <kbd>&rarr;</kbd> move \
+         &nbsp; <kbd>space</kbd> jump &nbsp; <kbd>R</kbd> restart"
+    };
+    out = out.replace("__KEYS__", keys);
     out
 }
 
@@ -101,7 +109,7 @@ const SHELL: &str = r##"<!doctype html>
 <div class="frame">
   <canvas id="game"></canvas>
   <div class="bar">
-    <span><kbd>A</kbd> <kbd>D</kbd> / <kbd>&larr;</kbd> <kbd>&rarr;</kbd> move &nbsp; <kbd>space</kbd> jump &nbsp; <kbd>R</kbd> restart</span>
+    <span>__KEYS__</span>
     <span>compiled by <b>Kiwi</b> to one HTML file</span>
   </div>
 </div>
@@ -167,7 +175,7 @@ const RUNTIME: &str = r##"
         part: t.part, name: t.part,
         x: t.at[0], y: t.at[1],
         z: typeof t.z === 'number' ? t.z : 0,
-        vx: 0, vy: 0,
+        vx: 0, vy: 0, zspeed: typeof f.zspeed === 'number' ? f.zspeed : 0,
         w: sq ? sq[0] : 0, h: sq ? sq[1] : 0,
         d: isCube ? sq[2] : 0,
         color: sq ? sq[isCube ? 3 : 2] : '#ffffff',
@@ -180,7 +188,7 @@ const RUNTIME: &str = r##"
       };
       return e;
     });
-    score = 0; clock = 0; toasts = [];
+    score = 0; clock = 0; toasts = []; camX = 0; camZ = 0;
   }
 
   function alive() { return ents.filter(function (e) { return e.alive; }); }
@@ -248,7 +256,8 @@ const RUNTIME: &str = r##"
         if (!a || !b) return false;
         var dx = (a.x + a.w / 2) - (b.x + b.w / 2);
         var dy = (a.y + a.h / 2) - (b.y + b.h / 2);
-        return dx * dx + dy * dy <= d * d;
+        var dz = (a.z || 0) - (b.z || 0);
+        return dx * dx + dy * dy + dz * dz <= d * d;
       }
       case 'add_score': score += args[0] || 0; return score;
       case 'vanish': if (args[0]) args[0].alive = false; return 0;
@@ -325,12 +334,27 @@ const RUNTIME: &str = r##"
   function step(dt) {
     clock += dt;
 
+    // The native build moves its Camera3d; here we move the world the other
+    // way. Same easing constant, so the two feel the same.
+    if (G.is3d) {
+      var hero = null;
+      for (var h = 0; h < ents.length; h++) {
+        if (ents[h].alive && ents[h].player) { hero = ents[h]; break; }
+      }
+      if (hero) {
+        var k = 1 - Math.exp(-7 * dt);
+        camX += ((hero.x + hero.w / 2 - W / 2) - camX) * k;
+        camZ += (hero.z - camZ) * k;
+      }
+    }
+
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
       e.vx = e.speed;
       if (e.fall) e.vy += e.fall * dt;
       e.x += e.vx * dt;
       e.y += e.vy * dt;
+      e.z += e.zspeed * dt;
       if (e.spins) e.angle += 1.8 * dt;
       e.on_ground = false;
     }
@@ -384,10 +408,11 @@ const RUNTIME: &str = r##"
   // same way. Positive z is nearer the viewer, so it draws bigger.
   var FOV = Math.PI / 4;
   var CAM = (H / 2) / Math.tan(FOV / 2);
+  var camX = 0, camZ = 0;
 
   function proj(x, y, z) {
-    var s = CAM / Math.max(1, CAM - z);
-    return { x: W / 2 + x * s, y: H / 2 - y * s, s: s };
+    var s = CAM / Math.max(1, CAM - (z - camZ));
+    return { x: W / 2 + (x - camX) * s, y: H / 2 - y * s, s: s };
   }
 
   function shade(hex, k) {

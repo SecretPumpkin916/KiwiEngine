@@ -288,13 +288,23 @@ const BOX: &str = r##"
 #![scene(name = "Boxes", window = (960, 540), background = "#101820")]
 
 #[part]
-struct Player { pos: Vec2, fall: f32, body: Cube, player: bool }
+struct Player { pos: Vec2, zspeed: f32, fall: f32, body: Cube, player: bool }
 
 spawn Player at (100.0, 100.0, 60.0) {
+    zspeed: 0.0,
     fall: 900.0,
     body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#4C8DFF" },
     player: true,
 };
+
+#[rule("Steer")]
+fn steer(keys: Res<Keys>, q: Query<&mut Player>) {
+    for p in &mut q {
+        if keys.held(Up) { p.zspeed = 220.0; }
+        else if keys.held(Down) { p.zspeed = -220.0; }
+        else { p.zspeed = 0.0; }
+    }
+}
 
 #[rule("Hop")]
 fn hop(keys: Res<Keys>, q: Query<&mut Player>) {
@@ -348,4 +358,32 @@ fn the_flat_targets_say_they_are_flat() {
             b.diagnostics
         );
     }
+}
+
+#[test]
+fn depth_is_something_a_player_can_do() {
+    let html = build_box(Target::Html);
+    assert!(
+        html.code.contains("e.z += e.zspeed"),
+        "the browser cannot walk in depth"
+    );
+    assert!(
+        html.code.contains("camX +="),
+        "the browser camera does not follow"
+    );
+    assert!(
+        html.code.contains("var dz"),
+        "near() ignores depth in the browser"
+    );
+    assert!(
+        html.code.contains("<kbd>W</kbd>"),
+        "the keys hint forgets depth"
+    );
+
+    let bevy = build_box(Target::Bevy);
+    assert!(
+        bevy.code.contains("zspeed"),
+        "the native build lost the depth speed: {}",
+        bevy.code
+    );
 }

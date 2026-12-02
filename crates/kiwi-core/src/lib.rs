@@ -214,6 +214,17 @@ impl Thing {
         self.text = Some(content);
         self
     }
+
+    /// A number a script gave a thing by name, for rules to read back.
+    ///
+    /// The Bevy backend emits this for every spawn field that is not one of the
+    /// named parts (`speed`, `fall`, …). Without it, `spawn Coin { lives: 3.0 }`
+    /// generated Rust that did not compile — a bug hiding behind the fact that
+    /// the bundled games happened to use only named parts.
+    pub fn field(mut self, name: &'static str, value: f64) -> Self {
+        self.fields.push((name, value));
+        self
+    }
 }
 
 // ============================================================
@@ -307,7 +318,15 @@ impl Kiwi {
         // Built-in part behaviour, ordered: force -> move -> collide.
         self.app.add_systems(
             Update,
-            (parts::pull_down, parts::spin, parts::go, parts::land).chain(),
+            (
+                parts::pull_down,
+                parts::spin,
+                parts::go,
+                parts::go_depth,
+                follow,
+                parts::land,
+            )
+                .chain(),
         );
 
         // v3 rules: one interpreter, same as the browser's.
@@ -338,6 +357,27 @@ impl Kiwi {
     /// Skip the window; useful in tests.
     pub fn app(&mut self) -> &mut App {
         &mut self.app
+    }
+}
+
+/// In a 3D scene the camera travels with the player. Without it, walking away
+/// from the viewer shrinks the player into the distance, which is physics but
+/// not a game.
+fn follow(
+    time: Res<Time>,
+    world: Res<WorldSize>,
+    player: Query<&Transform, With<Player>>,
+    mut cam: Query<&mut Transform, (With<Camera3d>, Without<Player>)>,
+) {
+    let Ok(pt) = player.single() else {
+        return;
+    };
+    let fov = 45f32.to_radians();
+    let dist = (world.0.y * 0.5) / (fov * 0.5).tan();
+    let k = 1.0 - (-7.0 * time.delta_secs()).exp();
+    for mut t in &mut cam {
+        t.translation.x += (pt.translation.x - t.translation.x) * k;
+        t.translation.z += (dist + pt.translation.z - t.translation.z) * k;
     }
 }
 
@@ -396,6 +436,9 @@ fn born(
         );
 
         let mut e = commands.spawn((ThingName(t.name), Transform::from_translation(pos)));
+        // Every thing can be given a `zspeed` by a rule. flat games never set
+        // it, so the component costs them one zero and one no-op per frame.
+        e.insert(DepthVelocity::default());
 
         if let Some(s) = t.size {
             let color = t.color.unwrap_or(Color::WHITE);

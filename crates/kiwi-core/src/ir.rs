@@ -25,6 +25,7 @@
 //! | `vx`, `vy` | velocity right now |
 //! | `speed` | walking speed (what `moves` set) |
 //! | `fall` | gravity (what `falls` set) |
+//! | `z`, `zspeed` | depth and the speed of moving through it |
 //! | `on_ground` | feet on something |
 //! | anything else | a number stored on the thing by `spawn` |
 
@@ -32,7 +33,7 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
-use crate::parts::{BoxShape, Extra, Standing, ThingName, Velocity};
+use crate::parts::{BoxShape, DepthVelocity, Extra, Standing, ThingName, Velocity};
 use crate::{Score, WorldSize};
 
 pub use kiwi_script::v3::ir::{BinOp, Op, RuleIr, Target, UnOp, Val};
@@ -49,6 +50,8 @@ struct Snap {
     pos: Vec2,
     size: Vec2,
     vel: Vec2,
+    z: f32,
+    zvel: f32,
     ground: bool,
     extra: BTreeMap<String, f64>,
     alive: bool,
@@ -63,6 +66,8 @@ impl Snap {
             "h" => V::N(self.size.y as f64),
             "vx" => V::N(self.vel.x as f64),
             "vy" => V::N(self.vel.y as f64),
+            "z" | "cz" => V::N(self.z as f64),
+            "zspeed" => V::N(self.zvel as f64),
             "on_ground" | "grounded" => V::B(self.ground),
             "alive" => V::B(self.alive),
             // Centre, for `near`, which is the only thing that wants it.
@@ -79,6 +84,8 @@ impl Snap {
             "y" => self.pos.y = n as f32,
             "vx" => self.vel.x = n as f32,
             "vy" => self.vel.y = n as f32,
+            "z" => self.z = n as f32,
+            "zspeed" => self.zvel = n as f32,
             "w" => self.size.x = n as f32,
             "h" => self.size.y = n as f32,
             "on_ground" | "grounded" => self.ground = value.truth(),
@@ -154,6 +161,7 @@ pub fn run_rules(
             &Transform,
             Option<&BoxShape>,
             Option<&Velocity>,
+            Option<&DepthVelocity>,
             Option<&Standing>,
             Option<&Extra>,
         )>,
@@ -161,6 +169,7 @@ pub fn run_rules(
             Entity,
             &mut Transform,
             Option<&mut Velocity>,
+            Option<&mut DepthVelocity>,
             Option<&mut Standing>,
             Option<&mut Extra>,
         )>,
@@ -173,7 +182,7 @@ pub fn run_rules(
 
     // ---- 1. take the photo ----
     let mut list: Vec<Snap> = Vec::new();
-    for (entity, name, tr, shape, vel, stand, extra) in snaps.p0().iter() {
+    for (entity, name, tr, shape, vel, dvel, stand, extra) in snaps.p0().iter() {
         let size = shape.map(|s| s.size).unwrap_or(Vec2::ZERO);
         // Bevy stores the centre; the scripts speak top-left.
         let pos = Vec2::new(
@@ -186,6 +195,8 @@ pub fn run_rules(
             pos,
             size,
             vel: vel.map(|v| v.0).unwrap_or(Vec2::ZERO),
+            z: tr.translation.z,
+            zvel: dvel.map(|v| v.0).unwrap_or(0.0),
             ground: stand.map(|s| s.0).unwrap_or(false),
             extra: extra.map(|e| e.0.clone()).unwrap_or_default(),
             alive: true,
@@ -240,11 +251,15 @@ pub fn run_rules(
             snap.pos.x + snap.size.x * 0.5 - world.0.x * 0.5,
             world.0.y * 0.5 - (snap.pos.y + snap.size.y * 0.5),
         );
-        if let Ok((_, mut tr, vel, stand, extra)) = snaps.p1().get_mut(snap.entity) {
+        if let Ok((_, mut tr, vel, dvel, stand, extra)) = snaps.p1().get_mut(snap.entity) {
             tr.translation.x = pos.x;
             tr.translation.y = pos.y;
+            tr.translation.z = snap.z;
             if let Some(mut v) = vel {
                 v.0 = snap.vel;
+            }
+            if let Some(mut v) = dvel {
+                v.0 = snap.zvel;
             }
             if let Some(mut s) = stand {
                 s.0 = snap.ground;
@@ -449,7 +464,9 @@ fn builtin(name: &str, args: &[V], ctx: &mut Ctx) -> V {
             };
             let dx = (sa.pos.x + sa.size.x * 0.5) - (sb.pos.x + sb.size.x * 0.5);
             let dy = (sa.pos.y + sa.size.y * 0.5) - (sb.pos.y + sb.size.y * 0.5);
-            V::B(((dx * dx + dy * dy) as f64).sqrt() <= d)
+            // In a flat game both z's are zero, so this is the old x/y test.
+            let dz = sa.z - sb.z;
+            V::B(((dx * dx + dy * dy + dz * dz) as f64).sqrt() <= d)
         }
         "say" => {
             if let Some(a) = args.first() {
@@ -685,7 +702,8 @@ fn eval_pure(
                     };
                     let dx = (sa.pos.x + sa.size.x * 0.5) - (sb.pos.x + sb.size.x * 0.5);
                     let dy = (sa.pos.y + sa.size.y * 0.5) - (sb.pos.y + sb.size.y * 0.5);
-                    V::B(((dx * dx + dy * dy) as f64).sqrt() <= d)
+                    let dz = sa.z - sb.z;
+                    V::B(((dx * dx + dy * dy + dz * dz) as f64).sqrt() <= d)
                 }
                 _ => V::N(0.0),
             }

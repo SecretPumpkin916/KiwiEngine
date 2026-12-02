@@ -26,6 +26,7 @@ const ENGINE_FIELDS: &[&str] = &[
     "z",
     "vx",
     "vy",
+    "zspeed",
     "speed",
     "fall",
     "on_ground",
