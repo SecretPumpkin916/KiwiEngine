@@ -41,12 +41,14 @@ struct Crate {
     edible: bool,
 }
 
-// A crate that only turns. It has no `fall`, so it is scenery: the solver does
-// not move it and nothing collides with it. Spinning a *solid* box would be a
-// lie, because the solver's box does not turn with the picture.
+// A box that turns *and* is solid. This is the one that needs an oriented
+// bounding box: its corner reaches sqrt(2) further than its edge, so a solver
+// that used its axis-aligned size would let you walk through the corner.
 #[part]
 struct Prop {
     pos: Vec2,
+    fall: f32,
+    mass: f32,
     body: Cube,
     spins: bool,
 }
@@ -92,7 +94,9 @@ spawn Crate at (340.0, 300.0, 0.0) {
     edible: true,
 };
 
-spawn Prop at (180.0, 400.0, -260.0) {
+spawn Prop at (180.0, 300.0, -260.0) {
+    fall: 900.0,
+    mass: 12.0,
     body: Cube { w: 36.0, h: 36.0, d: 36.0, color: "#8FA6C4" },
     spins: true,
 };

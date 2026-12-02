@@ -454,7 +454,7 @@ fn depth_has_edges_and_boxes_turn() {
         "a spinning box still looks flat"
     );
     assert!(
-        html.code.contains("span = a.h[i] + b.h[i]"),
+        html.code.contains("var spanY = a.h[1] + b.h[1]"),
         "collision ignores depth"
     );
 }

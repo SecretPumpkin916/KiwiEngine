@@ -318,6 +318,12 @@ It is **position-based dynamics**, which is what most small engines use:
   repeat 4x: for every overlapping pair, separate and stop the approach
 ```
 
+- **Boxes have an orientation.** The separating axis is found by SAT over the
+  four edge normals in the horizontal plane plus the vertical one. A 16 px
+  square turned 45° reaches `8√2 = 11.3 px` along x, and the solver agrees with
+  the picture — an axis-aligned box would have let you walk through the corner.
+  An impulse away from the centre has a lever arm, so a crate hit near one end
+  turns; `I = m(w² + d²)/12` is the moment of inertia about the vertical axis.
 - **Sub-stepping is inside the solver**, at most `1/240` s at a time. A 100 ms
   frame at 3000 px/s moves 300 px; a 32 px floor is not a floor then, it is a
   rumour.
@@ -334,6 +340,11 @@ It is **position-based dynamics**, which is what most small engines use:
 - **A terminal velocity of 1400 px/s.** Gravity keeps accelerating; a box at
   10 000 px/s has left the world.
 - **`bounce: 0.6`** in a spawn block is a rubber ball; the default is a thud.
+
+Only things that are *meant* to turn carry an angular velocity: a decoration
+with `spins` is turned by the visual system, and a solid box with `spins` is
+turned by the solver, so a collision can change its spin. Two systems writing
+one rotation is a bug that only shows up on a slow frame.
 
 A body is anything with `ground`, `fall`, or `player`. A coin has none of the
 three, so you walk through it; a crate has `fall`, so it falls, stacks and can
@@ -397,8 +408,8 @@ direction a wall faces (a wall has two sides; a segment test does not care).
 
 | | physics | light | sound |
 |---|---|---|---|
-| `bevy` | multi-body PBD: stacks, pushes, friction | PBR, cascaded shadows, MSAA | synthesised, spatial, occluded |
-| `html` | multi-body PBD: stacks, pushes, friction | per-face normals, highlight, haze | synthesised, panned, occluded, reverb |
+| `bevy` | multi-body PBD, OBB, torque: stacks, pushes, tips | PBR, cascaded shadows, MSAA | synthesised, spatial, occluded |
+| `html` | multi-body PBD, OBB, torque: stacks, pushes, tips | per-face normals, highlight, haze | synthesised, panned, occluded, reverb |
 | `godot` | per-frame landing + walls, no stacking | PBR + `DirectionalLight3D` | none |
 | `love` | per-frame landing + walls, no stacking | projected faces, no depth test | none |
 | `json` | — | — | — |

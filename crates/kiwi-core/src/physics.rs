@@ -33,10 +33,12 @@
 //!   300 px; a 32 px floor is not a floor then, it is a rumour. No caller can
 //!   forget the sub-stepping because no caller does it.
 
+use bevy::math::EulerRot;
 use bevy::prelude::*;
 
 use crate::parts::{
-    BoxDepth, BoxShape, DepthVelocity, Edible, Extra, Falling, Ground, Player, Standing, Velocity,
+    AngularVelocity, BoxDepth, BoxShape, DepthVelocity, Edible, Extra, Falling, Ground, Player,
+    Standing, Velocity,
 };
 use crate::{WorldDepth, WorldSize};
 
@@ -67,6 +69,13 @@ const CONTACT_EPS: f32 = 0.02;
 /// Kinetic friction at a contact, as a fraction of horizontal speed lost per
 /// second of resting. Without it a pushed crate slides forever.
 const FRICTION: f32 = 6.0;
+
+/// The yaw of a rotation, with pitch and roll discarded: this engine's boxes
+/// turn about the vertical axis and nothing else.
+fn yaw_of(q: Quat) -> f32 {
+    let (_, y, _) = q.to_euler(EulerRot::YXZ);
+    y
+}
 
 /// A box in the world, as the solver sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -134,6 +143,18 @@ pub struct Body {
     /// a rule drives (the player, a conveyor), because a rule sets that speed
     /// again next frame and friction would be a fight it always loses.
     pub drag: f32,
+    /// Yaw around the vertical axis, radians. The box is a box, not a
+    /// rectangle: a tilted crate is wider than an upright one, and a solver
+    /// that pretended otherwise would let you walk through its corner.
+    pub angle: f32,
+    /// Yaw speed, rad/s. A collision away from the centre changes this.
+    pub omega: f32,
+    /// Moment of inertia about the vertical axis. Zero means "never turns".
+    pub inertia: f32,
+    /// Cached cos/sin of `angle`. Every pair and every axis needs them; calling
+    /// `cos` there is 1 300 trig calls a frame for seven boxes.
+    pub cos: f32,
+    pub sin: f32,
     pub grounded: bool,
 }
 
@@ -141,76 +162,142 @@ impl Body {
     pub fn moving(&self) -> bool {
         self.inv_mass > 0.0
     }
+
+    /// Set the yaw and refresh the cached trig in one step, so the two cannot
+    /// drift apart.
+    pub fn turn_to(&mut self, angle: f32) {
+        self.angle = angle;
+        self.cos = angle.cos();
+        self.sin = angle.sin();
+    }
+}
+
+/// The corner of `b` furthest along `n` — the point that touches first.
+///
+/// A collision's torque depends on *where* it happened, so an off-centre hit
+/// spins a crate and a centred hit does not. Without a contact point there is
+/// no lever arm, and no box could ever tip.
+fn support(b: &Body, n: [f32; 3]) -> [f32; 3] {
+    let (c, s) = (b.cos, b.sin);
+    let u = [c, 0.0, -s];
+    let v = [s, 0.0, c];
+    let du = n[0] * u[0] + n[2] * u[2];
+    let dv = n[0] * v[0] + n[2] * v[2];
+    let sx = if du >= 0.0 { 1.0 } else { -1.0 };
+    let sz = if dv >= 0.0 { 1.0 } else { -1.0 };
+    let sy = if n[1] >= 0.0 { 1.0 } else { -1.0 };
+    [
+        b.p[0] + sx * b.half[0] * u[0] + sz * b.half[2] * v[0],
+        b.p[1] + sy * b.half[1],
+        b.p[2] + sx * b.half[0] * u[2] + sz * b.half[2] * v[2],
+    ]
+}
+
+/// How far a box reaches along a direction in the horizontal plane.
+fn extent(b: &Body, ax: [f32; 2]) -> f32 {
+    b.half[0] * (ax[0] * b.cos - ax[1] * b.sin).abs()
+        + b.half[2] * (ax[0] * b.sin + ax[1] * b.cos).abs()
 }
 
 /// One contact between two bodies.
 ///
-/// Resolving a pair is: separate them along the axis of least penetration, and
-/// take the approaching velocity out of them. Doing the two together is what
-/// keeps momentum honest — a crate moves because the player lost the speed it
-/// gave away.
+/// The separating axis is found by SAT over the four edge normals in the
+/// horizontal plane plus the vertical axis. That is the whole difference
+/// between an axis-aligned box and a box: four directions become eight, and a
+/// tilted crate finally occupies the space it is drawn in.
 fn resolve(a: &mut Body, b: &mut Body) {
     if !a.moving() && !b.moving() {
         return;
     }
 
-    // The axis of least penetration is the axis they actually collided on.
-    // Using it is why a box landing on a floor is pushed up, not sideways.
-    let mut axis = usize::MAX;
-    let mut penetration = f32::MAX;
-    for i in 0..3 {
-        let span = a.half[i] + b.half[i];
-        // An axis with no extent on either box cannot separate them: a flat
-        // game has zero thickness in z, and treating that as "already apart"
-        // would make every pair of boxes miss each other entirely.
+    let axes = [
+        [a.cos, -a.sin],
+        [a.sin, a.cos],
+        [b.cos, -b.sin],
+        [b.sin, b.cos],
+    ];
+
+    let mut best = f32::MAX;
+    let mut n = [0.0f32; 3];
+    for ax in axes {
+        let span = extent(a, ax) + extent(b, ax);
+        // A degenerate axis (a flat game has no depth) cannot separate them.
         if span <= 0.0 {
             continue;
         }
-        let gap = (a.p[i] - b.p[i]).abs() - span;
-        if gap > CONTACT_EPS {
-            return; // a real gap on some axis: no contact at all
+        let d = (b.p[0] - a.p[0]) * ax[0] + (b.p[2] - a.p[2]) * ax[1];
+        let ov = span - d.abs();
+        if ov < -CONTACT_EPS {
+            return; // a real gap on this axis: no contact at all
         }
-        if -gap < penetration {
-            penetration = -gap;
-            axis = i;
+        if ov < best {
+            best = ov;
+            // The normal points from b toward a.
+            let sign = if d >= 0.0 { -1.0 } else { 1.0 };
+            n = [ax[0] * sign, 0.0, ax[1] * sign];
         }
     }
-    if axis == usize::MAX {
+
+    let span_y = a.half[1] + b.half[1];
+    if span_y > 0.0 {
+        let d = b.p[1] - a.p[1];
+        let ov = span_y - d.abs();
+        if ov < -CONTACT_EPS {
+            return;
+        }
+        if ov < best {
+            best = ov;
+            n = [0.0, if d >= 0.0 { -1.0 } else { 1.0 }, 0.0];
+        }
+    }
+
+    if best == f32::MAX {
         return;
     }
-    let penetration = penetration.max(0.0);
+    let penetration = best.max(0.0);
 
-    // Which way is "apart"? From b toward a.
-    let n = if a.p[axis] >= b.p[axis] { 1.0 } else { -1.0 };
     let (wa, wb) = (a.inv_mass, b.inv_mass);
     let wsum = wa + wb;
     if wsum <= 0.0 {
         return;
     }
 
-    // 1. Separate. Weighted by inverse mass, so a crate moves and a floor does
-    //    not, and two crates split the difference.
-    let corr = penetration * RELAX * n / wsum;
-    a.p[axis] += corr * wa;
-    b.p[axis] -= corr * wb;
+    // Separate along the true normal, weighted by inverse mass.
+    let corr = penetration * RELAX / wsum;
+    for i in 0..3 {
+        a.p[i] += n[i] * corr * wa;
+        b.p[i] -= n[i] * corr * wb;
+    }
 
-    // 2. Stop the approach. Only if they are still closing: a pair already
-    //    separating must not be yanked back, or a bounce becomes a brake.
-    let vn = (a.v[axis] - b.v[axis]) * n;
+    // Stop the approach, and give the lever arm its due.
+    let vn = (a.v[0] - b.v[0]) * n[0] + (a.v[1] - b.v[1]) * n[1] + (a.v[2] - b.v[2]) * n[2];
     if vn < 0.0 {
         let e = a.bounce.max(b.bounce);
         let j = -(1.0 + e) * vn / wsum;
-        a.v[axis] += j * wa * n;
-        b.v[axis] -= j * wb * n;
+        for i in 0..3 {
+            a.v[i] += j * n[i] * wa;
+            b.v[i] -= j * n[i] * wb;
+        }
+
+        // Torque: the impulse acts at the contact point, not at the centre.
+        // Only the horizontal part of the force turns a box about y.
+        let hit = support(a, n);
+        let rx = hit[0] - a.p[0];
+        let rz = hit[2] - a.p[2];
+        let torque = rz * (j * n[0]) - rx * (j * n[2]);
+        if a.inertia > 0.0 {
+            a.omega += torque / a.inertia;
+        }
+        if b.inertia > 0.0 {
+            b.omega -= torque / b.inertia;
+        }
     }
 
     // Standing is a fact about the vertical axis and about being on top.
-    if axis == 1 {
-        if n > 0.0 {
-            a.grounded = true;
-        } else {
-            b.grounded = true;
-        }
+    if n[1] > 0.5 {
+        a.grounded = true;
+    } else if n[1] < -0.5 {
+        b.grounded = true;
     }
 }
 
@@ -226,6 +313,8 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) {
 
     for _ in 0..steps {
         for body in bodies.iter_mut() {
+            body.cos = body.angle.cos();
+            body.sin = body.angle.sin();
             body.grounded = false;
             if !body.moving() {
                 continue;
@@ -233,6 +322,14 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) {
             body.v[1] = (body.v[1] - body.gravity * h).clamp(-MAX_FALL, MAX_FALL);
             for i in 0..3 {
                 body.p[i] += body.v[i] * h;
+            }
+            if body.inertia > 0.0 {
+                // A little damping, or a box that lands on its corner keeps
+                // spinning from the impact for the rest of the level.
+                body.omega = (body.omega * 0.995).clamp(-14.0, 14.0);
+                body.angle += body.omega * h;
+                body.cos = body.angle.cos();
+                body.sin = body.angle.sin();
             }
         }
 
@@ -283,6 +380,7 @@ pub fn integrate(
         Option<&Ground>,
         Option<&Edible>,
         Option<&Player>,
+        Option<&mut AngularVelocity>,
     )>,
 ) {
     let frame = time.delta_secs().min(MAX_FRAME);
@@ -293,7 +391,8 @@ pub fn integrate(
     // not know about, so it is read in a second pass.
     let mut speeds: Vec<(f32, f32)> = Vec::new();
 
-    for (entity, t, shape, d, vel, zvel, _, falling, extra, ground, edible, player) in q.iter_mut()
+    for (entity, t, shape, d, vel, zvel, _, falling, extra, ground, edible, player, omega) in
+        q.iter_mut()
     {
         // What takes part is decided by whether something is *solid*, not by
         // whether it is edible: a coin has no body (you walk through it), a
@@ -332,6 +431,20 @@ pub fn integrate(
             // A rule writes the player's speed every frame; friction there
             // would be a losing argument. A crate nobody drives keeps it.
             drag: if player.is_some() { 0.0 } else { FRICTION },
+            angle: yaw_of(t.rotation),
+            cos: 1.0,
+            sin: 0.0,
+            omega: omega.as_ref().map(|w| w.0).unwrap_or(0.0),
+            // A box turns about its centre: I = m(w² + d²)/12 for a rectangle.
+            // Only things that are *meant* to turn carry the component, so
+            // everything else keeps inertia 0 and stays axis-locked.
+            inertia: if omega.is_some() && inv_mass > 0.0 {
+                let m = 1.0 / inv_mass;
+                let (w, dd) = (shape.size.x, d.map(|x| x.0).unwrap_or(0.0));
+                m * (w * w + dd * dd) / 12.0
+            } else {
+                0.0
+            },
             grounded: false,
         });
         order.push(entity);
@@ -349,7 +462,9 @@ pub fn integrate(
     solve_world(&mut bodies, frame);
 
     let mut i = 0;
-    for (entity, mut t, shape, d, mut vel, mut zvel, standing, _, _, _, _, _) in q.iter_mut() {
+    for (entity, mut t, shape, d, mut vel, mut zvel, standing, _, _, _, _, _, mut omega) in
+        q.iter_mut()
+    {
         if i >= bodies.len() || order[i] != entity {
             continue;
         }
@@ -376,6 +491,14 @@ pub fn integrate(
         }
 
         t.translation = Vec3::new(p[0], p[1], p[2]);
+        // A turning box is drawn where the solver says it is. Two systems
+        // writing one rotation is a bug that only shows up on a slow frame.
+        if b.inertia > 0.0 {
+            t.rotation = Quat::from_rotation_y(b.angle);
+        }
+        if let Some(w) = omega.as_mut() {
+            w.0 = b.omega;
+        }
         if let Some(vel) = vel.as_mut() {
             vel.0.x = v[0];
             vel.0.y = v[1];
@@ -404,8 +527,19 @@ mod tests {
             gravity: 0.0,
             bounce: 0.0,
             drag: 0.0,
+            angle: 0.0,
+            cos: 1.0,
+            sin: 0.0,
+            omega: 0.0,
+            inertia: 0.0,
             grounded: false,
         }
+    }
+
+    fn cube_at(x: f32, y: f32, mass: f32) -> Body {
+        let mut b = box_at(x, y, mass);
+        b.half = [8.0, 8.0, 8.0];
+        b
     }
 
     fn box_at(x: f32, y: f32, mass: f32) -> Body {
@@ -417,6 +551,11 @@ mod tests {
             gravity: 900.0,
             bounce: 0.0,
             drag: 0.0,
+            angle: 0.0,
+            cos: 1.0,
+            sin: 0.0,
+            omega: 0.0,
+            inertia: 0.0,
             grounded: false,
         }
     }
@@ -450,6 +589,11 @@ mod tests {
             gravity: 0.0,
             bounce: 0.0,
             drag: 0.0,
+            angle: 0.0,
+            cos: 1.0,
+            sin: 0.0,
+            omega: 0.0,
+            inertia: 0.0,
             grounded: false,
         };
         let mut b = box_at(0.0, 0.0, 20.0);
@@ -529,6 +673,77 @@ mod tests {
             assert!(b.v[1].abs() < 12.0, "body {i} is still buzzing: {:?}", b.v);
         }
         assert!(w[1].p[1] > 20.0 && w[3].p[1] > w[1].p[1]);
+    }
+
+    #[test]
+    fn a_tilted_box_reaches_further_than_an_upright_one() {
+        let mut b = cube_at(0.0, 0.0, 20.0);
+        let upright = extent(&b, [1.0, 0.0]);
+        b.turn_to(std::f32::consts::FRAC_PI_4);
+        let tilted = extent(&b, [1.0, 0.0]);
+        assert!((upright - 8.0).abs() < 0.01, "{upright}");
+        // A 16 px square turned 45 degrees reaches 8*sqrt(2) along x.
+        assert!(
+            (tilted - 8.0 * 2.0f32.sqrt()).abs() < 0.01,
+            "the corner is not where it is drawn: {tilted}"
+        );
+    }
+
+    #[test]
+    fn a_tilted_box_lands_without_exploding() {
+        let mut b = cube_at(0.0, 80.0, 20.0);
+        b.turn_to(0.6);
+        b.inertia = 20.0 * (16.0 * 16.0 + 16.0 * 16.0) / 12.0;
+        let mut w = vec![floor(), b];
+        for _ in 0..240 {
+            solve_world(&mut w, 1.0 / 60.0);
+        }
+        assert!(w[1].p[1].is_finite(), "{:?}", w[1].p);
+        assert!(w[1].p[1] > 0.0, "fell through: {:?}", w[1].p);
+        assert!(w[1].omega.abs() < 20.0, "spin ran away: {}", w[1].omega);
+    }
+
+    #[test]
+    fn an_off_centre_hit_spins_a_box() {
+        // A long plank meeting a post near one end: the contact is far from the
+        // centre of mass, so the impulse has a lever arm and the plank turns.
+        let post = Body {
+            p: [80.0, 0.0, 0.0],
+            half: [6.0, 6.0, 6.0],
+            v: [0.0; 3],
+            inv_mass: 0.0,
+            gravity: 0.0,
+            bounce: 0.0,
+            drag: 0.0,
+            angle: 0.0,
+            cos: 1.0,
+            sin: 0.0,
+            omega: 0.0,
+            inertia: 0.0,
+            grounded: false,
+        };
+        let plank = Body {
+            p: [0.0, 0.0, 0.0],
+            half: [60.0, 8.0, 8.0],
+            v: [200.0, 0.0, 0.0],
+            inv_mass: 1.0 / 20.0,
+            gravity: 0.0,
+            bounce: 0.0,
+            drag: 0.0,
+            angle: 0.0,
+            cos: 1.0,
+            sin: 0.0,
+            omega: 0.0,
+            inertia: 20.0 * (120.0 * 120.0 + 16.0 * 16.0) / 12.0,
+            grounded: false,
+        };
+        let mut w = vec![plank, post];
+        solve_world(&mut w, 0.5);
+        assert!(
+            w[0].omega.abs() > 0.02,
+            "an off-centre hit did not turn it: {}",
+            w[0].omega
+        );
     }
 
     #[test]

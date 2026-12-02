@@ -127,6 +127,14 @@ if (stacked.length >= 2) {
   fails.push("no two crates ended up on the same column");
 }
 
+// The spinning solid box must land and stay put. A bad OBB solver does not
+// fail loudly; it launches the box across the level.
+const props = ents.filter((e) => e.part === "Prop");
+for (const p of props) {
+  if (!p.on_ground) fails.push(`${p.name} is still falling`);
+  if (Math.abs(p.x) > 600) fails.push(`${p.name} was launched to x=${p.x.toFixed(1)}`);
+}
+
 // The player must be standing on something, not sunk into it.
 if (!hero) fails.push("no player");
 else if (!hero.on_ground) fails.push(`the player is falling at y=${hero.y.toFixed(1)}`);
@@ -141,5 +149,6 @@ console.log(
   `+ ${file}\n` +
     `  ${crates.length} crates, all resting; ${high.name} sits on ${low.name} with a ` +
     `${(low.y - (high.y + high.h)).toFixed(2)} px gap\n` +
-    `  player on_ground at y=${hero.y.toFixed(1)} after ${frames} frames`,
+    `  player on_ground at y=${hero.y.toFixed(1)} after ${frames} frames` +
+    (props.length ? `\n  spinning box rests at x=${props[0].x.toFixed(1)}, angle ${props[0].angle.toFixed(2)}` : ""),
 );

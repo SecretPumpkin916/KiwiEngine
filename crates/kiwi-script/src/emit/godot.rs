@@ -278,8 +278,10 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     let _ = writeln!(main, "\t\t\t\tcontinue");
     let _ = writeln!(
         main,
-        "\t\t\tif not (s.get(\"ground\", false) or s.get(\"solid\", false)):"
+        "\t\t\tif not (s.get(\"ground\", false) or s.get(\"solid\", false) or s.get(\"fall\", 0.0) > 0.0):"
     );
+    let _ = writeln!(main, "\t\t\t\tcontinue");
+    let _ = writeln!(main, "\t\t\tif s.get(\"edible\", false):");
     let _ = writeln!(main, "\t\t\t\tcontinue");
     let _ = writeln!(main, "\t\t\tvar mw = m.get(\"w\", 0.0)");
     let _ = writeln!(

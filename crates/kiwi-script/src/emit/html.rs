@@ -361,44 +361,93 @@ const RUNTIME: &str = r##"
   // passes of "separate and stop the approach" over every pair.
   var MAX_STEP = 1 / 240, MAX_FALL = 1400, ITER = 4, RELAX = 0.8, CONTACT = 0.02;
 
+  // The corner of b furthest along n: the point that touches first, and
+  // therefore the point a torque is measured from.
+  function support(b, n) {
+    var u = [b.c, 0, -b.s], v = [b.s, 0, b.c];
+    var du = n[0] * u[0] + n[2] * u[2];
+    var dv = n[0] * v[0] + n[2] * v[2];
+    var sx = du >= 0 ? 1 : -1, sz = dv >= 0 ? 1 : -1, sy = n[1] >= 0 ? 1 : -1;
+    return [
+      b.p[0] + sx * b.h[0] * u[0] + sz * b.h[2] * v[0],
+      b.p[1] + sy * b.h[1],
+      b.p[2] + sx * b.h[0] * u[2] + sz * b.h[2] * v[2]
+    ];
+  }
+
+  // How far a box reaches along a direction in the horizontal plane. This is
+  // the number that makes a tilted crate wider than an upright one.
+  function extent(b, ax) {
+    return b.h[0] * Math.abs(ax[0] * b.c - ax[1] * b.s) +
+           b.h[2] * Math.abs(ax[0] * b.s + ax[1] * b.c);
+  }
+
+  // Separating axis test over the four edge normals in the horizontal plane,
+  // plus the vertical axis. Four directions instead of two is the whole
+  // difference between a rectangle and a box.
   function resolvePair(a, b) {
     if (a.inv <= 0 && b.inv <= 0) return;
 
-    var axis = -1, pen = Infinity;
-    for (var i = 0; i < 3; i++) {
-      var span = a.h[i] + b.h[i];
-      // No extent on either box: this axis cannot separate them, so it cannot
-      // decide a collision either. A flat game is exactly this on z.
-      if (span <= 0) continue;
-      var gap = Math.abs(a.p[i] - b.p[i]) - span;
-      if (gap > CONTACT) return;
-      if (-gap < pen) { pen = -gap; axis = i; }
-    }
-    if (axis < 0) return;
-    if (pen < 0) pen = 0;
+    var axes = [[a.c, -a.s], [a.s, a.c], [b.c, -b.s], [b.s, b.c]];
 
-    var n = a.p[axis] >= b.p[axis] ? 1 : -1;
+    var best = Infinity, n = [0, 0, 0];
+    for (var k = 0; k < 4; k++) {
+      var ax = axes[k];
+      var span = extent(a, ax) + extent(b, ax);
+      // A degenerate axis (a flat game has no depth) cannot separate them.
+      if (span <= 0) continue;
+      var d = (b.p[0] - a.p[0]) * ax[0] + (b.p[2] - a.p[2]) * ax[1];
+      var ov = span - Math.abs(d);
+      if (ov < -CONTACT) return;
+      if (ov < best) {
+        best = ov;
+        var sgn = d >= 0 ? -1 : 1;
+        n = [ax[0] * sgn, 0, ax[1] * sgn];
+      }
+    }
+
+    var spanY = a.h[1] + b.h[1];
+    if (spanY > 0) {
+      var dy = b.p[1] - a.p[1];
+      var ovy = spanY - Math.abs(dy);
+      if (ovy < -CONTACT) return;
+      if (ovy < best) { best = ovy; n = [0, dy >= 0 ? -1 : 1, 0]; }
+    }
+    if (best === Infinity) return;
+
+    var pen = Math.max(0, best);
     var wa = a.inv, wb = b.inv, ws = wa + wb;
     if (ws <= 0) return;
 
-    // Separate, weighted by inverse mass: a crate moves, a floor does not.
-    var corr = pen * RELAX * n / ws;
-    a.p[axis] += corr * wa;
-    b.p[axis] -= corr * wb;
+    var corr = pen * RELAX / ws;
+    for (var i = 0; i < 3; i++) {
+      a.p[i] += n[i] * corr * wa;
+      b.p[i] -= n[i] * corr * wb;
+    }
 
-    // Stop the approach, and only the approach.
-    var vn = (a.v[axis] - b.v[axis]) * n;
+    var vn = (a.v[0] - b.v[0]) * n[0] +
+             (a.v[1] - b.v[1]) * n[1] +
+             (a.v[2] - b.v[2]) * n[2];
     if (vn < 0) {
       var e = Math.max(a.bounce, b.bounce);
       var j = -(1 + e) * vn / ws;
-      a.v[axis] += j * wa * n;
-      b.v[axis] -= j * wb * n;
+      for (var i = 0; i < 3; i++) {
+        a.v[i] += j * n[i] * wa;
+        b.v[i] -= j * n[i] * wb;
+      }
+      // An impulse away from the centre has a lever arm, so the box turns.
+      if (a.inertia > 0 || b.inertia > 0) {
+        var hit = support(a, n);
+        var rx = hit[0] - a.p[0], rz = hit[2] - a.p[2];
+        var tq = rz * (j * n[0]) - rx * (j * n[2]);
+        if (a.inertia > 0) a.omega += tq / a.inertia;
+        if (b.inertia > 0) b.omega -= tq / b.inertia;
+      }
     }
 
-    // y grows downward here, so "a is below b" is n > 0.
-    if (axis === 1) {
-      if (n > 0) b.grounded = true; else a.grounded = true;
-    }
+    // y grows downward here, so n[1] > 0 means a is *below* b.
+    if (n[1] > 0.5) b.grounded = true;
+    else if (n[1] < -0.5) a.grounded = true;
   }
 
   function solveWorld(bodies, dt) {
@@ -411,6 +460,13 @@ const RUNTIME: &str = r##"
         if (b.inv <= 0) continue;
         b.v[1] = Math.max(-MAX_FALL, Math.min(MAX_FALL, b.v[1] + b.g * h));
         b.p[0] += b.v[0] * h; b.p[1] += b.v[1] * h; b.p[2] += b.v[2] * h;
+        if (b.inertia > 0) {
+          // Damping, or a box that lands on a corner keeps spinning for the
+          // rest of the level.
+          b.omega = Math.max(-14, Math.min(14, b.omega * 0.995));
+          b.a += b.omega * h;
+          b.c = Math.cos(b.a); b.s = Math.sin(b.a);
+        }
       }
       for (var it = 0; it < ITER; it++) {
         for (var i = 0; i < bodies.length; i++) {
@@ -466,6 +522,15 @@ const RUNTIME: &str = r##"
         g: e.fall || 0,
         bounce: e.fields.bounce || 0,
         drag: e.player ? 0 : 6,
+        a: e.angle || 0,
+        c: Math.cos(e.angle || 0),
+        s: Math.sin(e.angle || 0),
+        omega: 0,
+        // Only a solid box that is meant to turn has inertia; everything else
+        // stays axis-locked, exactly like the native solver.
+        inertia: (e.spins && (e.d || 0) > 0)
+          ? (1 / inv) * (e.w * e.w + e.d * e.d) / 12
+          : 0,
         grounded: false
       });
     }
@@ -479,6 +544,7 @@ const RUNTIME: &str = r##"
       e.y = b.p[1] - e.h / 2;
       e.z = b.p[2];
       e.vx = b.v[0]; e.vy = b.v[1]; e.zspeed = b.v[2];
+      if (b.inertia > 0) e.angle = b.a;
       e.on_ground = b.grounded;
 
       if (G.depthWorld > 0) {

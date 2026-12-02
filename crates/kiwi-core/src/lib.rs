@@ -533,6 +533,12 @@ fn born(
         }
         if t.spins {
             e.insert(Spins);
+            // A solid box that turns is the solver's business: a collision can
+            // change its spin, and two systems writing one rotation is a bug
+            // waiting for a slow frame. Scenery keeps turning on its own.
+            if t.depth.is_some() && t.gravity.is_some() {
+                e.insert(AngularVelocity(1.8));
+            }
         }
         if t.edible {
             e.insert(Edible);

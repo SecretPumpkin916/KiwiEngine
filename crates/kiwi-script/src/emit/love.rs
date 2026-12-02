@@ -116,7 +116,7 @@ end
 -- Solid things stop you sideways. Coins do not.
 local function blocked(e)
     for _, w in ipairs(ents or {{}}) do
-        if w ~= e and w.alive and (w.ground or w.solid) and overlap(e, w) then
+        if w ~= e and w.alive and (w.ground or w.solid or (w.fall or 0) > 0) and overlap(e, w) then
             return true
         end
     end
@@ -220,7 +220,7 @@ end"##
     for _, m in ipairs(ents) do
         if m.alive and (m.fall or 0) > 0 then
             for _, s in ipairs(ents) do
-                if s ~= m and s.alive and (s.ground or s.solid) then
+                if s ~= m and s.alive and (s.ground or s.solid or (s.fall or 0) > 0) and not s.edible then
                     local mw, mh = m.w or 0, m.h or 0
                     local sw = s.w or 0
                     local across = m.x + mw > s.x and m.x < s.x + sw

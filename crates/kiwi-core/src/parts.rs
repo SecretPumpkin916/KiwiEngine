@@ -54,6 +54,14 @@ pub struct Spins;
 #[derive(Component)]
 pub struct BoxDepth(pub f32);
 
+/// How fast a box is turning around the vertical axis (rad/s).
+///
+/// The solver owns this for solid boxes, because a collision can change it: an
+/// off-centre hit spins a crate. A decoration that only turns has no such
+/// component, so nothing has to fight over the same number.
+#[derive(Component, Default)]
+pub struct AngularVelocity(pub f32);
+
 /// Part "edible": vanishes when the player touches it.
 #[derive(Component)]
 pub struct Edible;
@@ -95,7 +103,10 @@ pub struct Standing(pub bool);
 // fall tunnel through a thin floor.
 
 /// Anything with "spins" turns a little each frame.
-pub fn spin(time: Res<Time>, mut q: Query<(&Spins, &mut Transform, Option<&BoxDepth>)>) {
+pub fn spin(
+    time: Res<Time>,
+    mut q: Query<(&Spins, &mut Transform, Option<&BoxDepth>), Without<AngularVelocity>>,
+) {
     let step = 1.8 * time.delta_secs();
     for (_, mut t, depth) in &mut q {
         if depth.is_some() {

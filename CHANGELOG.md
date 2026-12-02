@@ -96,6 +96,23 @@ All notable changes to this project. Format follows
   blocked it. It is registered now, and `Standing` is optional in the solver's
   query — requiring it silently excluded every crate and floor from the world.
 
+- **Boxes are oriented boxes now, with torque.** Collision uses SAT over the
+  four edge normals in the horizontal plane plus the vertical one, so a tilted
+  crate occupies the space it is drawn in — a 16 px square at 45° reaches
+  `8√2` along x, and the solver stops you there rather than at 8. An impulse
+  away from the centre has a lever arm, so an off-centre hit turns the crate
+  (`I = m(w² + d²)/12`). A planet-sized spin cannot happen: angular velocity is
+  clamped and damped. Axis-aligned boxes degenerate to the old behaviour, which
+  is why every earlier test still passes unchanged. A tilted box in `box3d`
+  (`Prop`) lands and spins in place instead of being launched.
+- **Godot and LÖVE let a box stand on a box.** Their landing test now treats any
+  body with gravity as a surface, so the crates stack there too — without
+  momentum exchange, which they still do not have.
+
+- The solver caches `cos`/`sin` per body. Calling them per pair per axis was
+  1 300 trig calls a frame for seven boxes; `kiwi bench` went 0.57 → 0.27
+  ms/frame.
+
 ### Added
 
 - **`kiwi editor --window`** — the editor in a real window, not a tab. It is not
