@@ -311,27 +311,35 @@ Bevy ships no physics engine. The usual answer is a crate — but a crate brings
 words would land in a language whose whole promise is six. So Kiwi has a solver
 for the one shape it draws: an axis-aligned box.
 
+It is **position-based dynamics**, which is what most small engines use:
+
 ```text
-  gravity -> sub-steps of at most 1/240 s -> x, then z, then y
+  integrate velocities and positions
+  repeat 4x: for every overlapping pair, separate and stop the approach
 ```
 
-- **Sub-stepping is inside the solver**, not in the caller. A 100 ms frame at
-  3000 px/s moves 300 px; a 32 px floor is not a floor then, it is a rumour. The
-  solver never integrates more than `1/240` at once, so a slow frame costs more
-  steps rather than a tunnelled collision.
-- **Axis separation.** Each axis is resolved alone, and a box is pushed out
-  toward the side it came from. That is why standing on a floor while walking
-  along it does not catch on the floor's corner.
+- **Sub-stepping is inside the solver**, at most `1/240` s at a time. A 100 ms
+  frame at 3000 px/s moves 300 px; a 32 px floor is not a floor then, it is a
+  rumour.
+- **Iteration is what holds a stack.** One pass fixes one contact; four let the
+  correction travel from the top crate down to the floor.
+- **Masses are inverse masses.** A floor is `inv_mass = 0` — "infinitely heavy",
+  so it never moves and anything hitting it loses its speed. The player is 100,
+  a crate is 20, so walking into a crate pushes it instead of stopping dead.
+  `mass: 6.0` in a spawn block overrides the default, through the same `Extra`
+  map as every custom field.
+- **Friction** bleeds horizontal speed while something is standing, but only for
+  bodies no rule drives. The player's speed is written every frame by a rule;
+  friction there would be an argument it always loses.
 - **A terminal velocity of 1400 px/s.** Gravity keeps accelerating; a box at
   10 000 px/s has left the world.
-- **Solid means solid.** Anything with a body blocks you sideways, in x, z and
-  y. `edible` things do not: you walk through a coin to collect it.
 - **`bounce: 0.6`** in a spawn block is a rubber ball; the default is a thud.
-  It goes through the same `Extra` map as every custom field, so it needs no
-  new syntax.
 
-`ground` is not a special case in the solver — it is simply a body that never
-moves, and a platform you can land on is a body whose top your feet meet.
+A body is anything with `ground`, `fall`, or `player`. A coin has none of the
+three, so you walk through it; a crate has `fall`, so it falls, stacks and can
+be shoved *and* still be eaten.
+
+#### Light
 
 #### Light
 
@@ -368,25 +376,31 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 
 - **Attenuation** is inverse square from a 260 px reference:
   `1 / (1 + (d/260)²)`. The `1 +` is what keeps a coin at your feet from
-  clipping the mixer, and it is the same curve in both builds.
+  clipping the mixer.
+- **Occlusion.** A segment test from the ear to the sound against every solid
+  box. Each wall multiplies the volume by `0.45` and drops the low-pass cutoff
+  by a factor of 2.2 — a wall makes a sound quieter *and* duller, because both
+  are the same physical event. The browser does both; the native build has no
+  filter in `rodio`, so it only gets quieter.
+- **Reverb.** A room built from 0.4 s of decaying noise, as a convolution
+  impulse. Without it every sound happens inside your ear.
 - **Panning** puts a sound to the left in the left ear: Bevy's `SpatialPlayer`
   from the emitter's `Transform`, the browser's `StereoPannerNode` from the
   sound's x on screen.
 - **Events** are jumps, landings and coins. A landing is louder the harder the
-  fall, because the impact speed is in the volume.
+  fall.
 
-What is not there, and is not claimed: occlusion (sound through walls), reverb,
-Doppler. Those need a scene-wide acoustic model; this is a box solver with three
-oscillators.
+Still absent, and not claimed: Doppler, and occlusion that accounts for the
+direction a wall faces (a wall has two sides; a segment test does not care).
 
 **Where the five targets stand:**
 
 | | physics | light | sound |
 |---|---|---|---|
-| `bevy` | sub-stepped, all axes | PBR, cascaded shadows, MSAA | synthesised, spatial |
-| `html` | sub-stepped, all axes | per-face normals, highlight, haze | synthesised, panned |
-| `godot` | per-frame, all axes (no sub-steps) | PBR + `DirectionalLight3D` | none |
-| `love` | per-frame, all axes (no sub-steps) | projected faces, no depth test | none |
+| `bevy` | multi-body PBD: stacks, pushes, friction | PBR, cascaded shadows, MSAA | synthesised, spatial, occluded |
+| `html` | multi-body PBD: stacks, pushes, friction | per-face normals, highlight, haze | synthesised, panned, occluded, reverb |
+| `godot` | per-frame landing + walls, no stacking | PBR + `DirectionalLight3D` | none |
+| `love` | per-frame landing + walls, no stacking | projected faces, no depth test | none |
 | `json` | — | — | — |
 
 ## 6. `.kiwiwarp` — graphs

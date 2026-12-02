@@ -26,7 +26,8 @@ use bevy::audio::{AudioPlayer, AudioSource, PlaybackMode, PlaybackSettings, Spat
 use bevy::prelude::*;
 use std::collections::HashMap;
 
-use crate::parts::{Player, Standing, Velocity};
+use crate::parts::{BoxDepth, BoxShape, Player, Standing, Velocity};
+use crate::physics::Aabb;
 use crate::Score;
 
 /// The listener's distance at which a sound still plays at full volume (px).
@@ -163,6 +164,7 @@ pub fn hear_events(
     mut sound: ResMut<Sound>,
     score: Res<Score>,
     player: Query<(Entity, &Transform, &Velocity, &Standing), With<Player>>,
+    obstacles: Query<(&Transform, &BoxShape, Option<&BoxDepth>), Without<Player>>,
 ) {
     let Ok((entity, at, velocity, standing)) = player.single() else {
         // With no player there is nothing to listen from; keep the score in
@@ -175,7 +177,26 @@ pub fn hear_events(
     let now = (standing.0, velocity.0.y);
     let (was_standing, was_vy) = sound.last.insert(entity, now).unwrap_or((false, 0.0));
     let distance = at.translation.length();
-    let gain = attenuate(distance);
+
+    // A wall does two things to a sound: it makes it quieter, and it takes the
+    // top off it. Bevy's audio sink has no filter to give the second half, so
+    // the native build only gets the first — which is why the browser is the
+    // better place to *hear* this engine.
+    let mut walls = 0;
+    for (wt, shape, d) in &obstacles {
+        let box_ = Aabb::new(
+            wt.translation,
+            Vec3::new(
+                shape.size.x * 0.5,
+                shape.size.y * 0.5,
+                d.map(|x| x.0 * 0.5).unwrap_or(0.0),
+            ),
+        );
+        if box_.blocks([0.0; 3], at.translation.to_array()) {
+            walls += 1;
+        }
+    }
+    let gain = attenuate(distance) * 0.45f32.powi(walls);
 
     // Landing: feet found something this frame. The harder the fall, the louder.
     if standing.0 && !was_standing {

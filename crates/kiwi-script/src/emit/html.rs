@@ -356,77 +356,77 @@ const RUNTIME: &str = r##"
   // ---- physics ----
   //
   // The same solver as kiwi-core's physics.rs, in the browser's coordinates:
-  // here y points down, so gravity is +y and "landed" is the bottom edge
-  // meeting a top edge. Sub-stepping lives inside `solveBox`, which is why a
-  // slow frame cannot tunnel a fast fall through a thin floor.
-  var MAX_STEP = 1 / 240, MAX_FALL = 1400;
+  // here y points down, so gravity is +y and "standing" means being above
+  // something with a smaller y. Position-based dynamics: integrate, then a few
+  // passes of "separate and stop the approach" over every pair.
+  var MAX_STEP = 1 / 240, MAX_FALL = 1400, ITER = 4, RELAX = 0.8, CONTACT = 0.02;
 
-  function solidAt(e) {
-    return {
-      x: e.x + e.w / 2, y: e.y + e.h / 2, z: e.z || 0,
-      hw: e.w / 2, hh: e.h / 2, hd: (e.d || 0) / 2
-    };
+  function resolvePair(a, b) {
+    if (a.inv <= 0 && b.inv <= 0) return;
+
+    var axis = -1, pen = Infinity;
+    for (var i = 0; i < 3; i++) {
+      var span = a.h[i] + b.h[i];
+      // No extent on either box: this axis cannot separate them, so it cannot
+      // decide a collision either. A flat game is exactly this on z.
+      if (span <= 0) continue;
+      var gap = Math.abs(a.p[i] - b.p[i]) - span;
+      if (gap > CONTACT) return;
+      if (-gap < pen) { pen = -gap; axis = i; }
+    }
+    if (axis < 0) return;
+    if (pen < 0) pen = 0;
+
+    var n = a.p[axis] >= b.p[axis] ? 1 : -1;
+    var wa = a.inv, wb = b.inv, ws = wa + wb;
+    if (ws <= 0) return;
+
+    // Separate, weighted by inverse mass: a crate moves, a floor does not.
+    var corr = pen * RELAX * n / ws;
+    a.p[axis] += corr * wa;
+    b.p[axis] -= corr * wb;
+
+    // Stop the approach, and only the approach.
+    var vn = (a.v[axis] - b.v[axis]) * n;
+    if (vn < 0) {
+      var e = Math.max(a.bounce, b.bounce);
+      var j = -(1 + e) * vn / ws;
+      a.v[axis] += j * wa * n;
+      b.v[axis] -= j * wb * n;
+    }
+
+    // y grows downward here, so "a is below b" is n > 0.
+    if (axis === 1) {
+      if (n > 0) b.grounded = true; else a.grounded = true;
+    }
   }
 
-  // An axis with no extent on either box cannot separate them: a flat game has
-  // zero thickness in z, and pretending otherwise makes every pair of boxes
-  // miss each other entirely.
-  function hit(cx, cy, cz, hw, hh, hd, s) {
-    var ax = hw + s.hw, ay = hh + s.hh, az = hd + s.hd;
-    if (ax > 0 && Math.abs(cx - s.x) >= ax - 1e-4) return false;
-    if (ay > 0 && Math.abs(cy - s.y) >= ay - 1e-4) return false;
-    if (az > 0 && Math.abs(cz - s.z) >= az - 1e-4) return false;
-    return true;
-  }
-
-  function solveBox(cx, cy, cz, hw, hh, hd, vx, vy, vz, solids, dt, bounce) {
+  function solveWorld(bodies, dt) {
     var steps = Math.max(1, Math.min(256, Math.ceil(dt / MAX_STEP)));
-    var h = dt / steps, grounded = false;
-    for (var st = 0; st < steps; st++) {
-      // x, then z, then y. Each axis resolved alone: that is why standing on a
-      // floor while walking along it does not catch on the floor's corner.
-      if (vx !== 0) {
-        var bx = cx; cx += vx * h;
-        for (var i = 0; i < solids.length; i++) {
-          var s = solids[i];
-          if (!hit(cx, cy, cz, hw, hh, hd, s)) continue;
-          cx = bx <= s.x ? s.x - s.hw - hw : s.x + s.hw + hw;
-          vx = 0;
-        }
+    var h = dt / steps;
+    for (var s = 0; s < steps; s++) {
+      for (var i = 0; i < bodies.length; i++) {
+        var b = bodies[i];
+        b.grounded = false;
+        if (b.inv <= 0) continue;
+        b.v[1] = Math.max(-MAX_FALL, Math.min(MAX_FALL, b.v[1] + b.g * h));
+        b.p[0] += b.v[0] * h; b.p[1] += b.v[1] * h; b.p[2] += b.v[2] * h;
       }
-      if (vz !== 0) {
-        var bz = cz; cz += vz * h;
-        for (var i = 0; i < solids.length; i++) {
-          var s = solids[i];
-          if (!hit(cx, cy, cz, hw, hh, hd, s)) continue;
-          cz = bz <= s.z ? s.z - s.hd - hd : s.z + s.hd + hd;
-          vz = 0;
-        }
-      }
-      if (vy !== 0) {
-        var by = cy; cy += vy * h;
-        for (var i = 0; i < solids.length; i++) {
-          var s = solids[i];
-          if (!hit(cx, cy, cz, hw, hh, hd, s)) continue;
-          var wasAbove = by <= s.y;
-          cy = wasAbove ? s.y - s.hh - hh : s.y + s.hh + hh;
-          if (vy > 0 && wasAbove) {
-            grounded = true;
-            vy = bounce > 0 && vy > 160 ? -vy * bounce : 0;
-          } else {
-            vy = 0;
+      for (var it = 0; it < ITER; it++) {
+        for (var i = 0; i < bodies.length; i++) {
+          for (var j = i + 1; j < bodies.length; j++) {
+            resolvePair(bodies[i], bodies[j]);
           }
         }
       }
-    }
-    // Resting is not the same as moving. A box on a floor has vy already zero,
-    // so it never enters the collision branch; probe just below the feet.
-    if (!grounded && vy <= 0) {
-      for (var i = 0; i < solids.length; i++) {
-        if (hit(cx, cy + 0.01, cz, hw, hh, hd, solids[i])) { grounded = true; break; }
+      for (var i = 0; i < bodies.length; i++) {
+        var b = bodies[i];
+        if (b.inv > 0 && b.grounded && b.drag > 0) {
+          var d = Math.max(0, 1 - b.drag * h);
+          b.v[0] *= d; b.v[2] *= d;
+        }
       }
     }
-    return { x: cx, y: cy, z: cz, vx: vx, vy: vy, vz: vz, grounded: grounded };
   }
 
   function step(dt) {
@@ -446,44 +446,51 @@ const RUNTIME: &str = r##"
       }
     }
 
-    // Coins are not solid: you walk through one to collect it. The player is
-    // not solid to itself.
-    var solids = [];
-    for (var i = 0; i < ents.length; i++) {
-      var e = ents[i];
-      if (!e.alive || e.edible || e.player || !(e.w > 0) || !(e.h > 0)) continue;
-      solids.push(solidAt(e));
-    }
-
+    // What takes part is decided by whether a thing is solid, not by whether
+    // it is edible: a coin has no body, a crate has one and can still be eaten.
+    var bodies = [];
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
       if (!e.alive) continue;
-      // Spinning is visual, not physical: a crate that never moves still turns.
+      // Spinning is visual: a prop that never moves still turns.
       if (e.spins) e.angle += 1.8 * dt;
-      // Only things that can move are integrated. A ground slab has no speed
-      // and no gravity, and moving it would push its own collision box around.
-      if (!e.player && !(e.fall > 0)) continue;
+      if (!(e.still || e.player || e.fall > 0)) continue;
 
-      var wasGround = e.on_ground;
-      e.vx = e.speed;
-      if (e.fall) e.vy = Math.min(MAX_FALL, e.vy + e.fall * dt);
+      var inv = (e.still && !(e.fall > 0)) ? 0 : 1 / (e.fields.mass || (e.player ? 100 : 20));
+      bodies.push({
+        e: e,
+        p: [e.x + e.w / 2, e.y + e.h / 2, e.z || 0],
+        h: [e.w / 2, e.h / 2, (e.d || 0) / 2],
+        v: [e.speed || 0, e.vy || 0, e.zspeed || 0],
+        inv: inv,
+        g: e.fall || 0,
+        bounce: e.fields.bounce || 0,
+        drag: e.player ? 0 : 6,
+        grounded: false
+      });
+    }
 
-      var hw = e.w / 2, hh = e.h / 2, hd = (e.d || 0) / 2;
-      var out = solveBox(e.x + hw, e.y + hh, e.z || 0, hw, hh, hd,
-                         e.vx, e.vy, e.zspeed || 0, solids, dt, e.fields.bounce || 0);
-      e.x = out.x - hw; e.y = out.y - hh; e.z = out.z;
-      e.vx = out.vx; e.vy = out.vy; e.zspeed = out.vz;
-      e.on_ground = out.grounded;
+    solveWorld(bodies, dt);
 
-      // Landing is an event, and the harder the fall the louder it is.
-      if (out.grounded && !wasGround && e.player) {
-        hear('land', e.x + hw, e.y + hh, e.z, Math.min(1, Math.abs(out.vy) / 900 + 0.25));
-      }
+    for (var i = 0; i < bodies.length; i++) {
+      var b = bodies[i], e = b.e;
+      var was = e.on_ground;
+      e.x = b.p[0] - e.w / 2;
+      e.y = b.p[1] - e.h / 2;
+      e.z = b.p[2];
+      e.vx = b.v[0]; e.vy = b.v[1]; e.zspeed = b.v[2];
+      e.on_ground = b.grounded;
 
       if (G.depthWorld > 0) {
         var lim = G.depthWorld / 2;
         if (e.z > lim) { e.z = lim; e.zspeed = 0; }
         if (e.z < -lim) { e.z = -lim; e.zspeed = 0; }
+      }
+
+      // Landing is an event, and the harder the fall the louder it is.
+      if (b.grounded && !was && e.player) {
+        hear('land', e.x + e.w / 2, e.y + e.h, e.z,
+             Math.min(1, Math.abs(b.v[1]) / 900 + 0.25));
       }
     }
 
@@ -514,9 +521,11 @@ const RUNTIME: &str = r##"
 
   // ---- hearing ----
   //
-  // No audio files: an oscillator, an envelope, and the two numbers that make
-  // a sound feel located — how far away it is, and how far to one side.
+  // No audio files: an oscillator, an envelope, and the numbers that make a
+  // sound feel located — how far, which side, and what is in the way.
   var actx = null;
+  var bus = null;
+
   function ac() {
     if (actx) return actx;
     var C = window.AudioContext || window.webkitAudioContext;
@@ -524,6 +533,7 @@ const RUNTIME: &str = r##"
     try { actx = new C(); } catch (e) { return null; }
     return actx;
   }
+
   // Browsers refuse to start audio before a gesture. The first key press is
   // that gesture; calling this from the key handler is what unblocks it.
   function wake() {
@@ -531,17 +541,85 @@ const RUNTIME: &str = r##"
     if (a && a.state === 'suspended') a.resume();
   }
 
+  // A room, in 0.4 seconds of noise. Reverb is not decoration: it is the only
+  // cue that tells you a sound happened *somewhere* rather than in your ear.
+  function makeIR(a) {
+    var len = Math.floor(a.sampleRate * 0.4);
+    var buf = a.createBuffer(2, len, a.sampleRate);
+    for (var ch = 0; ch < 2; ch++) {
+      var d = buf.getChannelData(ch);
+      for (var i = 0; i < len; i++) {
+        var t = i / len;
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 3.2) * 0.6;
+      }
+    }
+    return buf;
+  }
+
+  function audioBus(a) {
+    if (bus) return bus;
+    var dry = a.createGain();
+    dry.gain.value = 1.0;
+    dry.connect(a.destination);
+    var conv = a.createConvolver();
+    conv.buffer = makeIR(a);
+    var wet = a.createGain();
+    wet.gain.value = 0.22;
+    conv.connect(wet);
+    wet.connect(a.destination);
+    bus = { dry: dry, wet: conv };
+    return bus;
+  }
+
   var REF_DISTANCE = 260;
+
+  // Does a wall stand between the ear and the sound? A segment test against
+  // every solid box, which is the same AABB the solver uses.
+  function wallsBetween(x, y, z) {
+    var a = [W / 2, H / 2, camZ];
+    var b = [x, y, z];
+    var count = 0;
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i];
+      if (!e.alive || !e.still || !(e.w > 0)) continue;
+      var c = [e.x + e.w / 2, e.y + e.h / 2, e.z || 0];
+      var h = [e.w / 2, e.h / 2, (e.d || 0) / 2];
+      var t0 = 0, t1 = 1, hit = true;
+      for (var k = 0; k < 3; k++) {
+        var dir = b[k] - a[k];
+        if (Math.abs(dir) < 1e-6) {
+          if (a[k] < c[k] - h[k] || a[k] > c[k] + h[k]) { hit = false; break; }
+          continue;
+        }
+        var ta = (c[k] - h[k] - a[k]) / dir;
+        var tb = (c[k] + h[k] - a[k]) / dir;
+        if (ta > tb) { var tmp = ta; ta = tb; tb = tmp; }
+        if (ta > t0) t0 = ta;
+        if (tb < t1) t1 = tb;
+        if (t0 > t1) { hit = false; break; }
+      }
+      if (hit) count++;
+    }
+    return count;
+  }
 
   function hear(kind, x, y, z, force) {
     var a = ac();
     if (!a) return;
     wake();
+
     var dx = x - W / 2, dy = y - H / 2, dz = (z || 0) - camZ;
     var d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    // Inverse square from a reference distance, the same curve as
-    // kiwi-core::audio::attenuate. Never infinite at zero, never zero.
+    // Inverse square from a reference distance. Never infinite at zero.
     var gain = 1 / (1 + Math.pow(d / REF_DISTANCE, 2));
+
+    // A wall does two things to a sound: it makes it quieter, and it takes the
+    // top off it. Both come from the same count, because both are the same
+    // physical event.
+    var walls = wallsBetween(x, y, z);
+    gain *= Math.pow(0.45, walls);
+    var cutoff = Math.max(500, 9000 / Math.pow(2.2, walls));
+
     // A sound to the right is louder in the right ear. 400 px is roughly where
     // the pan reaches full, which is the width of the screen.
     var pan = Math.max(-1, Math.min(1, dx / 400));
@@ -549,8 +627,10 @@ const RUNTIME: &str = r##"
     if (gain < 0.004) return;
 
     var t = a.currentTime;
+    var out = audioBus(a);
+
     function voice(f0, f1, ms, type, level, delay) {
-      var o = a.createOscillator(), g = a.createGain();
+      var o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
       o.type = type;
       o.frequency.setValueAtTime(f0, t + delay);
       o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + delay + ms / 1000);
@@ -558,15 +638,19 @@ const RUNTIME: &str = r##"
       g.gain.setValueAtTime(0.0001, t + delay);
       g.gain.exponentialRampToValueAtTime(level, t + delay + 0.008);
       g.gain.exponentialRampToValueAtTime(0.0001, t + delay + ms / 1000);
-      var out = g;
+      f.type = 'lowpass';
+      f.frequency.value = cutoff;
+      o.connect(g); g.connect(f);
+
+      var tail = f;
       if (a.createStereoPanner) {
         var p = a.createStereoPanner();
         p.pan.value = pan;
-        g.connect(p);
-        out = p;
+        f.connect(p);
+        tail = p;
       }
-      o.connect(g);
-      out.connect(a.destination);
+      tail.connect(out.dry);
+      tail.connect(out.wet);
       o.start(t + delay);
       o.stop(t + delay + ms / 1000 + 0.02);
     }
@@ -769,6 +853,14 @@ const RUNTIME: &str = r##"
     draw();
     requestAnimationFrame(frame);
   }
+
+  // A read-only window onto the world, for tools/ and for a browser console.
+  // It is the only thing the page exports, and it cannot change anything.
+  window.kiwi = {
+    ents: function () { return ents; },
+    score: function () { return score; },
+    units: function () { return { w: W, h: H, is3d: !!G.is3d }; }
+  };
 
   restart();
   requestAnimationFrame(frame);

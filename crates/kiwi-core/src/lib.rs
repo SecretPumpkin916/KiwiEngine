@@ -67,7 +67,7 @@ pub mod prelude {
     pub use crate::audio::{attenuate, Sound};
     pub use crate::dsl::*;
     pub use crate::parts::*;
-    pub use crate::physics::{Aabb, Solids};
+    pub use crate::physics::{Aabb, Body};
     pub use crate::rules::{EatCoins, FallOut, Jump, LeftRight, Rule};
     pub use crate::{Kiwi, Score, SpawnPoint, Thing, WorldSize};
     pub use bevy::prelude::{Color, Vec2, Vec3};
@@ -332,13 +332,12 @@ impl Kiwi {
         // Built-in behaviour, in the only order that is physically honest:
         // rules decide what a thing *wants* to do, then the solver finds out
         // what it *can* do, then the camera and the visuals catch up.
-        self.app.insert_resource(physics::Solids::default());
         self.app.insert_resource(audio::Sound::default());
         self.app.add_systems(
             Update,
             (
-                physics::gather_solids,
                 physics::integrate,
+                parts::rescue,
                 audio::hear_events,
                 follow,
                 parts::spin,
@@ -355,7 +354,7 @@ impl Kiwi {
                 Update,
                 (ir::stash_keys, ir::run_rules)
                     .chain()
-                    .before(physics::gather_solids),
+                    .before(physics::integrate),
             );
         }
 
@@ -364,7 +363,7 @@ impl Kiwi {
             info!("script rules: {}", self.script.len());
             self.app.insert_resource(RuleSet(self.script.clone()));
             self.app
-                .add_systems(Update, dsl::run_rules.before(physics::gather_solids));
+                .add_systems(Update, dsl::run_rules.before(physics::integrate));
         }
 
         // Then the rules you wrote in Rust.
@@ -518,6 +517,10 @@ fn born(
         }
         if let Some(g) = t.gravity {
             e.insert(Falling { gravity: g });
+            // A body needs somewhere to keep its speed between frames. Without
+            // this a crate re-accelerates from zero every frame and drifts down
+            // as if the air were treacle.
+            e.insert(Velocity::default());
         }
         if t.is_player {
             e.insert((Player, Velocity::default(), Standing(false)));

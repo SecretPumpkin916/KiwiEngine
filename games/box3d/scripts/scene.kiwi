@@ -1,8 +1,8 @@
-// A corridor of boxes, to see what depth does.
+// A corridor of boxes, to see what depth and weight do.
 //
 // Everything here is the same language as a flat game: `at (x, y, z)` adds a
-// third number, and `Cube { w, h, d }` adds a thickness. Rules still work on x
-// and y — depth is where a thing sits, not what it does.
+// third number, and `Cube { w, h, d }` adds a thickness. Nothing below is new
+// syntax — `fall` makes a crate a body, `mass` says how hard it is to shove.
 #![scene(name = "Boxes", window = (960, 540), background = "#101820")]
 use kiwi::prelude::*;
 
@@ -31,11 +31,23 @@ struct Ledge {
     ground: bool,
 }
 
+// A crate is heavy enough to be pushed and light enough to be shoved aside.
 #[part]
 struct Crate {
     pos: Vec2,
+    fall: f32,
+    mass: f32,
     body: Cube,
     edible: bool,
+}
+
+// A crate that only turns. It has no `fall`, so it is scenery: the solver does
+// not move it and nothing collides with it. Spinning a *solid* box would be a
+// lie, because the solver's box does not turn with the picture.
+#[part]
+struct Prop {
+    pos: Vec2,
+    body: Cube,
     spins: bool,
 }
 
@@ -58,21 +70,30 @@ spawn Player at (120.0, 120.0, 80.0) {
     player: true,
 };
 
-spawn Crate at (320.0, 420.0, 200.0) {
+spawn Crate at (260.0, 420.0, 200.0) {
+    fall: 900.0,
+    mass: 8.0,
     body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#FFC53D" },
     edible: true,
-    spins: true,
 };
 
-spawn Crate at (520.0, 420.0, 0.0) {
+spawn Crate at (340.0, 420.0, 0.0) {
+    fall: 900.0,
+    mass: 8.0,
     body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#FFC53D" },
     edible: true,
-    spins: true,
 };
 
-spawn Crate at (720.0, 420.0, -220.0) {
-    body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#FFC53D" },
+// Dropped from above the crate below it: it should come to rest *on* it.
+spawn Crate at (340.0, 300.0, 0.0) {
+    fall: 900.0,
+    mass: 8.0,
+    body: Cube { w: 40.0, h: 40.0, d: 40.0, color: "#E8A93B" },
     edible: true,
+};
+
+spawn Prop at (180.0, 400.0, -260.0) {
+    body: Cube { w: 36.0, h: 36.0, d: 36.0, color: "#8FA6C4" },
     spins: true,
 };
 
@@ -109,7 +130,7 @@ fn hop(keys: Res<Keys>, q: Query<&mut Player>) {
 fn eat(crates: Query<&mut Crate>, players: Query<&mut Player>) {
     for boxed in &mut crates {
         for hero in &mut players {
-            if near(boxed, hero, 52.0) {
+            if near(boxed, hero, 58.0) {
                 vanish(boxed);
                 add_score(1);
                 say("pop!");

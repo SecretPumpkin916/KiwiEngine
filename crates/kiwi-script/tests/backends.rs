@@ -402,16 +402,20 @@ fn godot_builds_a_real_3d_scene() {
 fn depth_is_something_a_player_can_do() {
     let html = build_box(Target::Html);
     assert!(
-        html.code.contains("function solveBox"),
+        html.code.contains("function solveWorld"),
         "the browser has no solver"
+    );
+    assert!(
+        html.code.contains("function resolvePair"),
+        "the browser has no contact solver"
     );
     assert!(
         html.code.contains("Math.ceil(dt / MAX_STEP)"),
         "the browser solves a whole frame at once, so a fast fall tunnels"
     );
     assert!(
-        html.code.contains("vz !== 0"),
-        "the browser cannot walk in depth"
+        html.code.contains("a.inv"),
+        "the browser has no masses, so a crate cannot be pushed"
     );
     assert!(
         html.code.contains("camX +="),
@@ -450,7 +454,7 @@ fn depth_has_edges_and_boxes_turn() {
         "a spinning box still looks flat"
     );
     assert!(
-        html.code.contains("az = hd + s.hd"),
+        html.code.contains("span = a.h[i] + b.h[i]"),
         "collision ignores depth"
     );
 }
@@ -488,5 +492,43 @@ fn the_browser_has_light_and_sound() {
     assert!(
         !html.code.contains("new Audio("),
         "sound came from a file after all"
+    );
+}
+
+#[test]
+fn the_browser_has_masses_and_a_wall_between_you_and_a_sound() {
+    let html = build_box(Target::Html);
+
+    // Multi-body: masses, iterations, and the pair solver.
+    assert!(html.code.contains("function solveWorld"), "no world solver");
+    assert!(
+        html.code.contains("ITER = 4"),
+        "one pass cannot hold a stack together"
+    );
+    assert!(
+        html.code.contains("e.fields.mass"),
+        "crates all weigh the same, so nothing can be pushed"
+    );
+    assert!(
+        html.code.contains("var d = Math.max(0, 1 - b.drag * h)"),
+        "no friction: a shoved crate slides forever"
+    );
+
+    // Acoustics: a wall quiets a sound and removes its treble.
+    assert!(
+        html.code.contains("function wallsBetween"),
+        "sound passes through walls"
+    );
+    assert!(
+        html.code.contains("Math.pow(0.45, walls)"),
+        "a wall does not attenuate"
+    );
+    assert!(
+        html.code.contains("createBiquadFilter"),
+        "no low-pass, so an occluded sound keeps its treble"
+    );
+    assert!(
+        html.code.contains("createConvolver"),
+        "no reverb: every sound happens inside your ear"
     );
 }

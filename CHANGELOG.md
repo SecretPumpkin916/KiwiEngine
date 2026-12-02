@@ -79,6 +79,23 @@ All notable changes to this project. Format follows
   and the platform's sides are solid too — so walking off a ledge in depth
   drops you, and walking into one stops you.
 
+- **The solver is multi-body now.** Two crates dropped one above the other
+  stack, with a measured **0.00 px gap**; a player walking into a crate pushes
+  it. Position-based dynamics: integrate, then four passes of "separate along
+  the axis of least penetration and remove the approaching velocity", with
+  inverse masses (a floor is 0, the player 100, a crate 20, `mass:` overrides
+  it) and friction for anything no rule drives. `tools/test-stack.mjs` asserts
+  the gap and that every crate is resting, rather than trusting a screenshot.
+- **Sound is occluded and reverberated in the browser.** A segment test from the
+  ear to the source against every solid box; each wall multiplies the volume by
+  0.45 and drops the low-pass cutoff, so a crate behind a wall is quieter *and*
+  duller. A 0.4 s convolution impulse gives the scene a room. The native build
+  gets the attenuation but not the filter — `rodio` has none.
+- **The player no longer falls through the world forever.** `parts::rescue` was
+  never registered, which was invisible while the only floor was a body that
+  blocked it. It is registered now, and `Standing` is optional in the solver's
+  query — requiring it silently excluded every crate and floor from the world.
+
 ### Added
 
 - **`kiwi editor --window`** — the editor in a real window, not a tab. It is not
