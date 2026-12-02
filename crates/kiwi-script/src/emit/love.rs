@@ -480,17 +480,35 @@ local function hear_at(e)
     return through / (1 + (d / 260) ^ 2), dullness
 end
 
--- Every box that found a floor this step makes a noise.
+-- Every box that found a floor this step makes a noise. Collected first and
+-- played loudest-first: a shelf collapsing is eight boxes at once, and eight
+-- thuds in one frame is a click.
+local MAX_THUDS = 4
+local AUDIBLE = 0.01
+
 hear_landings = function()
+    local hits = {{}}
     for _, e in ipairs(ents) do
         if e.alive and e.on_ground and not e._was_ground then
             -- 0.25 at a resting contact, 1.0 at a hard landing: the same curve
             -- as kiwi_core::audio::landing and the browser.
             local impact = 0.25 + 0.75 * math.min(1, math.max(0, (e._impact or 0) / 900))
-            local pitch = 1 + (e._impact or 0) / 2400
             local gain, dullness = hear_at(e)
-            play("land", gain * impact, dullness, pitch, e.x + (e.w or 0) / 2)
+            local loud = gain * impact
+            if loud > AUDIBLE then
+                hits[#hits + 1] = {{
+                    x = e.x + (e.w or 0) / 2,
+                    gain = loud,
+                    dull = dullness,
+                    pitch = 1 + (e._impact or 0) / 2400,
+                }}
+            end
         end
+    end
+    table.sort(hits, function(a, b) return a.gain > b.gain end)
+    for i = 1, math.min(#hits, MAX_THUDS) do
+        local h = hits[i]
+        play("land", h.gain, h.dull, h.pitch, h.x)
     end
 end
 

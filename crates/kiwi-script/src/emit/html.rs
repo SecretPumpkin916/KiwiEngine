@@ -549,6 +549,12 @@ const RUNTIME: &str = r##"
 
     solveWorld(bodies, dt);
 
+    // Landings are collected, not played as they are found: a shelf collapsing
+    // sends eight boxes down in one frame, and eight thuds at once is a click.
+    // The loudest four survive, and "loudest" is measured the way `hear` will
+    // measure it, so a box behind a wall does not crowd out one beside you.
+    var landings = [];
+
     for (var i = 0; i < bodies.length; i++) {
       var b = bodies[i], e = b.e;
       var was = e.on_ground;
@@ -571,8 +577,24 @@ const RUNTIME: &str = r##"
       // crate speaks. Gravity alone is 120 px/s under this threshold, so a
       // settled level is silent.
       if (b.grounded && !was && b.impact > 120) {
-        hear('land', e.x + e.w / 2, e.y + e.h, e.z,
-             Math.min(1, b.impact / 900 + 0.25), 1 + b.impact / GAME_SPEED_OF_SOUND);
+        var lx = e.x + e.w / 2, ly = e.y + e.h, lz = e.z;
+        var force = Math.min(1, 0.25 + 0.75 * b.impact / 900);
+        var air = acoustics(lx, ly, lz);
+        var dx = lx - W / 2, dy = ly - H / 2, dz = lz - camZ;
+        var loud = air.through / (1 + (dx * dx + dy * dy + dz * dz) / (REF_DISTANCE * REF_DISTANCE)) * force;
+        if (loud > 0.01) {
+          landings.push({ x: lx, y: ly, z: lz, force: force,
+                          pitch: 1 + b.impact / GAME_SPEED_OF_SOUND, loud: loud });
+        }
+      }
+    }
+
+    if (landings.length) {
+      landings.sort(function (a, b) { return b.loud - a.loud; });
+      var cap = Math.min(landings.length, MAX_THUDS);
+      for (var i = 0; i < cap; i++) {
+        var l = landings[i];
+        hear('land', l.x, l.y, l.z, l.force, l.pitch);
       }
     }
 
@@ -660,6 +682,12 @@ const RUNTIME: &str = r##"
   // one percent, which no one can hear. 2 400 px/s is the smallest value where
   // a landing sounds like it arrived. It is a game's Doppler, not air's.
   var GAME_SPEED_OF_SOUND = 2400;
+
+  // How many landings one frame may sound, and how quiet is too quiet to play.
+  // Same numbers as `kiwi_core::audio`, because a frame with eight boxes landing
+  // in it should be a pile falling in both builds, not a click in one.
+  var MAX_THUDS = 4;
+  var AUDIBLE = 0.01;
 
   // ---- acoustics ----
   //

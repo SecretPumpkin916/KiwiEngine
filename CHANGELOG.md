@@ -14,6 +14,11 @@ All notable changes to this project. Format follows
   Only vertical contacts count: sliding along a wall is a contact, not a landing,
   and gravity alone (3.75 px/s per sub-step) stays under the 120 px/s threshold,
   so a settled level does not hum.
+- **A frame may sound four landings, and no more.** Collapsing a shelf sent eight
+  boxes down in one frame, and eight thuds times four baked voices is thirty-two
+  new players at once: a click, not a rumble. Each frame keeps the loudest four
+  and drops anything below 0.01 gain, measured as the mixer will hear it, in all
+  four targets. `audible_landings` is a pure function and has a test.
 - **The native build has a room.** `audio::room` runs a Schroeder network — four
   comb filters with Freeverb's delays, two all-passes, a damped feedback path —
   over each buffer at startup, and every sound is now baked four ways: bright,

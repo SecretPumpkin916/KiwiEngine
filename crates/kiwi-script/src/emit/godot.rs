@@ -765,8 +765,14 @@ __Z_REACH__
 	_hear_landings()
 
 # Every box that found a floor this step makes a noise, and how much of it
-# reaches you depends on where you are standing.
+# reaches you depends on where you are standing. Collected first and played
+# loudest-first: a shelf collapsing is eight boxes at once, and eight thuds in
+# one frame is a click.
+const MAX_THUDS := 4
+const AUDIBLE := 0.01
+
 func _hear_landings() -> void:
+	var hits: Array = []
 	for e in ents:
 		if not e["alive"]:
 			continue
@@ -777,11 +783,18 @@ func _hear_landings() -> void:
 		var impact: float = 0.25 + 0.75 * clamp(e.get("_impact", 0.0) / 900.0, 0.0, 1.0)
 		var pitch: float = 1.0 + e.get("_impact", 0.0) / GAME_SPEED_OF_SOUND
 		var heard := _hear(e)
+		var gain: float = heard.x * impact
+		if gain > AUDIBLE:
+			hits.append({"e": e, "gain": gain, "dull": heard.y, "pitch": pitch})
+	hits.sort_custom(func(a, b): return a["gain"] > b["gain"])
+	for i in range(mini(hits.size(), MAX_THUDS)):
+		var h = hits[i]
+		var e = h["e"]
 		_play("land",
 			e["x"] + e.get("w", 0.0) / 2.0,
 			e["y"] + e.get("h", 0.0),
 			e.get("z", 0.0),
-			heard.x * impact, heard.y, pitch)
+			h["gain"], h["dull"], h["pitch"])
 
 # ---- acoustics ----
 #

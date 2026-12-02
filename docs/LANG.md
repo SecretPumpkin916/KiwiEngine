@@ -428,6 +428,11 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   having: a crate falling behind a wall is the one sound that proves the wall is
   there. A landing is louder the harder the fall (`0.25 + 0.75·v/900`), and only
   a *vertical* contact counts: sliding along a wall is not a landing.
+- **A budget, not a queue.** A collapsing shelf is eight boxes at once, and
+  eight thuds is a click. Each frame keeps the four loudest landings and drops
+  anything below 0.01 gain — "loudest" measured the way the mixer will hear it,
+  so a box behind a wall cannot crowd out one beside you. The same four, in all
+  four targets.
 
 - **Doppler**, exaggerated on purpose. A landing shortens as you fall toward it
   and a jump leans flat as you leave the floor. The real speed of sound is

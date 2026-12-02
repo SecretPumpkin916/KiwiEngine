@@ -39,7 +39,7 @@ use std::collections::HashMap;
 
 use crate::acoustics;
 use crate::parts::{BoxDepth, BoxShape, Player, Velocity};
-use crate::physics::{Aabb, Thuds};
+use crate::physics::{Aabb, Thud, Thuds};
 use crate::Score;
 
 /// The listener's distance at which a sound still plays at full volume (px).
@@ -292,6 +292,35 @@ pub fn landing(at: [f32; 3], impact: f32, walls: &[Aabb]) -> (f32, f32) {
     )
 }
 
+/// How many landings one frame may sound. A crate dropping onto a shelf can
+/// send eight boxes down at once, and eight thuds times four baked voices is
+/// thirty-two new audio players in a single frame — a click, not a rumble.
+pub const MAX_THUDS: usize = 4;
+
+/// Below this a landing is not worth a voice: it is under the noise floor of
+/// the quietest thing in the level, or too far away to place.
+pub const AUDIBLE: f32 = 0.01;
+
+/// The landings worth hearing this frame, loudest first.
+///
+/// Occlusion is per thud, so the choice cannot be "the first four": a box that
+/// fell behind a wall is quiet, and four of those should not crowd out the one
+/// that landed next to you. Sorting by the gain each one would actually have is
+/// the only order that keeps the mix honest.
+pub fn audible_landings(thuds: &[Thud], walls: &[Aabb]) -> Vec<(Thud, f32, f32)> {
+    let mut heard: Vec<(Thud, f32, f32)> = thuds
+        .iter()
+        .map(|t| {
+            let (gain, dull) = landing(t.at, t.impact, walls);
+            (*t, gain, dull)
+        })
+        .filter(|(_, gain, _)| *gain > AUDIBLE)
+        .collect();
+    heard.sort_by(|a, b| b.1.total_cmp(&a.1));
+    heard.truncate(MAX_THUDS);
+    heard
+}
+
 /// Ears at the screen's centre. Not on the camera: the camera follows the
 /// player, and a listener that moves with the sound source panning is always
 /// centred — which is why a moving microphone makes a bad listener.
@@ -379,8 +408,7 @@ pub fn hear_events(
     // hit something hard enough is audible, and each is occluded relative to
     // wherever *it* landed. A crate falling behind a wall is the whole point of
     // the acoustics module, and it can only be heard if the crate speaks.
-    for thud in thuds.0.drain(..) {
-        let (gain, dull) = landing(thud.at, thud.impact, &walls);
+    for (thud, gain, dull) in audible_landings(&thuds.0, &walls) {
         // Falling toward the floor shortens the sound: the listener is closing
         // on where it happened.
         let pitch = 1.0 + thud.impact / GAME_SOUND_SPEED;
@@ -393,6 +421,7 @@ pub fn hear_events(
             pitch,
         );
     }
+    thuds.0.clear();
 
     // Jumping: speed went sharply negative between frames. Rules may write the
     // speed directly, so this cannot be an event the rule layer sends.
@@ -455,6 +484,34 @@ mod tests {
         // 16-bit mono at 44.1 kHz.
         assert_eq!(u16::from_le_bytes(bytes[20..22].try_into().unwrap()), 1);
         assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), RATE);
+    }
+
+    #[test]
+    fn a_pile_of_falling_boxes_does_not_become_a_click() {
+        let loud = Thud {
+            at: [40.0, 0.0, 0.0],
+            impact: 900.0,
+        };
+        let quiet = Thud {
+            at: [3_000.0, 0.0, 0.0],
+            impact: 200.0,
+        };
+        // Twelve thuds at once: only the loudest few are played, and the quiet
+        // far-away ones are dropped rather than queued.
+        let many: Vec<Thud> = (0..12)
+            .map(|i| Thud {
+                at: [40.0 + i as f32, 0.0, 0.0],
+                ..loud
+            })
+            .collect();
+        let picked = audible_landings(&many, &[]);
+        assert_eq!(picked.len(), MAX_THUDS);
+        // Ordered loudest first, and dropping the ones nobody would hear.
+        assert!(picked.windows(2).all(|w| w[0].1 >= w[1].1));
+        assert!(
+            audible_landings(&[quiet], &[]).is_empty(),
+            "an inaudible thud was played"
+        );
     }
 
     #[test]
