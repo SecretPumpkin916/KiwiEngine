@@ -273,9 +273,12 @@ const RUNTIME: &str = r##"
       case 'vanish': if (args[0]) args[0].alive = false; return 0;
       case 'jump':
         if (args[0]) {
-          args[0].vy = -(args[1] || 0);
+          var power = args[1] || 0;
+          args[0].vy = -power;
+          // Moving away from the floor: the sound arrives flat.
           hear('jump', args[0].x + (args[0].w || 0) / 2,
-               args[0].y + (args[0].h || 0) / 2, args[0].z);
+               args[0].y + (args[0].h || 0) / 2, args[0].z, 1,
+               1 - Math.min(0.12, power / GAME_SPEED_OF_SOUND));
         }
         return 0;
       case 'restart': restart(); return 0;
@@ -429,6 +432,10 @@ const RUNTIME: &str = r##"
              (a.v[1] - b.v[1]) * n[1] +
              (a.v[2] - b.v[2]) * n[2];
     if (vn < 0) {
+      // Remember how hard it hit: the velocity is about to be zeroed, and a
+      // landing that reads zero speed is a landing that is always quiet.
+      if (-vn > a.impact) a.impact = -vn;
+      if (-vn > b.impact) b.impact = -vn;
       var e = Math.max(a.bounce, b.bounce);
       var j = -(1 + e) * vn / ws;
       for (var i = 0; i < 3; i++) {
@@ -457,6 +464,7 @@ const RUNTIME: &str = r##"
       for (var i = 0; i < bodies.length; i++) {
         var b = bodies[i];
         b.grounded = false;
+        b.impact = 0;
         if (b.inv <= 0) continue;
         b.v[1] = Math.max(-MAX_FALL, Math.min(MAX_FALL, b.v[1] + b.g * h));
         b.p[0] += b.v[0] * h; b.p[1] += b.v[1] * h; b.p[2] += b.v[2] * h;
@@ -531,6 +539,7 @@ const RUNTIME: &str = r##"
         inertia: (e.spins && (e.d || 0) > 0)
           ? (1 / inv) * (e.w * e.w + e.d * e.d) / 12
           : 0,
+        impact: 0,
         grounded: false
       });
     }
@@ -556,7 +565,7 @@ const RUNTIME: &str = r##"
       // Landing is an event, and the harder the fall the louder it is.
       if (b.grounded && !was && e.player) {
         hear('land', e.x + e.w / 2, e.y + e.h, e.z,
-             Math.min(1, Math.abs(b.v[1]) / 900 + 0.25));
+             Math.min(1, b.impact / 900 + 0.25), 1 + b.impact / GAME_SPEED_OF_SOUND);
       }
     }
 
@@ -639,6 +648,12 @@ const RUNTIME: &str = r##"
 
   var REF_DISTANCE = 260;
 
+  // Doppler, deliberately exaggerated. The real speed of sound is 343 m/s —
+  // at this scale 89 000 px/s — and a fall at 900 px/s would shift the pitch by
+  // one percent, which no one can hear. 2 400 px/s is the smallest value where
+  // a landing sounds like it arrived. It is a game's Doppler, not air's.
+  var GAME_SPEED_OF_SOUND = 2400;
+
   // Does a wall stand between the ear and the sound? A segment test against
   // every solid box, which is the same AABB the solver uses.
   function wallsBetween(x, y, z) {
@@ -669,7 +684,7 @@ const RUNTIME: &str = r##"
     return count;
   }
 
-  function hear(kind, x, y, z, force) {
+  function hear(kind, x, y, z, force, pitch) {
     var a = ac();
     if (!a) return;
     wake();
@@ -694,12 +709,13 @@ const RUNTIME: &str = r##"
 
     var t = a.currentTime;
     var out = audioBus(a);
+    var p = pitch || 1;
 
     function voice(f0, f1, ms, type, level, delay) {
       var o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
       o.type = type;
-      o.frequency.setValueAtTime(f0, t + delay);
-      o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + delay + ms / 1000);
+      o.frequency.setValueAtTime(f0 * p, t + delay);
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, f1 * p), t + delay + ms / 1000);
       // An exponential envelope is what turns a click into a sound.
       g.gain.setValueAtTime(0.0001, t + delay);
       g.gain.exponentialRampToValueAtTime(level, t + delay + 0.008);

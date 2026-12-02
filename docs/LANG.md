@@ -401,15 +401,21 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 - **Events** are jumps, landings and coins. A landing is louder the harder the
   fall.
 
-Still absent, and not claimed: Doppler, and occlusion that accounts for the
-direction a wall faces (a wall has two sides; a segment test does not care).
+- **Doppler**, exaggerated on purpose. A landing shortens as you fall toward it
+  and a jump leans flat as you leave the floor. The real speed of sound is
+  ~89 000 px/s at this scale, where a 900 px/s fall shifts the pitch by one
+  percent — inaudible. The engine uses 2 400, and says so.
+
+Still absent, and not claimed: diffraction (a low sound bending around a crate),
+and occlusion that accounts for which side of a wall you are on — a segment test
+does not care.
 
 **Where the five targets stand:**
 
 | | physics | light | sound |
 |---|---|---|---|
-| `bevy` | multi-body PBD, OBB, torque: stacks, pushes, tips | PBR, cascaded shadows, MSAA | synthesised, spatial, occluded |
-| `html` | multi-body PBD, OBB, torque: stacks, pushes, tips | per-face normals, highlight, haze | synthesised, panned, occluded, reverb |
+| `bevy` | multi-body PBD, OBB, torque: stacks, pushes, tips | PBR, cascaded shadows, MSAA | synthesised, spatial, occluded, Doppler |
+| `html` | multi-body PBD, OBB, torque: stacks, pushes, tips | per-face normals, highlight, haze | synthesised, panned, occluded, reverb, Doppler |
 | `godot` | per-frame landing + walls, no stacking | PBR + `DirectionalLight3D` | none |
 | `love` | per-frame landing + walls, no stacking | projected faces, no depth test | none |
 | `json` | — | — | — |

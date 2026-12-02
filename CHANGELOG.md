@@ -113,6 +113,13 @@ All notable changes to this project. Format follows
   1 300 trig calls a frame for seven boxes; `kiwi bench` went 0.57 → 0.27
   ms/frame.
 
+- **Doppler, and a landing that is actually loud.** The landing volume was read
+  from a velocity the solver had already zeroed, so every landing was the same
+  quiet thud; the impact speed is now recorded at the contact. Pitch follows the
+  relative speed with a deliberately exaggerated speed of sound (2 400 px/s,
+  where air would be ~89 000 at this scale), so a hard landing arrives sharper
+  than a soft one.
+
 ### Added
 
 - **`kiwi editor --window`** — the editor in a real window, not a tab. It is not

@@ -38,6 +38,11 @@ pub const REFERENCE_DISTANCE: f32 = 260.0;
 /// has no metres, so this is the one place the two are reconciled.
 const PX_PER_METRE: f32 = 260.0;
 
+/// Doppler, deliberately exaggerated: the real speed of sound is 343 m/s, which
+/// at this scale is ~89 000 px/s, and a 900 px/s fall would shift the pitch by
+/// one percent. This is a game's speed of sound, not air's.
+pub const GAME_SOUND_SPEED: f32 = 2400.0;
+
 /// How loud a sound is at `distance`, by the inverse-square law.
 ///
 /// The `1 +` is not a fudge: a pure `1/d²` is infinite at zero and a coin you
@@ -138,7 +143,13 @@ pub fn spawn_ears(mut commands: Commands) {
     commands.spawn((SpatialListener::new(40.0), Transform::default()));
 }
 
-fn play(commands: &mut Commands, handle: &Option<Handle<AudioSource>>, at: Vec3, gain: f32) {
+fn play(
+    commands: &mut Commands,
+    handle: &Option<Handle<AudioSource>>,
+    at: Vec3,
+    gain: f32,
+    pitch: f32,
+) {
     let Some(handle) = handle.as_ref() else {
         return;
     };
@@ -150,6 +161,7 @@ fn play(commands: &mut Commands, handle: &Option<Handle<AudioSource>>, at: Vec3,
         PlaybackSettings {
             mode: PlaybackMode::Despawn,
             volume: Volume::Linear(gain),
+            speed: pitch,
             spatial: true,
             spatial_scale: Some(SpatialScale(Vec3::splat(1.0 / PX_PER_METRE))),
             ..default()
@@ -201,19 +213,30 @@ pub fn hear_events(
     // Landing: feet found something this frame. The harder the fall, the louder.
     if standing.0 && !was_standing {
         let impact = (was_vy.abs() / 900.0).clamp(0.25, 1.0);
-        play(&mut commands, &sound.land, at.translation, gain * impact);
+        // Falling toward the floor shortens the sound: the listener is closing
+        // on where it happened.
+        let pitch = 1.0 + was_vy.abs() / GAME_SOUND_SPEED;
+        play(
+            &mut commands,
+            &sound.land,
+            at.translation,
+            gain * impact,
+            pitch,
+        );
     }
 
     // Jumping: speed went sharply negative between frames. Rules may write the
     // speed directly, so this cannot be an event the rule layer sends.
     if velocity.0.y < -150.0 && was_vy >= -50.0 {
-        play(&mut commands, &sound.jump, at.translation, gain);
+        // Leaving the floor leans the other way.
+        let pitch = 1.0 - (velocity.0.y.abs() / GAME_SOUND_SPEED).min(0.12);
+        play(&mut commands, &sound.jump, at.translation, gain, pitch);
     }
 
     // A coin: the score moved. It is a world event, not a player one, so it
     // comes from wherever the player is — which is where the coin was.
     if score.0 > sound.last_score {
-        play(&mut commands, &sound.bite, at.translation, gain);
+        play(&mut commands, &sound.bite, at.translation, gain, 1.0);
         sound.last_score = score.0;
     }
 }
