@@ -11,3 +11,6 @@ games/*/src/main.rs
 
 # build output for the html/json targets
 games/*/dist/
+
+# Built app bundles (kiwi bundle)
+/dist

@@ -973,7 +973,7 @@ fn steer(keys: Res<Keys>, mut q: Query<&mut Player>) {
 
     #[test]
     fn a_query_loop_over_two_parts_picks_the_first() {
-        let src = "#![scene(name = \"X\")]\n\n#[rule(\"R\")]\nfn r(q: Query<&mut Speed>) {\n    for s in &mut q { s.value = 1.0; }\n}\n";
+        let src = "#![scene(name = \"X\")]\n#[part]\nstruct Speed { value: f32 }\n\n#[rule(\"R\")]\nfn r(q: Query<&mut Speed>) {\n    for s in &mut q { s.value = 1.0; }\n}\n";
         let (game, errs) = lower_src(src);
         assert!(errs.is_empty(), "{errs:#?}");
         let Op::ForEach { part, .. } = &game.rules[0].body[0] else {

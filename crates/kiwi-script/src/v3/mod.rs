@@ -65,6 +65,7 @@
 
 pub mod ir;
 pub mod lex;
+pub mod names;
 pub mod parse;
 pub mod program;
 pub mod syntax;

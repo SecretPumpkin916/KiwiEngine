@@ -99,6 +99,10 @@ fn main() {
         i += 1;
     }
     let rest = positional.get(1).cloned().or(rest);
+    let frames = positional
+        .get(2)
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(600);
 
     let root = match find_root() {
         Some(r) => r,
@@ -115,6 +119,7 @@ fn main() {
         "run" => run_game(&root, rest.as_deref()),
         "build" => build_game(&root, rest.as_deref(), target),
         "check" => check_game(&root, rest.as_deref()),
+        "bench" => bench_game(&root, rest.as_deref(), frames),
         "pack" => pack_game(&root, rest.as_deref(), out.as_deref()),
         "unpack" => unpack_cat(rest.as_deref(), dir.as_deref()),
         "export" => export_game(
@@ -127,6 +132,7 @@ fn main() {
         "list" => list_games(&root),
         "editor" => editor(&root, in_window),
         "structure" => structure(&root, rest.as_deref()),
+        "bundle" => bundle_app(&root),
         "doctor" => doctor(&root),
         "help" | "-h" | "--help" => help(),
         other => fail(&format!("unknown command `{other}`. try `kiwi help`")),
@@ -147,6 +153,7 @@ fn help() {
     kiwi new   <name> [--lang en|zh]   create a game under games/
     kiwi build [name] [--target T]     compile to bevy | html | json | godot | love
     kiwi check [name]                  compile, print diagnostics, write nothing
+    kiwi bench [name] [frames]         run the generated browser game headlessly
     kiwi pack  [name] [-o FILE]        the whole project as one .KiwiCat
     kiwi unpack FILE [-d DIR]          a .KiwiCat back into scripts
     kiwi export [name] --to T          project for another engine
@@ -155,6 +162,7 @@ fn help() {
     kiwi list                          list games
     kiwi editor                        serve the editor (VSCode-shaped, 18px radii)
     kiwi editor --window               the same page in a real window (desktop feature)
+    kiwi bundle                        build Kiwi.app (macOS, double-clickable)
     kiwi doctor                        check the environment
     kiwi help                          this message
 
@@ -488,6 +496,154 @@ fn build_game(root: &Path, name: Option<&str>, target: kiwi_script::Target) {
     }
     if !all_ok {
         std::process::exit(1);
+    }
+}
+
+/// `kiwi bundle` — a double-clickable Kiwi.app for the editor.
+///
+/// A bare debug binary is not software you can hand to anyone: Finder has no
+/// icon, no name, and no idea what to do with it. This writes a real Contents
+/// tree. The launcher `cd`s to the project first, because a .app started from
+/// Finder inherits `/` as its working directory and the editor finds projects
+/// by walking up from where it was started.
+fn bundle_app(root: &Path) {
+    if !cfg!(target_os = "macos") {
+        fail("`kiwi bundle` makes a macOS .app");
+    }
+
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let built = Command::new(&cargo)
+        .current_dir(root)
+        .args(["build", "-p", "kiwi-cli", "--features", "desktop"])
+        .status();
+    if !built.is_ok_and(|s| s.success()) {
+        fail("the desktop build failed");
+    }
+
+    let root = fs::canonicalize(root).unwrap_or_else(|_| fail("cannot resolve the project root"));
+    let binary = fs::canonicalize(root.join("target/debug/kiwi"))
+        .unwrap_or_else(|_| fail("the desktop binary is missing"));
+    let app = root.join("dist/Kiwi.app");
+    if app.exists() {
+        let _ = fs::remove_dir_all(&app);
+    }
+    let macos = app.join("Contents/MacOS");
+    let resources = app.join("Contents/Resources");
+    for d in [&macos, &resources] {
+        if fs::create_dir_all(d).is_err() {
+            fail("cannot create the app bundle");
+        }
+    }
+
+    let launcher = macos.join("kiwi");
+    let script = format!(
+        "#!/bin/sh\ncd \"{}\" || exit 1\nexec \"{}\" editor --window \"$@\"\n",
+        root.display(),
+        binary.display()
+    );
+    if fs::write(&launcher, script).is_err() {
+        fail("cannot write the launcher");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755));
+    }
+
+    let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Kiwi</string>
+  <key>CFBundleDisplayName</key><string>Kiwi editor</string>
+  <key>CFBundleExecutable</key><string>kiwi</string>
+  <key>CFBundleIdentifier</key><string>dev.kiwi.editor</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleIconFile</key><string>Kiwi</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+</dict>
+</plist>
+"#;
+    if fs::write(app.join("Contents/Info.plist"), plist).is_err() {
+        fail("cannot write Info.plist");
+    }
+
+    // The icon is drawn from code, so it can be regenerated rather than
+    // trusted as a binary blob. If the tools are absent the app still works —
+    // it just wears the default Finder icon.
+    let iconset = app.join("Contents/Resources/Kiwi.iconset");
+    let made = Command::new("python3")
+        .arg(root.join("tools/make-icon.py"))
+        .arg(&iconset)
+        .status()
+        .is_ok_and(|s| s.success());
+    let iced = made
+        && Command::new("iconutil")
+            .args(["-c", "icns"])
+            .arg(&iconset)
+            .args([
+                "-o",
+                resources.join("Kiwi.icns").to_str().unwrap_or("Kiwi.icns"),
+            ])
+            .status()
+            .is_ok_and(|s| s.success());
+    if iced {
+        let _ = fs::remove_dir_all(&iconset);
+    } else {
+        let _ = fs::remove_file(app.join("Contents/Info.plist"));
+        // Rewrite without the icon key: pointing at a missing icon makes the
+        // Finder cache unhappy even though the app launches.
+        let _ = fs::write(
+            app.join("Contents/Info.plist"),
+            plist.replace("  <key>CFBundleIconFile</key><string>Kiwi</string>\n", ""),
+        );
+        println!("  note: no icon — python3 or iconutil is unavailable");
+    }
+
+    println!("+ {}", app.display());
+    println!("  double-click to open the editor; the .app is tied to this project path");
+}
+
+/// `kiwi bench [game] [frames]` — the game's own browser runtime, run against
+/// a stub canvas, so a backend change that doubles the per-frame cost is seen
+/// before it ships. No browser, no GPU, no timing noise from a compositor.
+fn bench_game(root: &Path, name: Option<&str>, frames: usize) {
+    let game = match name {
+        Some(n) => n.to_string(),
+        None => games(root)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| fail("no games yet. try `kiwi new hello`")),
+    };
+    let (build, _) = compile_game(root, &game, kiwi_script::Target::Html);
+    if !build.ok() {
+        report(&game, &build);
+        fail(&format!("{game} does not compile"));
+    }
+
+    let dir = root.join("games").join(&game).join("dist");
+    if fs::create_dir_all(&dir).is_err() {
+        fail("cannot create the dist directory");
+    }
+    let page = dir.join("game.html");
+    if fs::write(&page, &build.code).is_err() {
+        fail("cannot write game.html");
+    }
+    let script = root.join("tools").join("bench-html.mjs");
+    if !script.is_file() {
+        fail("tools/bench-html.mjs is missing");
+    }
+    match Command::new("node")
+        .arg(script)
+        .arg(page)
+        .arg(frames.to_string())
+        .status()
+    {
+        Ok(s) if s.success() => {}
+        Ok(_) => fail("the benchmark failed"),
+        Err(e) => fail(&format!("`kiwi bench` needs node: {e}")),
     }
 }
 

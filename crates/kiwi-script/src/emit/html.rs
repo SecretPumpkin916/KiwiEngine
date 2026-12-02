@@ -432,10 +432,14 @@ const RUNTIME: &str = r##"
     ctx.fillStyle = G.background || '#f2f5fb';
     ctx.fillRect(0, 0, W, H);
 
-    // Far to near, so a nearer box covers a farther one.
-    var order = ents.slice().sort(function (a, b) {
-      return (a.z - (a.d || 0) / 2) - (b.z - (b.d || 0) / 2);
-    });
+    // Far to near, so a nearer box covers a farther one. A flat scene has no
+    // depth to sort: copying and sorting the list there is a per-frame tax on
+    // every game that never asked for 3D.
+    var order = G.is3d
+      ? ents.slice().sort(function (a, b) {
+          return (a.z - (a.d || 0) / 2) - (b.z - (b.d || 0) / 2);
+        })
+      : ents;
 
     for (var i = 0; i < order.length; i++) {
       var e = order[i];

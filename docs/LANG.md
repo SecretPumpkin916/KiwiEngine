@@ -8,7 +8,7 @@
 Status: **all five backends read v3** (`crates/kiwi-script`, 80 tests). The language
 is parsed, lowered to runtime operations, and emitted as Bevy Rust, one playable
 HTML file, a Godot 4 project, a LÖVE project, or JSON.
-Backends still consume the v1 tree; §9 lists what is left.
+All five backends consume the v3 tree; §9 lists what is left.
 
 ---
 
@@ -179,7 +179,8 @@ Two rules keep it from becoming a place typos hide:
   `Player { speeed: 1.0 }` would, with the same "did you mean `speed`?".
 - **It is only checking what it can see.** If the struct is not in this file, the
   spawn is accepted without complaint — a wrong guess is worse than a missed
-  warning. Cross-file checking arrives with name resolution (§9).
+  warning. Cross-file checking now happens in the name-resolution pass (§9):
+  a part declared in another file is still a known part.
 
 `at (x, y)` is the `pos` field and nothing else. A struct without `pos` cannot be
 spawned `at` anything, and that is reported rather than silently ignored. No
@@ -408,7 +409,11 @@ Guaranteed today, each with a test:
 - `graph "X" for Part` is checked against the parts that exist, with a suggestion;
 - `self` in a graph without `for` is an error, not a rule that quietly does nothing;
 - a graph a timeline plays produces one rule, never two;
-- a span past the end of its axis warns with both numbers in it.
+- a span past the end of its axis warns with both numbers in it;
+- `Query<&mut Playr>` is an error naming the typo (and suggesting `Player`);
+- `p.speeed = 1.0` is an error with `did you mean speed?` — a typo in a rule no
+  longer becomes a silent zero at run time;
+- `keys.heald(…)` and `nera(…)` are errors with did-you-mean, not dead calls.
 
 ### 9.1 What a rule body may contain
 
@@ -434,8 +439,10 @@ compiler says so at the point where you cross the line.
 
 Not done yet:
 
-1. **Name resolution.** `Query<&mut Speed>` needs `Speed` to exist, `p.sped` needs
-   `speed`. Today a typo in a rule body becomes a silent zero at run time; that is
-   the next diagnostic to write, and the most valuable one.
-2. **`impl` blocks.** Cheap once name resolution exists.
-3. **3D.** The tree has no notion of a camera or a mesh yet; `docs/PLAN.md` §5.
+1. **`impl` blocks.** The parser keeps methods on a type; lowering does not.
+2. **Type-checking expressions that are not things.** A `Vec3` in a rule is
+   passed through to the target; only parts, fields, calls and key methods are
+   resolved here.
+3. **3D rules on z.** Depth changes where a thing is seen, not what a rule
+   does: `near` still measures x and y. Godot and LÖVE draw the front face of a
+   cube and warn about it.

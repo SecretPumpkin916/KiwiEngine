@@ -6,6 +6,23 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **Names are resolved across files.** A typo in a rule used to lower to a field
+  nobody had, which the interpreter read as `0.0`: the game ran, just wrong.
+  `Query<&mut Playr>`, `p.speeed`, `keys.heald(...)` and `nera(...)` are now errors
+  with did-you-mean, from a pass that sees every file before it judges any of
+  them. Engine fields (`x`, `y`, `vx`, `vy`, `speed`, `fall`, `on_ground`) are
+  known even though no script declares them, because scripts set `vy` and nobody
+  writes a struct for it.
+- **`kiwi bench [game] [frames]`** runs the generated browser game against a stub
+  canvas and reports ms/frame — no browser, no GPU, no compositor noise. The
+  2D path no longer copies and sorts the entity list every frame when there is
+  no depth to sort (`0.011 → 0.010 ms/frame`, measured over 600 frames here).
+- **`kiwi bundle` builds a real `Kiwi.app`**: `Contents/MacOS`, `Info.plist`, and
+  a `.icns` drawn from `tools/make-icon.py` rather than committed as a blob. The
+  launcher `cd`s to the project, because a .app double-clicked in Finder inherits
+  `/` as its working directory and the editor would otherwise find no project.
+  Verified with `open dist/Kiwi.app`, not just by listing files.
+
 ### Added
 
 - **`kiwi editor --window`** — the editor in a real window, not a tab. It is not

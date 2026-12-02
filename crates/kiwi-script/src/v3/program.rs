@@ -387,6 +387,12 @@ pub fn build(files: &[(String, String)]) -> (Program, Vec<Diagnostic>) {
         }
     }
 
+    // Now that every file has been joined, names can be checked across files:
+    // a typo in a rule is an error here, not a zero at run time.
+    // These are project-level errors: the part may be declared in a different
+    // file from the rule. Stamp no file name rather than a confident wrong one.
+    diags.extend(crate::v3::names::check(&program));
+
     (program, diags)
 }
 
@@ -602,7 +608,7 @@ mod tests {
             "level.kiwi".to_string(),
             "#![scene(name = \"Level 1\", window = (960, 540), background = \"#F2F5FB\")]\n\
              #[part]\nstruct Player { pos: Vec2 }\n\
-             #[rule(\"Steer\")]\nfn steer(keys: Res<Keys>) { go(1.0); }\n"
+             #[rule(\"Steer\")]\nfn steer(keys: Res<Keys>) { say(\"hi\"); }\n"
                 .to_string(),
         )];
         let (p, errs) = build(&files);
@@ -618,7 +624,7 @@ mod tests {
     fn a_graph_becomes_one_rule_with_the_gate_as_its_condition() {
         let files = vec![(
             "jump.kiwiwarp".to_string(),
-            "graph \"Jumping\" {\n    node gate when press(Space) @ (10.0, 10.0);\n    \
+            "graph \"Jumping\" {\n    node gate when keys.pressed(Space) @ (10.0, 10.0);\n    \
              node lift do Player.jump(520.0) @ (300.0, 10.0);\n    link gate -> lift;\n}\n"
                 .to_string(),
         )];
@@ -628,7 +634,7 @@ mod tests {
         let r = &p.rules[0];
         assert_eq!(r.name, "Jumping");
         assert_eq!(r.source, RuleSource::Graph);
-        assert_eq!(r.gate.as_ref().unwrap().render(), "press(Space)");
+        assert_eq!(r.gate.as_ref().unwrap().render(), "keys.pressed(Space)");
         assert_eq!(r.body.stmts.len(), 1);
         assert!(r.body.stmts[0].span().len >= 1);
     }
@@ -638,7 +644,7 @@ mod tests {
         let files = vec![
             (
                 "jump.kiwiwarp".to_string(),
-                "graph \"Jumping\" {\n    node gate when press(Space);\n    \
+                "graph \"Jumping\" {\n    node gate when keys.pressed(Space);\n    \
                  node lift do Player.jump(520.0);\n    link gate -> lift;\n}\n"
                     .to_string(),
             ),
@@ -663,7 +669,7 @@ mod tests {
         let files = vec![(
             "jump.kiwiwarp".to_string(),
             "#[part]\nstruct Player { vy: f32 }\n\
-             graph \"Hop\" for Player {\n    node gate when press(Space);\n    \
+             graph \"Hop\" for Player {\n    node gate when keys.pressed(Space);\n    \
              node lift do { self.vy = -600.0; };\n    link gate -> lift;\n}\n"
                 .to_string(),
         )];
@@ -671,7 +677,7 @@ mod tests {
         assert!(errs.is_empty(), "{errs:#?}");
         let r = &p.rules[0];
         assert_eq!(r.subject.as_deref(), Some("Player"));
-        assert_eq!(r.gate.as_ref().unwrap().render(), "press(Space)");
+        assert_eq!(r.gate.as_ref().unwrap().render(), "keys.pressed(Space)");
         assert_eq!(
             r.body.stmts.len(),
             1,
@@ -685,7 +691,7 @@ mod tests {
         let files = vec![(
             "jump.kiwiwarp".to_string(),
             "#[part]\nstruct Player { vy: f32 }\n\
-             graph \"Hop\" for Playr {\n    node gate when press(Space);\n    \
+             graph \"Hop\" for Playr {\n    node gate when keys.pressed(Space);\n    \
              node lift do { self.vy = -600.0; };\n    link gate -> lift;\n}\n"
                 .to_string(),
         )];
@@ -699,7 +705,7 @@ mod tests {
     fn self_without_a_subject_is_refused_rather_than_silently_nothing() {
         let files = vec![(
             "jump.kiwiwarp".to_string(),
-            "graph \"Hop\" {\n    node gate when press(Space);\n    \
+            "graph \"Hop\" {\n    node gate when keys.pressed(Space);\n    \
              node lift do { self.vy = -600.0; };\n    link gate -> lift;\n}\n"
                 .to_string(),
         )];
@@ -717,7 +723,7 @@ mod tests {
         let files = vec![
             (
                 "jump.kiwiwarp".to_string(),
-                "graph \"Jumping\" {\n    node gate when press(Space);\n    \
+                "graph \"Jumping\" {\n    node gate when keys.pressed(Space);\n    \
                  node lift do Player.jump(520.0);\n    link gate -> lift;\n}\n"
                     .to_string(),
             ),
@@ -783,5 +789,90 @@ mod tests {
         let (p, errs) = build(&files);
         assert!(errs.is_empty(), "{errs:#?}");
         assert_eq!(p.player_part(), Some("Hero"));
+    }
+
+    #[test]
+    fn a_typo_in_a_rule_is_an_error_not_a_zero() {
+        let files = vec![(
+            "level.kiwi".to_string(),
+            r#"
+            #![scene(name = "X")]
+            #[part]
+            struct Player { pos: Vec2, speed: f32 }
+            #[rule("Steer")]
+            fn steer(q: Query<&mut Player>) {
+                for p in &mut q { p.speeed = 1.0; }
+            }
+            "#
+            .to_string(),
+        )];
+        let (_, errs) = build(&files);
+        let e = errs
+            .iter()
+            .find(|d| d.message.contains("no field called `speeed`"))
+            .unwrap_or_else(|| panic!("the typo became a zero: {errs:#?}"));
+        assert!(
+            e.hint.as_deref().is_some_and(|h| h.contains("speed")),
+            "no did-you-mean: {e:#?}"
+        );
+        assert_eq!(e.line, 7);
+    }
+
+    #[test]
+    fn names_resolve_across_files() {
+        let files = vec![
+            (
+                "scene.kiwi".to_string(),
+                "#![scene(name = \"X\")]\n#[part]\nstruct Player { pos: Vec2, speed: f32 }\n"
+                    .to_string(),
+            ),
+            (
+                "rules.kiwi".to_string(),
+                "#[rule(\"Steer\")]\nfn steer(q: Query<&mut Player>) {\n\
+                 for p in &mut q { p.speed = 1.0; }\n}\n"
+                    .to_string(),
+            ),
+        ];
+        let (_, errs) = build(&files);
+        assert!(
+            errs.is_empty(),
+            "the part in scene.kiwi was not seen: {errs:#?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_part_function_and_method_are_named() {
+        let files = vec![(
+            "level.kiwi".to_string(),
+            r#"
+            #![scene(name = "X")]
+            #[part]
+            struct Player { pos: Vec2, speed: f32 }
+            #[rule("R")]
+            fn r(keys: Res<Keys>, q: Query<&mut Playr>) {
+                for p in &mut q { p.speed = 1.0; }
+                keys.heald(Left);
+                nera(1.0);
+            }
+            "#
+            .to_string(),
+        )];
+        let (_, errs) = build(&files);
+        for want in [
+            "no part called `Playr`",
+            "no method called `heald`",
+            "no function called `nera`",
+        ] {
+            assert!(
+                errs.iter().any(|d| d.message.contains(want)),
+                "missed {want}: {errs:#?}"
+            );
+        }
+        assert!(errs
+            .iter()
+            .any(|d| d.hint.as_deref().is_some_and(|h| h.contains("Player"))));
+        assert!(errs
+            .iter()
+            .any(|d| d.hint.as_deref().is_some_and(|h| h.contains("near"))));
     }
 }

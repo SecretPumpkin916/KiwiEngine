@@ -18,7 +18,9 @@ Kiwi is three things that fit together:
    passed straight through. Everything you know about Rust is true here, so there
    is nothing new to learn and no keyword table to maintain.
 2. **A compiler.** The same tree goes to Bevy Rust, one playable HTML file, a
-   Godot 4 project, a LÖVE project, or JSON for your own tools.
+   Godot 4 project, a LÖVE project, or JSON for your own tools. It resolves names
+   across files, so `p.speeed` is an error with `did you mean speed?`, not a
+   silent zero at run time.
 3. **A project format.** `.KiwiCat` holds a whole game — scripts, assets, name —
    in one file. And `kiwi export --os …` turns it into an executable.
 
