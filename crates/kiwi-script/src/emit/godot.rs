@@ -862,6 +862,25 @@ func _hear_landings() -> void:
 const WALL_THICKNESS := 48.0
 const BEND := 220.0
 
+# A box has no material, but a wall and a crate are not the same obstacle.
+# `opacity` is how much of the path it blocks (wood = 1); `absorption` is how much
+# of the top it takes, and it is a *different* number: glass blocks some sound and
+# almost none of the treble, which is why you can hear through a window.
+func _flag(e, name: String) -> bool:
+	var v = e.get(name, false)
+	if typeof(v) == TYPE_BOOL:
+		return v
+	return typeof(v) == TYPE_FLOAT and v > 0.5
+
+func _material(e) -> Array:
+	if _flag(e, "metal"):
+		return [2.2, 1.2]
+	if _flag(e, "stone"):
+		return [1.6, 1.05]
+	if _flag(e, "glass"):
+		return [0.35, 0.3]
+	return [1.0, 1.0]
+
 # How far the nearest wall is from a point, in px. Measured in x and z only, and
 # only against boxes at that height: the floor is not a wall, or every side-on
 # level would be a closet. 600 px is a field, not a mathematical accident.
@@ -897,6 +916,7 @@ func _acoustics(from: Vector3, to: Vector3) -> Vector2:
 	if length < 0.001:
 		return Vector2(1.0, 0.0)
 	var solid := 0.0
+	var thick := 0.0
 	var detour := 1e20
 	for e in ents:
 		if not e["alive"] or not _solid(e) or not (e.get("w", 0.0) > 0.0):
@@ -907,7 +927,10 @@ func _acoustics(from: Vector3, to: Vector3) -> Vector2:
 		if span.size() == 0:
 			continue
 		var inside: float = (span[1] - span[0]) * length
-		solid = 1.0 - (1.0 - solid) * (1.0 - inside / (inside + WALL_THICKNESS))
+		var share: float = inside / (inside + WALL_THICKNESS)
+		var mat := _material(e)
+		solid = 1.0 - (1.0 - solid) * (1.0 - min(0.98, share * mat[0]))
+		thick = 1.0 - (1.0 - thick) * (1.0 - min(0.98, share * mat[1]))
 		for k in range(8):
 			var corner := c + Vector3(
 				h.x if (k & 1) else -h.x,
@@ -919,7 +942,7 @@ func _acoustics(from: Vector3, to: Vector3) -> Vector2:
 	var bend: float = 1.0 / (1.0 + pow(max(detour, 0.0) / BEND, 2.0))
 	return Vector2(
 		clamp((1.0 - solid) + solid * bend, 0.0, 1.0),
-		clamp(solid * (1.0 - 0.55 * bend), 0.0, 1.0))
+		clamp(thick * (1.0 - 0.55 * bend), 0.0, 1.0))
 
 # The span of the segment a→b inside the box (centre c, half-size h): slab
 # method, the same test the solver's AABB uses. Empty means it missed.

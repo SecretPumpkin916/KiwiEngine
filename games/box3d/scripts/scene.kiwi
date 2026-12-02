@@ -24,11 +24,14 @@ struct Floor {
     ground: bool,
 }
 
+// A ledge of stone: the same box as a crate, and a different obstacle to a
+// sound. `stone:` is a plain field, like `mass:` — no new syntax.
 #[part]
 struct Ledge {
     pos: Vec2,
     body: Cube,
     ground: bool,
+    stone: bool,
 }
 
 // A crate is heavy enough to be pushed and light enough to be shoved aside.
@@ -61,6 +64,7 @@ spawn Floor at (0.0, 470.0, -180.0) {
 spawn Ledge at (520.0, 400.0, 100.0) {
     body: Cube { w: 130.0, h: 24.0, d: 110.0, color: "#4C8DFF" },
     ground: true,
+    stone: true,
 };
 
 spawn Player at (120.0, 120.0, 80.0) {

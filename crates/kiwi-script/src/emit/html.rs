@@ -709,6 +709,26 @@ const RUNTIME: &str = r##"
   var WALL_THICKNESS = 48;   // px: the thickness that counts as "half solid"
   var BEND = 220;            // px: the detour at which "round" stops being cheap
 
+  // A box has no material, but a wall and a crate are not the same obstacle.
+  // `opacity` is how much of the path it blocks (wood = 1); `absorption` is how
+  // much of the top it takes, and it is a *different* number: glass blocks some
+  // sound and almost none of the treble, which is why you can hear through a
+  // window and not through a door.
+  var MATERIALS = {
+    wood:  { opacity: 1.0,  absorption: 1.0 },
+    stone: { opacity: 1.6,  absorption: 1.05 },
+    glass: { opacity: 0.35, absorption: 0.3 },
+    metal: { opacity: 2.2,  absorption: 1.2 }
+  };
+
+  function materialOf(e) {
+    var f = e.fields || {};
+    if (f.metal) return MATERIALS.metal;
+    if (f.stone) return MATERIALS.stone;
+    if (f.glass) return MATERIALS.glass;
+    return MATERIALS.wood;
+  }
+
   function dist3(a, b) {
     var dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
     return Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -774,7 +794,7 @@ const RUNTIME: &str = r##"
     var L = dist3(a, b);
     if (L < 1e-3) return { through: 1, dull: 0 };
 
-    var solid = 0, detour = Infinity;
+    var solid = 0, thick = 0, detour = Infinity;
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
       if (!e.alive || !e.still || !(e.w > 0)) continue;
@@ -783,10 +803,16 @@ const RUNTIME: &str = r##"
       var span = crossing(a, b, c, h);
       if (!span) continue;
 
-      // How much of this path was wood rather than air. A wall you cross for
-      // 20 px is not the same obstacle as one you go straight through.
+      // How much of this path was that material rather than air. A wall you
+      // cross for 20 px is not the same obstacle as one you go straight through,
+      // and stone is not wood.
       var inside = (span[1] - span[0]) * L;
-      solid = 1 - (1 - solid) * (1 - inside / (inside + WALL_THICKNESS));
+      var share = inside / (inside + WALL_THICKNESS);
+      var mat = materialOf(e);
+      var blocked = Math.min(0.98, share * mat.opacity);
+      var absorbed = Math.min(0.98, share * mat.absorption);
+      solid = 1 - (1 - solid) * (1 - blocked);
+      thick = 1 - (1 - thick) * (1 - absorbed);
 
       // And the shortest way round it: the nearest corner. That detour is what
       // diffraction gives back — a crate has one of 5 px and is transparent, a
@@ -806,7 +832,7 @@ const RUNTIME: &str = r##"
     var bend = 1 / (1 + Math.pow(Math.max(0, detour) / BEND, 2));
     return {
       through: Math.min(1, (1 - solid) + solid * bend),
-      dull: Math.min(1, Math.max(0, solid * (1 - 0.55 * bend)))
+      dull: Math.min(1, Math.max(0, thick * (1 - 0.55 * bend)))
     };
   }
 

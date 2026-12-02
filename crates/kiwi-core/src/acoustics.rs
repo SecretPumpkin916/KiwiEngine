@@ -77,12 +77,96 @@ impl Muffled {
     };
 }
 
+/// What a wall is made of.
+///
+/// A box has no material — it is a box. But a wall and a crate are not the same
+/// obstacle to a sound, and pretending they are is the difference between a
+/// level that reads as a place and a level that reads as geometry. Four is
+/// enough: wood (the default, because a crate is wood), stone, glass, metal.
+///
+/// `opacity` is how much of the path this material blocks, relative to wood:
+/// stone is denser and blocks more, glass is thin and blocks less. `absorption`
+/// is how much of the *top* it takes: glass takes hardly any, which is why you
+/// can hear through a window but not through a door.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Material {
+    #[default]
+    Wood,
+    Stone,
+    Glass,
+    Metal,
+}
+
+impl Material {
+    pub fn opacity(self) -> f32 {
+        match self {
+            Material::Wood => 1.0,
+            Material::Stone => 1.6,
+            Material::Glass => 0.35,
+            Material::Metal => 2.2,
+        }
+    }
+
+    pub fn absorption(self) -> f32 {
+        match self {
+            Material::Wood => 1.0,
+            Material::Stone => 1.05,
+            Material::Glass => 0.3,
+            Material::Metal => 1.2,
+        }
+    }
+
+    /// What a script said, in the order that wins when it says two things.
+    /// `stone: true` and `glass: true` on one box is a mistake, and metal beats
+    /// stone beats glass beats wood is as defensible as any rule for a mistake.
+    pub fn of(stone: bool, glass: bool, metal: bool) -> Material {
+        if metal {
+            Material::Metal
+        } else if stone {
+            Material::Stone
+        } else if glass {
+            Material::Glass
+        } else {
+            Material::Wood
+        }
+    }
+}
+
+/// A box, and what it is made of. The geometry is an `Aabb` because that is what
+/// the solver uses; the material is here because only sound cares.
+#[derive(Clone, Copy, Debug)]
+pub struct Wall {
+    pub at: Aabb,
+    pub material: Material,
+}
+
+impl Wall {
+    pub fn new(at: Aabb, material: Material) -> Self {
+        Self { at, material }
+    }
+
+    /// A wall of the default material, which is what a level without any
+    /// `stone:` in it is made of.
+    pub fn plain(at: Aabb) -> Self {
+        Self {
+            at,
+            material: Material::Wood,
+        }
+    }
+}
+
+impl From<Aabb> for Wall {
+    fn from(at: Aabb) -> Self {
+        Wall::plain(at)
+    }
+}
+
 /// Everything a listener hears between `from` and `to`.
 ///
 /// One pass over the walls: the solid angle each one covers on the direct path
 /// accumulates (1 - Π(1 - sᵢ), so two half-walls are three-quarters, not one
 /// and a bit), and the smallest detour decides how much diffraction gives back.
-pub fn between(from: [f32; 3], to: [f32; 3], walls: &[Aabb]) -> Muffled {
+pub fn between(from: [f32; 3], to: [f32; 3], walls: &[Wall]) -> Muffled {
     let length = dist(from, to);
     if length < 1e-3 {
         return Muffled::CLEAR;
@@ -90,11 +174,14 @@ pub fn between(from: [f32; 3], to: [f32; 3], walls: &[Aabb]) -> Muffled {
 
     // How much of the straight path is inside solid material, as a probability.
     let mut solid = 0.0f32;
+    // And how much of the top it takes, which is not the same number: glass is
+    // opaque enough to see and transparent enough to hear through.
+    let mut thick = 0.0f32;
     // The cheapest way round anything in the way.
     let mut detour = f32::INFINITY;
 
     for wall in walls {
-        let Some((t0, t1)) = wall.crossing(from, to) else {
+        let Some((t0, t1)) = wall.at.crossing(from, to) else {
             continue;
         };
         let inside = (t1 - t0) * length;
@@ -102,9 +189,12 @@ pub fn between(from: [f32; 3], to: [f32; 3], walls: &[Aabb]) -> Muffled {
         // thickness you effectively walked through. Thin walls land near 0,
         // thick ones near 1, and it never reaches either.
         let share = inside / (inside + THICKNESS);
-        solid = 1.0 - (1.0 - solid) * (1.0 - share);
+        let blocked = (share * wall.material.opacity()).min(0.98);
+        solid = 1.0 - (1.0 - solid) * (1.0 - blocked);
+        let absorbed = (share * wall.material.absorption()).min(0.98);
+        thick = 1.0 - (1.0 - thick) * (1.0 - absorbed);
 
-        for corner in wall.corners() {
+        for corner in wall.at.corners() {
             let around = dist(from, corner) + dist(corner, to) - length;
             detour = detour.min(around.max(0.0));
         }
@@ -123,9 +213,9 @@ pub fn between(from: [f32; 3], to: [f32; 3], walls: &[Aabb]) -> Muffled {
     // rest. A wall with no way round (detour → ∞) passes `1 - solid`.
     let through = (1.0 - solid) + solid * bend;
 
-    // Highs go first. A sound that can bend round the obstacle keeps more of
-    // its top than one coming through the middle of a wall.
-    let dull = (solid * (1.0 - 0.55 * bend)).clamp(0.0, 1.0);
+    // Highs go first. A sound that can bend round the obstacle keeps more of its
+    // top than one coming through the middle of a wall.
+    let dull = (thick * (1.0 - 0.55 * bend)).clamp(0.0, 1.0);
 
     Muffled {
         through: through.clamp(0.0, 1.0),
@@ -182,9 +272,10 @@ impl Room {
 ///   the ear is the ground under you or a ledge above you, not the side of the
 ///   room. An empty level is `OPEN`, which is a field and not a mathematical
 ///   accident.
-pub fn enclosure(ear: [f32; 3], walls: &[Aabb]) -> f32 {
+pub fn enclosure(ear: [f32; 3], walls: &[Wall]) -> f32 {
     let mut nearest = OPEN;
     for wall in walls {
+        let wall = &wall.at;
         let (floor, ceiling) = (wall.c[1] - wall.h[1], wall.c[1] + wall.h[1]);
         if ear[1] < floor || ear[1] > ceiling {
             continue;
@@ -231,8 +322,20 @@ mod tests {
     use super::*;
     use bevy::math::Vec3;
 
-    fn wall(c: (f32, f32, f32), h: (f32, f32, f32)) -> Aabb {
-        Aabb::new(Vec3::new(c.0, c.1, c.2), Vec3::new(h.0, h.1, h.2))
+    /// A wall of the default material: the tests about geometry should not also
+    /// be tests about wood.
+    fn wall(c: (f32, f32, f32), h: (f32, f32, f32)) -> Wall {
+        Wall::plain(Aabb::new(
+            Vec3::new(c.0, c.1, c.2),
+            Vec3::new(h.0, h.1, h.2),
+        ))
+    }
+
+    fn made_of(c: (f32, f32, f32), h: (f32, f32, f32), material: Material) -> Wall {
+        Wall::new(
+            Aabb::new(Vec3::new(c.0, c.1, c.2), Vec3::new(h.0, h.1, h.2)),
+            material,
+        )
     }
 
     /// A listener at the origin and a sound 400 px to the right.
@@ -327,6 +430,57 @@ mod tests {
             assert!((0.0..=1.0).contains(&m.through));
             assert!((0.0..=1.0).contains(&m.dull));
         }
+    }
+
+    #[test]
+    fn stone_is_not_a_crate_and_glass_is_not_a_door() {
+        let c = (200.0, 0.0, 0.0);
+        let h = (20.0, 300.0, 300.0);
+        let wood = between(EAR, SRC, &[made_of(c, h, Material::Wood)]);
+        let stone = between(EAR, SRC, &[made_of(c, h, Material::Stone)]);
+        let glass = between(EAR, SRC, &[made_of(c, h, Material::Glass)]);
+        let metal = between(EAR, SRC, &[made_of(c, h, Material::Metal)]);
+
+        // Order, and the two extremes are what they should be: stone is worse
+        // than wood, glass is much better, metal is worse than both.
+        assert!(
+            stone.through < wood.through,
+            "stone {stone:?} vs wood {wood:?}"
+        );
+        assert!(
+            glass.through > wood.through,
+            "glass {glass:?} vs wood {wood:?}"
+        );
+        assert!(
+            metal.through < stone.through,
+            "metal {metal:?} vs stone {stone:?}"
+        );
+
+        // Glass blocks some sound and almost none of the top: that is the whole
+        // difference between a window and a door, and it is why `dull` is not
+        // derived from `through`.
+        assert!(
+            glass.dull < wood.dull * 0.6,
+            "glass dulled too much: {glass:?}"
+        );
+        assert!(
+            glass.through < 1.0,
+            "glass was not a wall at all: {glass:?}"
+        );
+        // Stone takes slightly more of the top than wood, metal more still.
+        assert!(stone.dull > wood.dull);
+        assert!(metal.dull > stone.dull);
+    }
+
+    #[test]
+    fn a_material_is_chosen_by_what_the_script_said() {
+        assert_eq!(Material::of(false, false, false), Material::Wood);
+        assert_eq!(Material::of(true, false, false), Material::Stone);
+        assert_eq!(Material::of(false, true, false), Material::Glass);
+        assert_eq!(Material::of(false, false, true), Material::Metal);
+        // Two claims on one box is a mistake; metal wins, then stone, then glass.
+        assert_eq!(Material::of(true, true, true), Material::Metal);
+        assert_eq!(Material::of(true, true, false), Material::Stone);
     }
 
     #[test]

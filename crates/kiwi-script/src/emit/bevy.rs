@@ -106,6 +106,14 @@ pub fn generate(game: &Game) -> String {
                 }
                 // Anything else is a value the rules read by name. It becomes a
                 // number on the thing, because the interpreter deals in numbers.
+                // A boolean becomes 1.0, not nothing: a `stone: true` that the
+                // native build drops is a wall made of a different material
+                // there than in every other target, which is the kind of
+                // difference that is only found by listening twice.
+                (name, Val::Bool(true)) => {
+                    let _ = write!(s, ".field(\"{}\", 1.0)", escape(name));
+                }
+                (_, Val::Bool(false)) => {}
                 (name, v) => {
                     if let Some(n) = v.num() {
                         let _ = write!(s, ".field(\"{}\", {n:.1})", escape(name));

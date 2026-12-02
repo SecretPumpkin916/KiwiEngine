@@ -14,6 +14,16 @@ All notable changes to this project. Format follows
   Only vertical contacts count: sliding along a wall is a contact, not a landing,
   and gravity alone (3.75 px/s per sub-step) stays under the 120 px/s threshold,
   so a settled level does not hum.
+- **Walls have a material.** A box has no material, but a wall and a crate are not
+  the same obstacle to a sound, so `stone: true`, `glass: true` and `metal: true`
+  are now read where acoustics are computed — plain fields, the same way `mass:`
+  and `spins:` work, so the language did not grow a word. Wood is the default and
+  is 1.0×. Stone blocks 1.6×, glass 0.35×, metal 2.2×, and the *treble* is a
+  separate number: glass takes 0.3× of the top, which is why a window passes a
+  voice and a door does not. The example level's ledge is now stone.
+- **The Bevy target stopped dropping boolean fields.** `stone: true` lowered to
+  nothing there, so the native build heard a stone ledge as wood while every
+  other target heard stone. Found by adding the field to `games/box3d`.
 - **The room is measured, not assumed.** There are three of them now — a closet,
   a room, the open — baked per sound in all four targets, and which one plays is
   decided when the sound happens. `acoustics::enclosure` is the distance to the

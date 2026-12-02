@@ -262,6 +262,29 @@ if (!blockedVoice) {
   }
 }
 
+// 6b. And a wall of stone is not a wall of wood: same box, different material,
+//     more of the sound stopped.
+wall.x = W / 2 + 150;
+wall.y = H / 2 - 40 - 150;
+wall.w = 40;
+wall.h = 300;
+wall.d = 300;
+wall.fields = {};
+const wood = hear(sx, sy, 0);
+wall.fields = { stone: true };
+const stone = hear(sx, sy, 0);
+wall.fields = { glass: true };
+const glass = hear(sx, sy, 0);
+if (!(stone.through < wood.through)) {
+  fails.push(`stone passed more than wood: ${stone.through} vs ${wood.through}`);
+}
+if (!(glass.through > wood.through)) {
+  fails.push(`glass passed less than wood: ${glass.through} vs ${wood.through}`);
+}
+if (!(glass.dull < wood.dull)) {
+  fails.push(`glass dulled more than wood: ${glass.dull} vs ${wood.dull}`);
+}
+
 // 7. And the room is measured, not assumed: a wall 80 px from the ear is a
 //    small room, an empty level is the open, and the page bakes three of them.
 const beside = box(W / 2 + 80, H / 2 - 150, 0, 40, 300, 300);
@@ -291,5 +314,7 @@ console.log(
     `  40 px crate through ${crate.through.toFixed(2)}  dull ${crate.dull.toFixed(2)}\n` +
     `  in the open the page plays at ${openVoice ? openVoice.filter.frequency.value.toFixed(0) : "?"} Hz` +
     `, behind a wall at ${blockedVoice ? blockedVoice.filter.frequency.value.toFixed(0) : "?"} Hz\n` +
-    `  rooms baked: ${rooms}; nearest wall 80 px vs ${openRoom.toFixed(0)} px`,
+    `  rooms baked: ${rooms}; nearest wall 80 px vs ${openRoom.toFixed(0)} px\n` +
+    `  same wall: wood ${wood.through.toFixed(2)}, stone ${stone.through.toFixed(2)}, ` +
+    `glass ${glass.through.toFixed(2)} (dull ${glass.dull.toFixed(2)})`,
 );

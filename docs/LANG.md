@@ -453,6 +453,42 @@ means a corridor and a hall of the same width sound the same, and nothing
 reflects off a specific surface. Diffraction is approximated by the corner
 detour, which is the right *shape* and not the right physics.
 
+#### Materials
+
+A box has no material, but a wall and a crate are not the same obstacle to a
+sound, and a level where everything is wood is a level that reads as geometry.
+Four materials, chosen by plain fields — no new syntax, the same way `mass:` and
+`spins:` work:
+
+```rust
+#[part]
+struct Wall {
+    pos: Vec2,
+    body: Cube,
+    ground: bool,
+    stone: bool,      // declare it, then set it
+}
+
+spawn Wall at (520.0, 400.0) {
+    body: Cube { w: 40.0, h: 240.0, d: 60.0, color: "#8899AA" },
+    ground: true,
+    stone: true,
+};
+```
+
+| field | what it is | blocks | takes the top |
+|---|---|---|---|
+| *(none)* | wood — the default, because a crate is wood | 1.0× | 1.0× |
+| `stone: true` | stone | 1.6× | 1.05× |
+| `glass: true` | glass | 0.35× | 0.3× |
+| `metal: true` | metal | 2.2× | 1.2× |
+
+The two columns are not the same number, and that is the point: glass blocks some
+sound and almost none of the treble, which is the difference between hearing
+something through a window and not hearing it through a door. Metal beats stone
+beats glass beats wood if a box claims two, because a box claiming two materials
+is a mistake and something has to win.
+
 **Where the five targets stand:**
 
 | | physics | light | sound |

@@ -484,6 +484,25 @@ end
 local WALL_THICKNESS = 48
 local BEND = 220
 
+-- A box has no material, but a wall and a crate are not the same obstacle.
+-- `opacity` is how much of the path it blocks (wood = 1); `absorption` is how
+-- much of the top it takes, and it is a *different* number: glass blocks some
+-- sound and almost none of the treble, which is why you can hear through a
+-- window and not through a door.
+local MATERIALS = {{
+    wood = {{ 1.0, 1.0 }},
+    stone = {{ 1.6, 1.05 }},
+    glass = {{ 0.35, 0.3 }},
+    metal = {{ 2.2, 1.2 }},
+}}
+
+local function material_of(e)
+    if e.metal then return MATERIALS.metal end
+    if e.stone then return MATERIALS.stone end
+    if e.glass then return MATERIALS.glass end
+    return MATERIALS.wood
+end
+
 local function dist3(a, b)
     local dx, dy, dz = a[1] - b[1], a[2] - b[2], a[3] - b[3]
     return math.sqrt(dx * dx + dy * dy + dz * dz)
@@ -514,6 +533,7 @@ local function acoustics(a, b)
     local length = dist3(a, b)
     if length < 0.001 then return 1, 0 end
     local solid_ = 0
+    local thick = 0
     local detour = math.huge
     for _, e in ipairs(ents) do
         if e.alive and solid(e) and (e.w or 0) > 0 then
@@ -522,7 +542,10 @@ local function acoustics(a, b)
             local t0, t1 = crossing(a, b, c, h)
             if t0 then
                 local inside = (t1 - t0) * length
-                solid_ = 1 - (1 - solid_) * (1 - inside / (inside + WALL_THICKNESS))
+                local share = inside / (inside + WALL_THICKNESS)
+                local mat = material_of(e)
+                solid_ = 1 - (1 - solid_) * (1 - math.min(0.98, share * mat[1]))
+                thick = 1 - (1 - thick) * (1 - math.min(0.98, share * mat[2]))
                 for k = 0, 7 do
                     local sx = ((k % 2) == 1) and h[1] or -h[1]
                     local sy = ((math.floor(k / 2) % 2) == 1) and h[2] or -h[2]
@@ -537,7 +560,7 @@ local function acoustics(a, b)
     if solid_ <= 1e-4 then return 1, 0 end
     local bend = 1 / (1 + (math.max(detour, 0) / BEND) ^ 2)
     return math.min(1, (1 - solid_) + solid_ * bend),
-        math.min(1, solid_ * (1 - 0.55 * bend))
+        math.min(1, thick * (1 - 0.55 * bend))
 end
 
 -- How far the nearest wall is, in px. Measured in x and z only, and only

@@ -37,8 +37,8 @@ use bevy::audio::{AudioPlayer, AudioSource, PlaybackMode, PlaybackSettings, Spat
 use bevy::prelude::*;
 use std::collections::HashMap;
 
-use crate::acoustics::{self, Room};
-use crate::parts::{BoxDepth, BoxShape, Player, Velocity};
+use crate::acoustics::{self, Material, Room, Wall};
+use crate::parts::{BoxDepth, BoxShape, Extra, Player, Velocity};
 use crate::physics::{Aabb, Thud, Thuds};
 use crate::{Score, WorldSize};
 
@@ -309,7 +309,7 @@ pub fn setup_sounds(
 /// there" that can be checked without a mixer: a thud behind a wall must come
 /// out quieter and duller than the same thud in the open, and a hard landing
 /// must beat a gentle one.
-pub fn landing(ear: [f32; 3], at: [f32; 3], impact: f32, walls: &[Aabb]) -> (f32, f32) {
+pub fn landing(ear: [f32; 3], at: [f32; 3], impact: f32, walls: &[Wall]) -> (f32, f32) {
     let heard = acoustics::between(ear, at, walls);
     let d = (Vec3::from(at) - Vec3::from(ear)).length();
     let hit = (impact / 900.0).clamp(0.0, 1.0);
@@ -334,7 +334,7 @@ pub const AUDIBLE: f32 = 0.01;
 /// fell behind a wall is quiet, and four of those should not crowd out the one
 /// that landed next to you. Sorting by the gain each one would actually have is
 /// the only order that keeps the mix honest.
-pub fn audible_landings(ear: [f32; 3], thuds: &[Thud], walls: &[Aabb]) -> Vec<(Thud, f32, f32)> {
+pub fn audible_landings(ear: [f32; 3], thuds: &[Thud], walls: &[Wall]) -> Vec<(Thud, f32, f32)> {
     let mut heard: Vec<(Thud, f32, f32)> = thuds
         .iter()
         .map(|t| {
@@ -421,7 +421,7 @@ pub fn hear_events(
     mut thuds: ResMut<Thuds>,
     ears: Query<&Transform, With<Ears>>,
     player: Query<(Entity, &Transform, &Velocity), With<Player>>,
-    obstacles: Query<(&Transform, &BoxShape, Option<&BoxDepth>), Without<Player>>,
+    obstacles: Query<(&Transform, &BoxShape, Option<&BoxDepth>, Option<&Extra>), Without<Player>>,
 ) {
     let Ok((entity, at, velocity)) = player.single() else {
         // With no player there is nothing to listen from; keep the score in
@@ -444,16 +444,24 @@ pub fn hear_events(
     // What stands between the ear and the source. Every solid box in the level
     // is a candidate; `between` decides how much of the path each one takes and
     // how cheaply the sound can go round it.
-    let walls: Vec<Aabb> = obstacles
+    let walls: Vec<Wall> = obstacles
         .iter()
-        .map(|(wt, shape, d)| {
-            Aabb::new(
-                wt.translation,
-                Vec3::new(
-                    shape.size.x * 0.5,
-                    shape.size.y * 0.5,
-                    d.map(|x| x.0 * 0.5).unwrap_or(0.0),
+        .map(|(wt, shape, d, extra)| {
+            let flag = |name: &str| {
+                extra
+                    .and_then(|e| e.0.get(name).copied())
+                    .is_some_and(|v| v > 0.5)
+            };
+            Wall::new(
+                Aabb::new(
+                    wt.translation,
+                    Vec3::new(
+                        shape.size.x * 0.5,
+                        shape.size.y * 0.5,
+                        d.map(|x| x.0 * 0.5).unwrap_or(0.0),
+                    ),
                 ),
+                Material::of(flag("stone"), flag("glass"), flag("metal")),
             )
         })
         .collect();
@@ -583,7 +591,10 @@ mod tests {
     #[test]
     fn a_landing_behind_a_wall_is_quieter_and_duller_than_one_in_the_open() {
         let crate_at = [300.0, 40.0, 0.0];
-        let wall = Aabb::new(Vec3::new(150.0, 0.0, 0.0), Vec3::new(40.0, 300.0, 300.0));
+        let wall = Wall::plain(Aabb::new(
+            Vec3::new(150.0, 0.0, 0.0),
+            Vec3::new(40.0, 300.0, 300.0),
+        ));
         let open = landing(EAR, crate_at, 600.0, &[]);
         let behind = landing(EAR, crate_at, 600.0, &[wall]);
         assert!(
