@@ -392,7 +392,7 @@ fn second_order(ear: [f32; 3], src: [f32; 3], walls: &[Wall], max: usize) -> Vec
                             if !(0.004..=LATE).contains(&delay) {
                                 continue;
                             }
-                            if blocked(walls, &[(ear, pa), (pa, pb), (pb, src)], &[*wa, *wb], src) {
+                            if blocked(walls, &[(ear, pa), (pa, pb), (pb, src)], &[*wa, *wb]) {
                                 continue;
                             }
                             let ra = reflect(a.material);
@@ -442,20 +442,13 @@ fn reflect(m: Material) -> f32 {
 }
 
 /// Does any wall other than the two that did the bouncing stand across one of
-/// these segments? The box the source is inside is never in the way: the last
-/// segment ends inside it.
-fn blocked(
-    walls: &[Wall],
-    segments: &[([f32; 3], [f32; 3])],
-    used: &[usize],
-    src: [f32; 3],
-) -> bool {
-    walls.iter().enumerate().any(|(i, w)| {
-        if used.contains(&i) || gap_at(w.at, src) <= 1.0 {
-            return false;
-        }
-        segments.iter().any(|&(a, b)| w.at.blocks(a, b))
-    })
+/// these segments? `walls` is already free of the box the source is inside, so
+/// the last segment is allowed to end there.
+fn blocked(walls: &[Wall], segments: &[([f32; 3], [f32; 3])], used: &[usize]) -> bool {
+    walls
+        .iter()
+        .enumerate()
+        .any(|(i, w)| !used.contains(&i) && segments.iter().any(|&(a, b)| w.at.blocks(a, b)))
 }
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {

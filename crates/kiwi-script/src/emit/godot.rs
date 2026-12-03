@@ -758,7 +758,7 @@ func _late_echoes(ear: Vector3, src: Vector3, walls: Array, budget: int) -> Arra
 							var delay: float = (path - direct) / ECHO_SPEED
 							if delay < 0.004 or delay > 0.5:
 								continue
-							if _in_the_way(walls, ia, ib, src, [[ear, pa], [pa, pb], [pb, src]]):
+							if _in_the_way(walls, ia, ib, [[ear, pa], [pa, pb], [pb, src]]):
 								continue
 							var ra: float = max(0.0, 1.0 - 0.18 * mat_a[1])
 							var rb: float = max(0.0, 1.0 - 0.18 * mat_b[1])
@@ -777,14 +777,12 @@ func _late_echoes(ear: Vector3, src: Vector3, walls: Array, budget: int) -> Arra
 	return found
 
 # Does any wall other than the two that did the bouncing stand across one of
-# these segments? The box the source is inside is never in the way.
-func _in_the_way(walls: Array, ia: int, ib: int, src: Vector3, segments: Array) -> bool:
+# these segments? The list is already free of the box the sound came from.
+func _in_the_way(walls: Array, ia: int, ib: int, segments: Array) -> bool:
 	for i in walls.size():
 		if i == ia or i == ib:
 			continue
 		var w: Dictionary = walls[i]
-		if _box_gap(w, src) <= 1.0:
-			continue
 		for seg in segments:
 			if _crossing(seg[0], seg[1], w["c"], w["h"]).size() > 0:
 				return true

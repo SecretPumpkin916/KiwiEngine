@@ -1021,7 +1021,7 @@ const RUNTIME: &str = r##"
                 var path = dist3(ear, pa) + dist3(pa, pb) + dist3(pb, src);
                 var delay = (path - direct) / ECHO_SPEED;
                 if (delay < 0.004 || delay > 0.5) continue;
-                if (inTheWay(walls, near[ia], near[ib], src,
+                if (inTheWay(walls, near[ia], near[ib],
                              [[ear, pa], [pa, pb], [pb, src]])) continue;
                 var ra = Math.max(0, 1 - 0.18 * a.mat.absorption);
                 var rb = Math.max(0, 1 - 0.18 * b.mat.absorption);
@@ -1044,12 +1044,11 @@ const RUNTIME: &str = r##"
   }
 
   // Does any wall other than the two that did the bouncing stand across one of
-  // these segments? The box the source is inside is never in the way.
-  function inTheWay(walls, a, b, src, segments) {
+  // these segments? The list is already free of the box the sound came from.
+  function inTheWay(walls, a, b, segments) {
     for (var i = 0; i < walls.length; i++) {
       var w = walls[i];
       if (w === a || w === b) continue;
-      if (boxGap(w, src) <= 1) continue;
       for (var s = 0; s < segments.length; s++) {
         if (crossing(segments[s][0], segments[s][1], w.c, w.h)) return true;
       }

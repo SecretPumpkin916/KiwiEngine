@@ -786,10 +786,10 @@ local function first_echoes(ear, src, walls)
 end
 
 -- Does any wall other than the two that did the bouncing stand across one of
--- these segments? The box the source is inside is never in the way.
-local function in_the_way(walls, ia, ib, src, segments)
+-- these segments? The list is already free of the box the sound came from.
+local function in_the_way(walls, ia, ib, segments)
     for i, w in ipairs(walls) do
-        if i ~= ia and i ~= ib and box_gap(w, src) > 1 then
+        if i ~= ia and i ~= ib then
             for _, seg in ipairs(segments) do
                 if crossing(seg[1], seg[2], w.c, w.h) then return true end
             end
@@ -839,7 +839,7 @@ local function late_echoes(ear, src, walls, budget)
                                             local segments = {{ {{ ear, pa }}, {{ pa, pb }}, {{ pb, src }} }}
                                             if delay >= 0.004 and delay <= 0.5
                                                 and math.abs(pb[kb] - face_b) <= 1.5
-                                                and not in_the_way(walls, ia, ib, src, segments) then
+                                                and not in_the_way(walls, ia, ib, segments) then
                                                 local ra = math.max(0, 1 - 0.18 * wa.mat[2])
                                                 local rb = math.max(0, 1 - 0.18 * wb.mat[2])
                                                 local loud = 0.25 * (direct / path) * ra * rb
