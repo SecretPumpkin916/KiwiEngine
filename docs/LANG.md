@@ -622,13 +622,25 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   source 100 px in front and offset sideways — and LÖVE's own distance attenuation switched
   off, because two attenuation models in series is one sound that vanishes at
   the wrong distance.
-- **Events** are jumps, landings and coins. A landing is not an input event but
-  a fact the solver discovers: `solve_world` returns the thuds of the frame —
-  position and approach speed — and the audio system plays them. Every body that
-  lands is audible, not just the player, which is what makes occlusion worth
-  having: a crate falling behind a wall is the one sound that proves the wall is
-  there. A landing is louder the harder the fall (`0.25 + 0.75·v/900`), and only
-  a *vertical* contact counts: sliding along a wall is not a landing.
+- **Events** are jumps, landings, knocks and coins. A landing is not an input
+  event but a fact the solver discovers: `solve_world` returns the thuds of the
+  frame — position, approach speed and the normal of the surface — and the
+  audio system plays them. Every body that lands is audible, not just the
+  player, which is what makes occlusion worth having: a crate falling behind a
+  wall is the one sound that proves the wall is there. A landing is louder the
+  harder the fall (`0.25 + 0.75·v/900`).
+- **A hit that is not a landing.** The solver used to keep only the vertical
+  contacts, so a crate shoved into a wall, a swinging bag clipping a post and a
+  door struck side-on all happened in silence — the world only answered from
+  below. Now any arrival past 120 px/s is a `Thud`, and its normal says which
+  kind: `|nᵧ| > 0.5` is a landing, anything else is a **knock**. A knock is not
+  a quieter landing — it touches an edge rather than a broad face, so it is its
+  own waveform (`Material::knock`: wood 320→170 Hz over 55 ms, stone 240→130,
+  glass 2100→1600, metal 1100→980) and it breaks glass from the side as readily
+  as from above, because `gives_way` was never about direction. A knock that
+  repeats is a scrape: a rule that holds a body against a wall rewrites its
+  speed every frame, so the listener keeps one clock per body and lets it speak
+  every 120 ms rather than every frame.
 - **What it landed on is the sound.** `Thud` carries the material of the surface,
   not of the thing that fell, and there are four synthesised landings: wood
   knocks (150→90 Hz, 140 ms), stone knocks lower and deader (105→58, 110 ms),

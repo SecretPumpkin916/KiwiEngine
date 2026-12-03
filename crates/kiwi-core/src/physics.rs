@@ -163,25 +163,43 @@ pub fn material_of(extra: Option<&Extra>) -> Material {
 
 /// Something hit something hard enough to be heard.
 ///
-/// A landing is not an input event and not a rule: it is a fact the solver
+/// A hit is not an input event and not a rule: it is a fact the solver
 /// discovers, which is why it comes out of the solver. `impact` is the approach
-/// speed in px/s, so the volume of a thud is the speed of the fall and not a
+/// speed in px/s, so the volume of a thud is the speed of the arrival and not a
 /// constant someone picked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thud {
-    /// Where it happened: the centre of the box that landed.
+    /// Where it happened: the centre of the box that hit something.
     pub at: [f32; 3],
     /// How fast it was going when it stopped, px/s.
     pub impact: f32,
-    /// What it landed *on*. A crate hitting stone and the same crate hitting a
-    /// steel plate are different events, and the difference is here rather than
-    /// in the material of the thing that fell.
+    /// What it hit. A crate hitting stone and the same crate hitting a steel
+    /// plate are different events, and the difference is here rather than in
+    /// the material of the thing that arrived.
     pub material: Material,
-    /// Where the thing it landed on is centred. The solver has no entities, so
+    /// Where the thing it hit is centred. The solver has no entities, so
     /// this is how "which box did it hit" survives into a system that does: a
     /// wall that can break is found by its centre, not by an index that the
     /// snapshot order might have changed.
     pub on: [f32; 3],
+    /// Which way the surface faced. A vertical normal is a landing; a sideways
+    /// one is a knock into a wall. Both are the same physical event — a body
+    /// arriving too fast to be stopped quietly — but they are not the same
+    /// sound, and glass gives way from the side as readily as from above.
+    pub normal: [f32; 3],
+    /// Which body in the solver's slice did the hitting. A rule that pins a
+    /// body against a wall rewrites its speed every frame, and without one
+    /// clock per body the wall would answer sixty times a second.
+    pub who: usize,
+}
+
+impl Thud {
+    /// A hit that is not a landing. SAT's axes are the box edges and the
+    /// upright, so a normal is either horizontal or vertical: one component
+    /// is enough to tell them apart.
+    pub fn is_knock(self) -> bool {
+        self.normal[1].abs() < 0.5
+    }
 }
 
 /// The thuds produced this frame, waiting to be heard.
@@ -472,7 +490,7 @@ fn extent(b: &Body, ax: [f32; 2]) -> f32 {
 /// horizontal plane plus the vertical axis. That is the whole difference
 /// between an axis-aligned box and a box: four directions become eight, and a
 /// tilted crate finally occupies the space it is drawn in.
-fn resolve(a: &mut Body, b: &mut Body) -> Option<Thud> {
+fn resolve(a: &mut Body, b: &mut Body, ia: usize, ib: usize) -> Option<Thud> {
     if !a.moving() && !b.moving() {
         return None;
     }
@@ -538,20 +556,25 @@ fn resolve(a: &mut Body, b: &mut Body) -> Option<Thud> {
 
     // Stop the approach, and give the lever arm its due.
     let vn = (a.v[0] - b.v[0]) * n[0] + (a.v[1] - b.v[1]) * n[1] + (a.v[2] - b.v[2]) * n[2];
-    // Landing is only the vertical case: sliding along a wall is a contact, not
-    // a thud, and the sound of it would be a lie.
+    // A hit is any arrival too fast to be stopped quietly, in *any* direction.
+    // It used to be vertical only: a crate shoved into a wall, a swinging bag
+    // clipping a post and a door struck side-on all happened in silence. The
+    // surface is the body that did not do the hitting — `n` points from b to a,
+    // but for a sideways normal there is no "above" to read that from.
     let mut thud = None;
-    if vn < 0.0 && n[1].abs() > 0.5 && -vn > THUD_MIN {
-        let at = if a.moving() { a.p } else { b.p };
-        // The surface is whichever body is *underneath*: `n` points from b to
-        // a, so a positive y means a is on top and b is the floor.
-        let material = if n[1] > 0.0 { b.material } else { a.material };
-        let on = if n[1] > 0.0 { b.p } else { a.p };
+    if vn < 0.0 && -vn > THUD_MIN {
+        let (at, who, material, on) = if a.moving() {
+            (a.p, ia, b.material, b.p)
+        } else {
+            (b.p, ib, a.material, a.p)
+        };
         thud = Some(Thud {
             at,
             impact: -vn,
             material,
             on,
+            normal: n,
+            who,
         });
     }
     if vn < 0.0 {
@@ -657,8 +680,8 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
             for i in 0..bodies.len() {
                 let (head, tail) = bodies.split_at_mut(i + 1);
                 let a = &mut head[i];
-                for b in tail.iter_mut() {
-                    if let Some(thud) = resolve(a, b) {
+                for (j, b) in tail.iter_mut().enumerate() {
+                    if let Some(thud) = resolve(a, b, i, i + 1 + j) {
                         thuds.push(thud);
                     }
                 }
@@ -1492,10 +1515,11 @@ mod tests {
     }
 
     #[test]
-    fn sliding_into_a_wall_is_a_contact_not_a_thud() {
+    fn a_box_shoved_into_a_wall_knocks_once() {
         let wall = Body {
             p: [40.0, 0.0, 0.0],
             half: [10.0, 40.0, 40.0],
+            material: Material::Stone,
             ..Default::default()
         };
         let mut w = vec![wall, cube_at(0.0, 0.0, 20.0)];
@@ -1504,9 +1528,36 @@ mod tests {
         for _ in 0..30 {
             heard.extend(solve_world(&mut w, 1.0 / 60.0));
         }
+        let knocks: Vec<_> = heard.iter().filter(|t| t.is_knock()).collect();
+        assert_eq!(knocks.len(), 1, "one arrival is one knock: {heard:?}");
+        assert_eq!(knocks[0].material, Material::Stone);
+        assert!(
+            knocks[0].impact > 800.0,
+            "a knock is as hard as the arrival: {}",
+            knocks[0].impact
+        );
+    }
+
+    #[test]
+    fn a_box_sliding_along_a_wall_is_silent() {
+        // Touching the wall's face, moving *along* it: no approach speed into
+        // the surface, so there is nothing to hear. This is the sentence the
+        // old test got wrong in the other direction — a contact is not a hit.
+        let wall = Body {
+            p: [40.0, 0.0, 0.0],
+            half: [10.0, 40.0, 40.0],
+            ..Default::default()
+        };
+        let mut crate_ = cube_at(22.0, 0.0, 20.0);
+        crate_.v = [0.0, 0.0, 600.0];
+        let mut w = vec![wall, crate_];
+        let mut heard = Vec::new();
+        for _ in 0..30 {
+            heard.extend(solve_world(&mut w, 1.0 / 60.0));
+        }
         assert!(
             heard.is_empty(),
-            "a box scraping along a wall made landing noises: {heard:?}"
+            "a box scraping along a wall made noises: {heard:?}"
         );
     }
 

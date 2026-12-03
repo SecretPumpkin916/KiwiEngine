@@ -6,6 +6,24 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A hit that is not a landing.** The solver kept only the vertical contacts,
+  so a crate shoved into a wall, a swinging bag clipping a post and a door
+  struck side-on all happened in silence: the world answered from below and
+  nowhere else. `Thud` now carries the contact normal and the body that arrived,
+  and any approach past 120 px/s is reported whichever direction it came from.
+  A sideways one is a **knock**, and a knock is not a landing played quieter — it
+  touches an edge rather than a broad face, so `Material::knock` gives it a
+  shorter, higher waveform on every surface (wood 320→170 Hz over 55 ms, stone
+  240→130, glass 2100→1600, metal 1100→980), and it breaks glass from the side
+  as readily as from above, because `gives_way` was never about direction. The
+  one thing a knock needed that a landing did not is a clock: a rule that drives
+  a body into a wall rewrites its speed every frame, and thirty honest arrivals
+  a second is a scrape, so the listener lets each body speak once per 120 ms.
+  `box3d` gained a stone corridor with something running back and forth in it at
+  420 px/s — under the walker's 90 it would arrive in silence; at 420 the posts
+  answer every trip — and `tools/test-knock.mjs` reads the page's own count,
+  checks it is not one per frame, and compares the knock's waveform against the
+  landing's, so "a different sound" is a number rather than a hope.
 - **A thing that walks by itself, and everyone's footsteps are heard.** `walks:
   90` asks the solver for 90 px/s every frame; when the solver refuses — a wall,
   the edge of the world — the body turns round. That is the whole behaviour, and

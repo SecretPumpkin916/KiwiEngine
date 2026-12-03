@@ -215,6 +215,26 @@ if not (steps >= 1) then
   fails[#fails + 1] = string.format("walking took %d steps: the floor said nothing", steps)
 end
 
+-- A sideways hit is a knock: a body that asked for 420 px/s ran into a stone
+-- post, and the post answered. Added last, so it cannot move a wall the echo
+-- test measured or a crate the push test measured.
+local post = { part = "Post", alive = true, x = 760, y = 300, w = 40, h = 200,
+  ground = true, stone = true, z = -400, zspeed = 0, vx = 0, vy = 0,
+  on_ground = false, angle = 0 }
+local ram = { part = "Ram", alive = true, x = 610, y = 400, w = 36, h = 52,
+  fall = 900, mass = 4, walks = 420, z = -400, zspeed = 0, vx = 0, vy = 0,
+  on_ground = false, angle = 0 }
+ents[#ents + 1], ents[#ents + 1] = post, ram
+local before = kiwi.knocks()
+for _ = 1, 40 do love.update(1 / 60) end
+local knocks = kiwi.knocks() - before
+if not (knocks >= 1) then
+  fails[#fails + 1] = string.format("the ram hit a stone post in silence (knocks = %d)", knocks)
+end
+if knocks > 20 then
+  fails[#fails + 1] = string.format("%d knocks in two thirds of a second: a scrape", knocks)
+end
+
 -- A surface that can break, breaks: the pane is gone and the weight is on the
 -- floor rather than standing on glass.
 if pane.alive then
@@ -244,11 +264,11 @@ if panned.model ~= "none" then
   fails[#fails + 1] = string.format(
     "distance is being attenuated twice in LÖVE: model = %s", tostring(panned.model))
 end
--- Jump, bite, and one landing per material: 6 sounds, each with two dry buffers
--- and four rooms of two wet buffers: 6 * (2 + 8) = 60.
-if sounds_built < 60 then
+-- Jump, bite, and four materials of landing, knock, crack and step: 18
+-- sounds, each with two dry buffers and four rooms of two wet ones.
+if sounds_built < 180 then
   fails[#fails + 1] = string.format(
-    "%d buffers were baked, expected 60 (six sounds, two dry and four rooms)", sounds_built)
+    "%d buffers were baked, expected 180 (eighteen sounds, two dry and four rooms)", sounds_built)
 end
 
 if #fails > 0 then

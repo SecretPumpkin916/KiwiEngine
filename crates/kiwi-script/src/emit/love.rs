@@ -309,6 +309,16 @@ local function tie_all(brakes)
     end
 end
 
+-- A move something immovable refused: remember how hard it was, so the wall can
+-- answer once the frame is over. The distance is per sub-step and only becomes
+-- a speed in `hear_knocks`, because the velocity is already zeroed here.
+local function bump(e, dx, w)
+    if math.abs(dx) > (e._bump_v or 0) then
+        e._bump_v = math.abs(dx)
+        e._bump_w = w
+    end
+end
+
 -- Move one box along one axis, pushing whatever light thing is in the way and
 -- giving up the part the pushed thing could not take. False means something
 -- immovable stopped it: a wall, the floor, a pile too deep to argue with.
@@ -328,6 +338,7 @@ local function shift(e, axis, dx, depth, skip)
                 if invmass(w) <= 0 or depth >= 3 then
                     e[axis] = e[axis] - dx
                     e[key] = 0
+                    bump(e, dx, w)
                     return false
                 end
                 local share = invmass(w) / (invmass(w) + invmass(e))
@@ -335,6 +346,7 @@ local function shift(e, axis, dx, depth, skip)
                 if not shift(w, axis, dir * push * share, depth + 1, skip) then
                     e[axis] = e[axis] - dx
                     e[key] = 0
+                    bump(e, dx, w)
                     return false
                 end
                 e[axis] = e[axis] - dir * push * (1 - share)
@@ -523,6 +535,7 @@ end"##
         if e.alive then tether(e, true) end
     end
     tie_all(true)
+    hear_knocks(dt)
     hear_landings()
     hear_steps(dt)
 end
@@ -654,6 +667,16 @@ local CRACKS = {{
     metal = {{ 380, 260, 460, 1.0, 0.32 }},
 }}
 
+-- A *sideways* hit: a crate shoved into a wall, a bag clipping a post. Same
+-- surface, same place, different event — an edge touches, so it is shorter and
+-- higher than a landing. Same numbers as `Material::knock` in kiwi-core.
+local KNOCKS = {{
+    wood = {{ 320, 170, 55, 3.2, 0.30 }},
+    stone = {{ 240, 130, 45, 3.6, 0.28 }},
+    glass = {{ 2100, 1600, 35, 2.6, 0.18 }},
+    metal = {{ 1100, 980, 120, 1.4, 0.24 }},
+}}
+
 function build_sounds()
     SOUND.jump = bake(synth(420, 660, 120, 1.6, 0.32))
     SOUND.bite = bake(synth(880, 880, 60, 2.0, 0.22))
@@ -672,6 +695,11 @@ function build_sounds()
         steps[name] = bake(synth(p[1], p[2], p[3], p[4], p[5]))
     end
     SOUND.step = steps
+    local knocks = {{}}
+    for name, p in pairs(KNOCKS) do
+        knocks[name] = bake(synth(p[1], p[2], p[3], p[4], p[5]))
+    end
+    SOUND.knock = knocks
 end
 
 -- `dullness` is how much of the sound arrives through a wall: the two dry
@@ -1163,6 +1191,59 @@ end
 local MAX_THUDS = 4
 local AUDIBLE = 0.01
 
+-- A knock is the same fact as a landing, arriving from the side: a wall answers
+-- a crate shoved into it, not only one dropped on it. One clock per body,
+-- because a rule holding a crate against a wall rewrites its speed every frame
+-- and the solver would honestly report sixty arrivals a second.
+local KNOCK_COOLDOWN = 0.12
+knocks_played = 0
+
+hear_knocks = function(dt)
+    if dt <= 0 then return end
+    local hits = {{}}
+    for _, e in ipairs(ents) do
+        local raw = e._bump_v or 0
+        local w = e._bump_w
+        e._bump_v = nil
+        e._bump_w = nil
+        if e.alive and w and raw > 0 then
+            local impact = raw / dt
+            if impact > 120 and (clock - (e._knock_at or -100)) >= KNOCK_COOLDOWN then
+                e._knock_at = clock
+                -- A surface that can break, breaks from the side too: the same
+                -- fact, the same `breaks:` field, another direction of arrival.
+                if w.breaks and impact >= material_of(w)[5] then
+                    w.alive = false
+                    local wx = (w.x or 0) + (w.w or 0) / 2
+                    local wy = (w.y or 0) + (w.h or 0) / 2
+                    play("crack", 1.0, 0, 1, wx, room_of({{ wx, wy, w.z or 0 }}),
+                         mat_name(w), true, wy, w.z or 0)
+                end
+                local gain, dullness, room = hear_at(e)
+                local loud = gain * (0.25 + 0.75 * math.min(1, impact / 900))
+                if loud > AUDIBLE then
+                    hits[#hits + 1] = {{
+                        x = (e.x or 0) + (e.w or 0) / 2,
+                        y = (e.y or 0) + (e.h or 0) / 2,
+                        z = e.z or 0,
+                        gain = loud,
+                        dull = dullness,
+                        pitch = 1 + impact / 2400,
+                        room = room,
+                        mat = mat_name(w),
+                    }}
+                end
+            end
+        end
+    end
+    table.sort(hits, function(a, b) return a.gain > b.gain end)
+    for i = 1, math.min(#hits, MAX_THUDS) do
+        local h = hits[i]
+        play("knock", h.gain, h.dull, h.pitch, h.x, h.room, h.mat, true, h.y, h.z)
+        knocks_played = knocks_played + 1
+    end
+end
+
 hear_landings = function()
     local hits = {{}}
     for _, e in ipairs(ents) do
@@ -1396,6 +1477,7 @@ _G.kiwi = {{
     echo = function(ear, src) return echoes_at(ear, src)[1] end,
     echoes = function(ear, src) return echoes_at(ear, src) end,
     steps = function() return steps_played end,
+    knocks = function() return knocks_played end,
 }}
 
 -- `#17A34A` -> three numbers

@@ -86,6 +86,19 @@ struct Walker {
     walks: f32,
 }
 
+// A thing that walks fast enough to be *heard hitting the wall*. `walks: 420`
+// is the same sentence as the walker's 90 — it asks for a speed every frame —
+// but 420 px/s is past the 120 px/s that makes a hit a sound, so this one
+// announces itself twice: once arriving, once against the stone.
+#[part]
+struct Ram {
+    pos: Vec2,
+    fall: f32,
+    mass: f32,
+    body: Cube,
+    walks: f32,
+}
+
 #[part]
 struct Link {
     pos: Vec2,
@@ -200,6 +213,31 @@ spawn Walker at (290.0, 388.0, -380.0) {
     mass: 5.0,
     body: Cube { w: 36.0, h: 52.0, d: 36.0, color: "#FF7A7A" },
     walks: 90.0,
+};
+
+// A stone corridor with something running back and forth in it. The walker
+// above asks for 90 px/s, which is under the threshold for a hit — it arrives
+// in silence. This one asks for 420 and turns round at each end, so the two
+// posts answer it every trip: `_bump_v` in the generated targets, `Thud` with a
+// sideways normal in the native build, the same `Material::knock` waveform in
+// all four.
+spawn Post at (560.0, 380.0, -470.0) {
+    body: Cube { w: 24.0, h: 80.0, d: 60.0, color: "#6B7B8C" },
+    ground: true,
+    stone: true,
+};
+
+spawn Post at (790.0, 380.0, -470.0) {
+    body: Cube { w: 24.0, h: 80.0, d: 60.0, color: "#6B7B8C" },
+    ground: true,
+    stone: true,
+};
+
+spawn Ram at (675.0, 388.0, -470.0) {
+    fall: 900.0,
+    mass: 4.0,
+    body: Cube { w: 36.0, h: 52.0, d: 36.0, color: "#FFB454" },
+    walks: 420.0,
 };
 
 spawn Link at (600.0, 150.0, -320.0) {

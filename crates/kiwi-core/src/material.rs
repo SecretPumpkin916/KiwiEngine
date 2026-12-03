@@ -215,6 +215,47 @@ impl Material {
         }
     }
 
+    /// What a knock into a *side* of it sounds like.
+    ///
+    /// A landing and a knock are the same body arriving at the same surface,
+    /// but not the same event: a foot or a crate comes down on a broad face and
+    /// the whole thing answers, while a sideways hit touches an edge and is
+    /// over at once. So a knock is shorter, higher and quieter than `impact`,
+    /// with the same four materials in the same order — stone dead, glass
+    /// bright, metal ringing.
+    pub fn knock(self) -> Impact {
+        match self {
+            Material::Wood => Impact {
+                from: 320.0,
+                to: 170.0,
+                ms: 55,
+                decay: 3.2,
+                level: 0.30,
+            },
+            Material::Stone => Impact {
+                from: 240.0,
+                to: 130.0,
+                ms: 45,
+                decay: 3.6,
+                level: 0.28,
+            },
+            Material::Glass => Impact {
+                from: 2100.0,
+                to: 1600.0,
+                ms: 35,
+                decay: 2.6,
+                level: 0.18,
+            },
+            Material::Metal => Impact {
+                from: 1100.0,
+                to: 980.0,
+                ms: 120,
+                decay: 1.4,
+                level: 0.24,
+            },
+        }
+    }
+
     /// What it sounds like when it *fails* — not when it is hit.
     ///
     /// Every one of these is longer and dirtier than the landing of the same

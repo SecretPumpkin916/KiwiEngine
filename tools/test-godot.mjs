@@ -96,6 +96,16 @@ func _debug_frame(delta: float) -> void:
 			"w": 34.0, "h": 34.0, "d": 34.0, "fall": 900.0, "mass": 3.0, "spring": 40.0,
 			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
 		ents = [floor_box, side, crate_box, hero, pane, weight, bag, link_a, link_b, link_c]
+		# A body that runs into a stone post at 420 px/s: the wall has to answer.
+		# Far off in z, so it cannot touch anything the other claims depend on.
+		var post = {"part": "Post", "alive": true, "x": 300.0, "y": 300.0, "z": -400.0,
+			"w": 40.0, "h": 200.0, "d": 60.0, "ground": true, "stone": true,
+			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
+		var ram = {"part": "Ram", "alive": true, "x": 150.0, "y": 400.0, "z": -400.0,
+			"w": 36.0, "h": 52.0, "d": 36.0, "fall": 900.0, "mass": 4.0, "walks": 420.0,
+			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
+		ents = [floor_box, side, crate_box, hero, pane, weight, bag, link_a, link_b, link_c,
+			post, ram]
 		# One frame later the reference values are taken: the crate is at rest and
 		# the player is standing.
 	if __t < 0.5:
@@ -150,6 +160,8 @@ func _debug_frame(delta: float) -> void:
 			"weight_y": weight_y,
 			"echoes": echoes_played,
 			"steps": steps_played,
+			"knocks": knocks_played,
+			"ram_face": find("Ram")["x"],
 			"ref": __probe_ref
 		}
 		print("PROBE " + JSON.stringify(out))
@@ -208,6 +220,14 @@ if (!(got.steps >= 2)) {
 if (!(got.echoes >= 1)) {
   fails.push(`no reflection was played (echoes = ${got.echoes})`);
 }
+// 3c. A body that ran into a stone post at 420 px/s made a knock — and the
+//     knock is not one per frame: a body leaning on a wall is a scrape.
+if (!(got.knocks >= 1)) {
+  fails.push(`the ram hit a stone post in silence (knocks = ${got.knocks})`);
+}
+if (got.knocks > 20) {
+  fails.push(`${got.knocks} knocks in two seconds: a scrape, not a knock`);
+}
 
 // 4. The player is standing, not sunk: 44 px tall on a floor at 470.
 if (Math.abs(got.hero_y + 44 - 470) > 2) {
@@ -255,5 +275,6 @@ console.log(
     `  crate ${ref.crate.toFixed(0)} -> ${got.crate_x.toFixed(0)} px (vx ${got.crate_vx.toFixed(0)})` +
     `, resting at y ${got.crate_y.toFixed(0)}\n` +
     `  wall unmoved at ${got.wall_x.toFixed(0)}, player walked to ${got.hero_x.toFixed(0)}, ` +
-    `${got.echoes} reflection(s) played`,
+    `${got.echoes} reflection(s) played\n` +
+    `  ram reached ${got.ram_face.toFixed(0)} against a post at 300, ${got.knocks} knock(s)`,
 );

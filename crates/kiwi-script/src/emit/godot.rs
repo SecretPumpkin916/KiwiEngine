@@ -620,6 +620,16 @@ const CRACKS := {
 	"metal": [380.0, 260.0, 460, 1.0, 0.46],
 }
 
+# A *sideways* hit: a crate shoved into a wall, a bag clipping a post. Same
+# surface, same place, different event — an edge touches, so it is shorter and
+# higher than a landing. `Material::knock` in kiwi-core.
+const KNOCKS := {
+	"wood": [320.0, 170.0, 55, 3.2, 0.30],
+	"stone": [240.0, 130.0, 45, 3.6, 0.28],
+	"glass": [2100.0, 1600.0, 35, 2.6, 0.18],
+	"metal": [1100.0, 980.0, 120, 1.4, 0.24],
+}
+
 func _bake(dry: PackedFloat32Array) -> Dictionary:
 	var dull := _dull(dry, 700.0)
 	var wet: Array = []
@@ -647,11 +657,22 @@ func build_sounds() -> void:
 		var p: Array = STEPS[name]
 		steps[name] = _bake(_synth(p[0], p[1], p[2], p[3], p[4]))
 	sounds["step"] = steps
+	var knocks := {}
+	for name in KNOCKS:
+		var p: Array = KNOCKS[name]
+		knocks[name] = _bake(_synth(p[0], p[1], p[2], p[3], p[4]))
+	sounds["knock"] = knocks
 
 # Reflections waiting to be played, and the one that produced them.
 var echoes: Array = []
 var echoes_played := 0
 var steps_played := 0
+# How many sideways hits have been heard. The probe asks this instead of
+# listening: "did the wall answer" is a fact about the level, not the mixer.
+var knocks_played := 0
+# How long a body must be quiet before its next knock counts (s): a rule that
+# holds a body against a wall rewrites its speed every frame.
+const KNOCK_COOLDOWN := 0.12
 # How far the player has walked since their last step, in px.
 const STEP_LENGTH := 110.0
 const ECHO_SPEED := 2400.0
@@ -1005,6 +1026,14 @@ func _penetration(e, w, axis: String) -> float:
 	var wd = w.get("d", 0.0) / 2.0
 	return min(e["z"] + ed, w["z"] + wd) - max(e["z"] - ed, w["z"] - wd)
 
+# A move that something immovable refused: remember how hard it was, so the
+# wall can answer once the frame is over. The distance is per sub-step and only
+# becomes a speed in `_hear_knocks`, because velocity is already zeroed here.
+func _bump(e, dx: float, w) -> void:
+	if abs(dx) > e.get("_bump_v", 0.0):
+		e["_bump_v"] = abs(dx)
+		e["_bump_w"] = w
+
 # Move one box along one axis, pushing whatever light thing is in the way and
 # giving up the part the pushed thing could not take. Returns false when
 # something immovable stopped it (a wall, the floor, a pile too deep to argue
@@ -1034,11 +1063,13 @@ func _shift(e, axis: String, dx: float, depth := 0, skip = null) -> bool:
 		if _invmass(w) <= 0.0 or depth >= 3:
 			e[axis] -= dx
 			e[key] = 0.0
+			_bump(e, dx, w)
 			return false
 		var share: float = _invmass(w) / (_invmass(w) + _invmass(e))
 		if not _shift(w, axis, sign(dx) * push * share, depth + 1, skip):
 			e[axis] -= dx
 			e[key] = 0.0
+			_bump(e, dx, w)
 			return false
 		e[axis] -= sign(dx) * push * (1.0 - share)
 		# Momentum: the crate leaves with as much of the pusher's speed as its
@@ -1273,6 +1304,7 @@ __Z_REACH__
 		if m["alive"]:
 			_tether(m, true)
 	_tie_all(true)
+	_hear_knocks(dt)
 	_hear_landings()
 	_hear_steps(dt)
 
@@ -1311,6 +1343,52 @@ func _hear_steps(dt: float) -> void:
 # one frame is a click.
 const MAX_THUDS := 4
 const AUDIBLE := 0.01
+
+# A knock is the same fact as a landing, arriving from the side: a wall answers
+# a crate shoved into it, not only one dropped on it. One clock per body,
+# because a rule holding a crate against a wall rewrites its speed every frame
+# and the solver would honestly report sixty arrivals a second.
+func _hear_knocks(dt: float) -> void:
+	if dt <= 0.0:
+		return
+	var hits: Array = []
+	for e in ents:
+		var raw: float = e.get("_bump_v", 0.0)
+		var w = e.get("_bump_w", null)
+		e.erase("_bump_v")
+		e.erase("_bump_w")
+		if not e["alive"] or w == null or raw <= 0.0:
+			continue
+		var impact: float = raw / dt
+		if impact <= 120.0:
+			continue
+		if clock - e.get("_knock_at", -100.0) < KNOCK_COOLDOWN:
+			continue
+		e["_knock_at"] = clock
+		# A surface that can break, breaks from the side too: the same fact,
+		# the same `breaks:` field, a different direction of arrival.
+		if _flag(w, "breaks") and impact >= _material(w)[4]:
+			w["alive"] = false
+			_play("crack",
+				w["x"] + w.get("w", 0.0) / 2.0,
+				w["y"] + w.get("h", 0.0) / 2.0,
+				w.get("z", 0.0), 1.3, 0.0, 1.0, int(_room_at(_ear())), _mat_name(w))
+		var heard := _hear(e)
+		var gain: float = heard.x * (0.25 + 0.75 * clamp(impact / 900.0, 0.0, 1.0))
+		if gain > AUDIBLE:
+			hits.append({"e": e, "gain": gain, "dull": heard.y,
+				"pitch": 1.0 + impact / GAME_SPEED_OF_SOUND,
+				"room": int(heard.z), "mat": _mat_name(w)})
+	hits.sort_custom(func(a, b): return a["gain"] > b["gain"])
+	for i in range(mini(hits.size(), MAX_THUDS)):
+		var h = hits[i]
+		var e = h["e"]
+		_play("knock",
+			e["x"] + e.get("w", 0.0) / 2.0,
+			e["y"] + e.get("h", 0.0) / 2.0,
+			e.get("z", 0.0),
+			h["gain"], h["dull"], h["pitch"], h["room"], h["mat"])
+		knocks_played += 1
 
 func _hear_landings() -> void:
 	var hits: Array = []

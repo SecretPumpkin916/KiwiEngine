@@ -35,7 +35,7 @@
 
 use bevy::audio::{AudioPlayer, AudioSource, PlaybackMode, PlaybackSettings, SpatialScale, Volume};
 use bevy::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::acoustics::{self, Bounce, Material, Room, Tail, Wall};
 use crate::parts::{BoxDepth, BoxShape, DepthVelocity, Extra, Player, Velocity, Walks};
@@ -302,6 +302,12 @@ pub struct Sound {
     pub breaks: [Voice; 4],
     /// And one per material for a footstep: the same event as a landing, smaller.
     pub steps: [Voice; 4],
+    /// And one per material for a *sideways* hit: shorter and higher than a
+    /// landing, because a knock touches an edge and is over at once.
+    pub knocks: [Voice; 4],
+    /// How many knocks have been played. Read by the probes, so a test can ask
+    /// "did the wall answer" instead of listening to a mixer.
+    pub knocks_played: u32,
     /// How far each player has walked since their last step. A step is a
     /// *distance*, not a timer: walking into a wall must not make footsteps.
     walked: HashMap<Entity, f32>,
@@ -327,9 +333,11 @@ impl Default for Sound {
             lands: std::array::from_fn(|_| Voice::default()),
             breaks: std::array::from_fn(|_| Voice::default()),
             steps: std::array::from_fn(|_| Voice::default()),
+            knocks: std::array::from_fn(|_| Voice::default()),
             walked: HashMap::new(),
             foot: false,
             steps_taken: 0,
+            knocks_played: 0,
             bite: Voice::default(),
             last: HashMap::new(),
             last_score: 0,
@@ -368,8 +376,15 @@ pub fn setup_sounds(mut sound: ResMut<Sound>, mut assets: ResMut<Assets<AudioSou
         );
     }
     sound.bite = Voice::bake(&mut assets, &bite);
+    // A sideways hit is a fifth waveform per material, not the landing played
+    // quieter: a knock touches an edge, so it is shorter and higher.
+    for material in Material::ALL {
+        let k = material.knock();
+        sound.knocks[material as usize] =
+            Voice::bake(&mut assets, &sweep(k.from, k.to, k.ms, k.decay, k.level));
+    }
     info!(
-        "sounds: jump, 4 landings, 4 breaks, 4 steps (wood/stone/glass/metal), bite — in a room, no assets"
+        "sounds: jump, 4 landings, 4 knocks, 4 breaks, 4 steps (wood/stone/glass/metal), bite — in a room, no assets"
     );
 }
 
@@ -403,11 +418,25 @@ pub const AUDIBLE: f32 = 0.01;
 /// enough apart to be a rhythm, close enough that stopping is a step away.
 pub const STEP_LENGTH: f32 = 110.0;
 
+/// How long a body must be quiet before its next knock counts (s).
+///
+/// A rule that drives a body into a wall rewrites its speed every frame, so the
+/// solver honestly reports a fresh 220 px/s arrival sixty times a second. That
+/// is a scrape, not a knock: one clock per body turns it into a rhythm.
+pub const KNOCK_COOLDOWN: f32 = 0.12;
+
+/// When each body last knocked on something, by its index in the solver's
+/// slice. Kept out of `Sound` because the filtering happens while the frame's
+/// thuds are still borrowed.
+#[derive(Resource, Default)]
+pub struct KnockClocks(pub HashMap<usize, f32>);
+
 /// How many first reflections one sound may have. A corridor answers from both
 /// walls and a corner answers twice; a room with twelve surfaces must not.
 pub const MAX_ECHOES: usize = 3;
 
-/// The landings worth hearing this frame, loudest first.
+/// The hits worth hearing this frame, loudest first — landings and knocks
+/// alike, because both are a body arriving too fast to be stopped quietly.
 ///
 /// Occlusion is per thud, so the choice cannot be "the first four": a box that
 /// fell behind a wall is quiet, and four of those should not crowd out the one
@@ -614,6 +643,7 @@ pub fn hear_events(
     score: Res<Score>,
     time: Res<Time>,
     mut thuds: ResMut<Thuds>,
+    mut clocks: ResMut<KnockClocks>,
     ears: Query<&Transform, With<Ears>>,
     player: Query<
         (
@@ -697,6 +727,27 @@ pub fn hear_events(
     let tail = acoustics::tail(ear.to_array(), &walls);
     let gain = attenuate(distance) * audible.through;
 
+    // A knock that repeats is a scrape. The solver reports every arrival it
+    // sees, and a body a rule holds against a wall arrives at full speed every
+    // frame; one clock per body turns that into a rhythm instead of a buzz.
+    // Landings are untouched — a falling body stops falling once it lands.
+    let now = time.elapsed_secs();
+    let mut this_frame: HashSet<usize> = HashSet::new();
+    thuds.0.retain(|t| {
+        if !t.is_knock() {
+            return true;
+        }
+        if !this_frame.insert(t.who) {
+            return false;
+        }
+        let last = clocks.0.get(&t.who).copied();
+        if last.is_some_and(|at| now - at < KNOCK_COOLDOWN) {
+            return false;
+        }
+        clocks.0.insert(t.who, now);
+        true
+    });
+
     // Landings come from the solver, not from a player query: every body that
     // hit something hard enough is audible, and each is occluded relative to
     // wherever *it* landed. A crate falling behind a wall is the whole point of
@@ -708,9 +759,17 @@ pub fn hear_events(
         // A crate landing behind a wall bounces off that wall too — computed
         // from the listener, because the echo is heard, not emitted.
         let bounces = acoustics::echoes(ear.to_array(), thud.at, &walls, MAX_ECHOES);
+        // A sideways hit is a knock, not a landing: same surface, same place,
+        // different waveform.
+        let knock = thud.is_knock();
+        let voice = if knock {
+            &sound.knocks[thud.material as usize]
+        } else {
+            &sound.lands[thud.material as usize]
+        };
         play(
             &mut commands,
-            &sound.lands[thud.material as usize],
+            voice,
             Vec3::from(thud.at),
             gain,
             dull,
@@ -719,6 +778,9 @@ pub fn hear_events(
             &bounces,
             tail,
         );
+        if knock {
+            sound.knocks_played += 1;
+        }
     }
     // A surface that can break, breaks. The thud is the same event the noise
     // came from; the only new question is whether the thing it landed on is
@@ -891,12 +953,16 @@ mod tests {
             impact: 900.0,
             material: Material::Wood,
             on: [40.0, 200.0, 0.0],
+            normal: [0.0, 1.0, 0.0],
+            who: 0,
         };
         let quiet = Thud {
             at: [3_000.0, 0.0, 0.0],
             impact: 200.0,
             material: Material::Wood,
             on: [3_000.0, 200.0, 0.0],
+            normal: [0.0, 1.0, 0.0],
+            who: 1,
         };
         // Twelve thuds at once: only the loudest few are played, and the quiet
         // far-away ones are dropped rather than queued.

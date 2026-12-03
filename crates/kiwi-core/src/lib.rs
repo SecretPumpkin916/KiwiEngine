@@ -340,6 +340,7 @@ impl Kiwi {
         // rules decide what a thing *wants* to do, then the solver finds out
         // what it *can* do, then the camera and the visuals catch up.
         self.app.insert_resource(audio::Sound::default());
+        self.app.insert_resource(audio::KnockClocks::default());
         self.app.add_systems(
             Update,
             (

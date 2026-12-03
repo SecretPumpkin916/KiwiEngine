@@ -220,7 +220,7 @@ const RUNTIME: &str = r##"
       }
       return e;
     });
-    score = 0; clock = 0; toasts = []; camX = 0; camZ = 0; stepsTaken = 0;
+    score = 0; clock = 0; toasts = []; camX = 0; camZ = 0; stepsTaken = 0; knocksHeard = 0;
   }
 
   function alive() { return ents.filter(function (e) { return e.alive; }); }
@@ -462,11 +462,22 @@ const RUNTIME: &str = r##"
              (a.v[2] - b.v[2]) * n[2];
     if (vn < 0) {
       // Remember how hard it hit: the velocity is about to be zeroed, and a
-      // landing that reads zero speed is a landing that is always quiet. Only a
-      // vertical hit counts — scraping along a wall is a contact, not a thud.
+      // landing that reads zero speed is a landing that is always quiet. A
+      // vertical arrival is a landing; anything else is a knock into a wall,
+      // which is a different sound and also breaks glass from the side.
       if (Math.abs(n[1]) > 0.5) {
         if (-vn > a.impact) a.impact = -vn;
         if (-vn > b.impact) b.impact = -vn;
+      } else if (-vn > 120) {
+        // The surface is the body that did *not* do the hitting, and the body
+        // that did is the one the listener will hear.
+        var hitter = a.inv > 0 ? a : b;
+        var target = a.inv > 0 ? b : a;
+        if (-vn > hitter.knock) {
+          hitter.knock = -vn;
+          hitter.kn = [n[0], n[1], n[2]];
+          hitter.ksurf = target.e;
+        }
       }
       var e = Math.max(a.bounce, b.bounce);
       var j = -(1 + e) * vn / ws;
@@ -704,6 +715,10 @@ const RUNTIME: &str = r##"
           ? (1 / inv) * (e.w * e.w + e.d * e.d) / 12
           : 0,
         impact: 0,
+        // The hardest *sideways* arrival this frame, if any: how fast, and what
+        // it hit. A knock is a different fact from a landing — it becomes a
+        // different sound, and it can break glass from the side.
+        knock: 0, kn: null, ksurf: null,
         grounded: false,
         surface: null,
         hook: e.hook || null,
@@ -800,6 +815,49 @@ const RUNTIME: &str = r##"
       for (var i = 0; i < cap; i++) {
         var l = landings[i];
         hear('land', l.x, l.y, l.z, l.force, l.pitch, l.surface);
+      }
+    }
+
+    // A knock is a hit into a *wall*, not a floor. Collected and capped the
+    // same way, because a shelf sliding sideways is eight boxes at once and
+    // eight knocks is a click. One clock per body, so a rule holding a crate
+    // against a wall gets a knock and then silence rather than a buzz.
+    var knocks = [];
+    for (var i = 0; i < bodies.length; i++) {
+      var b = bodies[i];
+      if (b.knock <= 120) continue;
+      var e = b.e;
+      if (e.knockAt !== undefined && clock - e.knockAt < KNOCK_COOLDOWN) continue;
+      e.knockAt = clock;
+      var surface = materialName(b.ksurf);
+      // A surface that can break, breaks from the side too — the same fact,
+      // the same `breaks:` field, a different direction of arrival.
+      var canBreak = b.ksurf && b.ksurf.fields && b.ksurf.fields.breaks;
+      if (canBreak && b.knock >= (MATERIALS[surface] || MATERIALS.wood).toughness) {
+        b.ksurf.alive = false;
+        hear('crack',
+             b.ksurf.x + b.ksurf.w / 2,
+             b.ksurf.y + b.ksurf.h / 2,
+             b.ksurf.z || 0, 1.3, 1, surface);
+      }
+      var kx = e.x + e.w / 2, ky = e.y + e.h / 2, kz = e.z || 0;
+      var kforce = Math.min(1, 0.25 + 0.75 * b.knock / 900);
+      var kair = acoustics(kx, ky, kz);
+      var kdx = kx - W / 2, kdy = ky - H / 2, kdz = kz - camZ;
+      var kloud = kair.through /
+        (1 + (kdx * kdx + kdy * kdy + kdz * kdz) / (REF_DISTANCE * REF_DISTANCE)) * kforce;
+      if (kloud > 0.01) {
+        knocks.push({ x: kx, y: ky, z: kz, force: kforce, surface: surface,
+                      pitch: 1 + b.knock / GAME_SPEED_OF_SOUND, loud: kloud });
+      }
+    }
+    if (knocks.length) {
+      knocks.sort(function (a, b) { return b.loud - a.loud; });
+      var kcap = Math.min(knocks.length, MAX_THUDS);
+      for (var i = 0; i < kcap; i++) {
+        var k = knocks[i];
+        hear('knock', k.x, k.y, k.z, k.force, k.pitch, k.surface);
+        knocksHeard++;
       }
     }
 
@@ -972,6 +1030,22 @@ const RUNTIME: &str = r##"
     glass: { from: 1800, to: 1400, ms: 45,  level: 0.16, type: "sine" },
     metal: { from: 900,  to: 800,  ms: 130, level: 0.22, type: "sine" }
   };
+
+  // A *sideways* hit: a crate shoved into a wall, a bag clipping a post. Same
+  // surface, same place, different event — an edge touches, so it is shorter
+  // and higher than a landing. The table is `Material::knock` in kiwi-core.
+  var KNOCKS = {
+    wood:  { from: 320,  to: 170,  ms: 55,  level: 0.30, type: "triangle" },
+    stone: { from: 240,  to: 130,  ms: 45,  level: 0.28, type: "triangle" },
+    glass: { from: 2100, to: 1600, ms: 35,  level: 0.18, type: "sine" },
+    metal: { from: 1100, to: 980,  ms: 120, level: 0.24, type: "sine" }
+  };
+
+  // How long a body must be quiet before its next knock counts. A rule that
+  // drives a body into a wall rewrites its speed every frame; without one clock
+  // per body the wall would answer sixty times a second.
+  var KNOCK_COOLDOWN = 0.12;
+  var knocksHeard = 0;
 
   function materialOf(e) {
     var f = e.fields || {};
@@ -1416,6 +1490,9 @@ const RUNTIME: &str = r##"
     } else if (kind === 'land') {
       var im = IMPACTS[material] || IMPACTS.wood;
       voice(im.from, im.to, im.ms, im.type, gain * im.level, 0);
+    } else if (kind === 'knock') {
+      var kn = KNOCKS[material] || KNOCKS.wood;
+      voice(kn.from, kn.to, kn.ms, kn.type, gain * kn.level, 0);
     } else if (kind === 'crack') {
       var cr = CRACKS[material] || CRACKS.wood;
       voice(cr.from, cr.to, cr.ms, cr.type, gain * cr.level, 0);
@@ -1440,6 +1517,9 @@ const RUNTIME: &str = r##"
       if (kind === 'land') {
         var em = IMPACTS[material] || IMPACTS.wood;
         voice(em.from, em.to, em.ms, em.type, egain * em.level, echo.delay, epan, ecut);
+      } else if (kind === 'knock') {
+        var ek = KNOCKS[material] || KNOCKS.wood;
+        voice(ek.from, ek.to, ek.ms, ek.type, egain * ek.level, echo.delay, epan, ecut);
       } else if (kind === 'jump') {
         voice(420, 660, 130, 'sine', egain * 0.22, echo.delay, epan, ecut);
       } else {
@@ -1657,6 +1737,7 @@ const RUNTIME: &str = r##"
       var e = named(name);
       return e ? (e.steps || 0) : 0;
     },
+    knocks: function () { return knocksHeard; },
     hear: function (kind, x, y, z, force, pitch, material) {
       hear(kind, x, y, z, force, pitch, material);
     }
