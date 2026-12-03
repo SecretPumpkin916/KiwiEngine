@@ -592,20 +592,20 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   walls and a corner answers twice, which is a different room from one echo. A
   box never reflects off itself, and glass reflects less than stone and takes
   less of the top, because those are the material's numbers.
-- **A corner answers again.** The first reflections take the first three voices;
-  whatever the budget has left goes to paths that bounced *twice* — off one wall,
-  then off another. Same image-source method, applied twice: mirror the source
-  across the first wall it will hit, mirror that across the second, and the line
-  from the ear to the twice-mirrored point crosses both boxes where the sound
-  actually bounced. Validating those two crossings against each other is the
-  whole difficulty; picking each bounce independently gives paths that miss.
-  A path that would have to pass through a *third* wall is dropped rather than
-  bent, only the five surfaces nearest the sound are paired up (pairs are
-  quadratic, and the far walls only ever land in the tail), and a second bounce
-  is quieter and duller than a first by construction — it was absorbed twice and
-  it travelled further. It is a detail of the early field, not a second sound.
-  Reflecting surfaces are drawn from the same geometry: take a wall away and the
-  answer it was half of goes with it.
+- **A corner answers again, up to three surfaces.** The first reflections take
+  the first three voices; whatever the budget has left goes to paths that bounced
+  *twice*, and only then to paths that bounced three times. All three orders use
+  one image-source rule: list the surfaces in travel order, mirror the source
+  across them in reverse, then walk the unfolded line from the ear back to the
+  source. Every crossing must land on the face that produced it, and every
+  segment must clear the surfaces that did not take part. Picking each bounce
+  independently gives paths that miss; validating them as one unfolded path does
+  not. Only the five surfaces nearest the sound are enumerated for a second
+  bounce, and four for a third, without revisiting one surface on a path:
+  permutations grow factorially, and far walls only ever land in the tail. A longer bounce is quieter and duller by construction — it
+  was absorbed at every surface and travelled further. It is a detail of the early
+  field, not another sound. Reflecting surfaces are drawn from the same geometry:
+  take a wall away and the answer it was part of goes with it.
 - The whole model lives in one place — `crates/kiwi-core/src/acoustics.rs` — and
   is reimplemented term for term in the other three targets, because a browser
   build that hears a different room is a different game.
@@ -703,11 +703,9 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   ~89 000 px/s at this scale, where a 900 px/s fall shifts the pitch by one
   percent — inaudible. The engine uses 2 400, and says so.
 
-Still absent, and not claimed: more than two bounces (a third reflection would
-need its three crossings validated against each other, and the budget stops
-being obvious long before that), any **deformation** — a surface can break and
-be gone, but it cannot dent, bend or crack part-way — and any **shape but a
-box**: every body in every target is an oriented cuboid. Diffraction is
+Still absent, and not claimed: more than three bounces, any **deformation** — a
+surface can break and be gone, but it cannot dent, bend or crack part-way — and
+any **shape but a box**: every body in every target is an oriented cuboid. Diffraction is
 approximated by the corner detour, which is the right *shape* and not the right
 physics.
 

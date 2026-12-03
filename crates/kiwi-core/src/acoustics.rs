@@ -189,6 +189,9 @@ pub struct Bounce {
     pub gain: f32,
     /// How much of the top the bounce took, 0..1.
     pub dull: f32,
+    /// How many surfaces the sound touched on the way here. A voice budget
+    /// limits how many are played; this says which kind of path each one is.
+    pub order: usize,
 }
 
 /// Sound travels at 2400 px/s here, the same number the Doppler uses. It is not
@@ -205,17 +208,26 @@ pub fn echo(ear: [f32; 3], src: [f32; 3], walls: &[Wall]) -> Option<Bounce> {
     echoes(ear, src, walls, 1).pop()
 }
 
-/// How many surfaces a second bounce may be built from: the nearest to the
-/// source. Pairs are quadratic — five walls are twenty pairs and sixteen faces
-/// each, which is cheap; a level's worth of walls is not, and the far ones only
-/// ever put their double bounce into the tail anyway.
+/// How many surfaces a higher-order bounce may be built from: the nearest to
+/// the source. Permutations grow factorially — five walls give sixty ordered
+/// triples and sixty-four face choices each — so the cap is part of the model,
+/// and the far ones only ever put their long bounce into the tail anyway.
 const NEAR_WALLS: usize = 5;
 
-/// The latest a second reflection can arrive and still be heard as an early
-/// reflection rather than as reverb. Longer than the first-order window because
-/// the path is longer by construction: a bounce off two walls is a lap of the
-/// room, not a step to the side.
+/// The latest a higher-order reflection can arrive and still be heard as an
+/// early reflection rather than as reverb. Longer than the first-order window
+/// because the path is longer by construction: a bounce around the room is not
+/// a step to the side.
 const LATE: f32 = 0.5;
+
+/// The deepest early-reflection path. This is not a voice count: one first-order
+/// reflection may use every available voice, while three are tried only when
+/// the first two orders left a slot open.
+pub const MAX_ORDER: usize = 3;
+
+/// Three bounces are sixty ordered triples at five walls, against twelve at
+/// four. The extra wall is rarely worth a third of the frame's echo budget.
+const NEAR_TRIPLE: usize = 4;
 
 /// The surfaces a sound can bounce off: every box except the one it is inside.
 ///
@@ -243,15 +255,14 @@ fn gap_at(at: Aabb, p: [f32; 3]) -> f32 {
     d.sqrt()
 }
 
-/// Up to `max` first reflections, loudest first.
+/// Up to `max` early reflections, lower orders first.
 ///
 /// One bounce per surface, which is not the same as one bounce in the room: a
-/// corridor answers from both walls, and a corner answers twice. A second
-/// reflection — wall, then another wall — is what turns a corner into a flutter
-/// and a crate into a box that rings; it fills whatever slots the first
-/// reflections leave, and never displaces one. It is still not a ray tracer:
-/// only the nearest few walls are paired up, and a path that would have to go
-/// through a third wall is dropped rather than bent round it.
+/// corridor answers from both walls, and a corner answers twice. Second- and
+/// third-order paths fill whatever slots the first reflections leave, and never
+/// displace one. It is still not a ray tracer: only the nearest few walls are
+/// enumerated, and a path through a wall that did not take part is dropped
+/// rather than bent round it.
 pub fn echoes(ear: [f32; 3], src: [f32; 3], walls: &[Wall], max: usize) -> Vec<Bounce> {
     let direct = distance(ear, src);
     if direct < 1.0 || max == 0 {
@@ -264,12 +275,15 @@ pub fn echoes(ear: [f32; 3], src: [f32; 3], walls: &[Wall], max: usize) -> Vec<B
     let mut found = first_order(ear, src, &walls);
     found.sort_by(|a, b| b.gain.total_cmp(&a.gain));
     found.truncate(max);
-    // The tail of the early field: two walls, and the slots nobody took. In a
-    // corridor that is the third voice; in a room with three walls answering
-    // there is no room left, which is right — three first reflections already
-    // carry more energy than a fourth arriving late.
-    if found.len() < max {
-        found.extend(second_order(ear, src, &walls, max - found.len()));
+    // The tail of the early field: longer paths, and only the slots nobody
+    // took. In a room with three walls answering there is no room left, which
+    // is right — three first reflections already carry more energy than a
+    // fourth arriving late.
+    for order in 2..=MAX_ORDER {
+        if found.len() == max {
+            break;
+        }
+        found.extend(higher_order(ear, src, &walls, max - found.len(), order));
     }
     found
 }
@@ -319,6 +333,7 @@ fn first_order(ear: [f32; 3], src: [f32; 3], walls: &[Wall]) -> Vec<Bounce> {
                     delay,
                     gain,
                     dull: (absorb * 2.0).clamp(0.0, 0.6),
+                    order: 1,
                 };
                 if best.is_none_or(|b| candidate.gain > b.gain) {
                     best = Some(candidate);
@@ -332,97 +347,161 @@ fn first_order(ear: [f32; 3], src: [f32; 3], walls: &[Wall]) -> Vec<Bounce> {
     found
 }
 
-/// Second-order reflections: off one wall, then off another.
+/// Higher-order reflections by the image-source method.
 ///
-/// The image-source method, twice. Mirror the source across the first wall it
-/// hits, then mirror *that* across the second, and the straight line from the
-/// ear to the twice-mirrored point is the path; the two crossings of that line
-/// with the two boxes are where it bounced. Doing it in this order — the second
-/// wall first, then the first — is what makes the two points obey each other;
-/// picking each bounce independently gives paths that miss.
+/// `path` lists the surfaces in travel order, source to ear. Mirror the source
+/// across them in reverse (last first); the line from the ear to that multiply
+/// mirrored point crosses every surface where the sound bounced. Each crossing
+/// is then checked against the face that produced it, and every segment is
+/// checked against the walls that did not take part. This is the same algorithm
+/// for two bounces and for three, rather than three hand-written special cases.
 ///
-/// Only the nearest `NEAR_WALLS` surfaces are paired, and a path that would
-/// have to pass through some *third* wall is dropped: sound does not take a
-/// detour through a wall to make an echo, and the tail already covers the
-/// energy that would have gone that way.
-fn second_order(ear: [f32; 3], src: [f32; 3], walls: &[Wall], max: usize) -> Vec<Bounce> {
-    if max == 0 || walls.len() < 2 {
+/// Only the nearest `NEAR_WALLS` surfaces are enumerated, without revisiting a
+/// surface on one path. Higher orders are increasingly expensive, so `MAX_ORDER`
+/// is deliberately small and they only run when the earlier orders left voice
+/// slots unused.
+fn higher_order(
+    ear: [f32; 3],
+    src: [f32; 3],
+    walls: &[Wall],
+    max: usize,
+    order: usize,
+) -> Vec<Bounce> {
+    if max == 0 || order < 2 || walls.len() < order {
         return Vec::new();
     }
-    let direct = distance(ear, src);
-    let mut near: Vec<(usize, Wall)> = walls.iter().copied().enumerate().collect();
-    near.sort_by(|(_, a), (_, b)| gap_at(a.at, src).total_cmp(&gap_at(b.at, src)));
-    near.truncate(NEAR_WALLS);
-
-    let mut found: Vec<Bounce> = Vec::new();
-    for (ia, (wa, a)) in near.iter().enumerate() {
-        for (ib, (wb, b)) in near.iter().enumerate() {
-            if ia == ib {
-                continue;
-            }
-            for axis_b in [0, 2] {
-                for side_b in [-1.0f32, 1.0] {
-                    let face_b = b.at.c[axis_b] + side_b * b.at.h[axis_b];
-                    let mut first = src;
-                    first[axis_b] = 2.0 * face_b - src[axis_b];
-                    for axis_a in [0, 2] {
-                        for side_a in [-1.0f32, 1.0] {
-                            let face_a = a.at.c[axis_a] + side_a * a.at.h[axis_a];
-                            let mut second = first;
-                            second[axis_a] = 2.0 * face_a - first[axis_a];
-                            let Some((ta, _)) = a.at.crossing(ear, second) else {
-                                continue;
-                            };
-                            let pa = lerp(ear, second, ta);
-                            // The mirrored face has to be the one the sound
-                            // actually meets; mirroring across the far face
-                            // puts the bounce on the wrong side of the slab.
-                            if (pa[axis_a] - face_a).abs() > 1.5 {
-                                continue;
-                            }
-                            let Some((tb, _)) = b.at.crossing(pa, first) else {
-                                continue;
-                            };
-                            let pb = lerp(pa, first, tb);
-                            if (pb[axis_b] - face_b).abs() > 1.5 {
-                                continue;
-                            }
-                            let path = distance(ear, pa) + distance(pa, pb) + distance(pb, src);
-                            let delay = (path - direct) / ECHO_SPEED;
-                            if !(0.004..=LATE).contains(&delay) {
-                                continue;
-                            }
-                            if blocked(walls, &[(ear, pa), (pa, pb), (pb, src)], &[*wa, *wb]) {
-                                continue;
-                            }
-                            let ra = reflect(a.material);
-                            let rb = reflect(b.material);
-                            // Two hops, each costing what a single hop costs,
-                            // plus the extra spreading of a longer way round.
-                            let gain = 0.25 * (direct / path) * ra * rb;
-                            // Softer than the first-order floor on purpose: a
-                            // second bounce is a detail of the early field, not
-                            // a second sound. Below this it would be masked by
-                            // the tail it arrives in.
-                            if gain < 0.012 {
-                                continue;
-                            }
-                            found.push(Bounce {
-                                at: pb,
-                                delay,
-                                gain,
-                                dull: (absorb(a.material) * 4.0 + absorb(b.material) * 4.0)
-                                    .clamp(0.0, 0.75),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let mut near: Vec<usize> = (0..walls.len()).collect();
+    near.sort_by(|&a, &b| gap_at(walls[a].at, src).total_cmp(&gap_at(walls[b].at, src)));
+    near.truncate(if order == 3 { NEAR_TRIPLE } else { NEAR_WALLS });
+    let mut chosen: Vec<usize> = Vec::with_capacity(order);
+    let mut used = vec![false; walls.len()];
+    let mut found = Vec::new();
+    enumerate(
+        ear,
+        src,
+        walls,
+        &near,
+        order,
+        &mut chosen,
+        &mut used,
+        &mut found,
+    );
     found.sort_by(|a, b| b.gain.total_cmp(&a.gain));
     found.truncate(max);
     found
+}
+
+fn enumerate(
+    ear: [f32; 3],
+    src: [f32; 3],
+    walls: &[Wall],
+    near: &[usize],
+    order: usize,
+    chosen: &mut Vec<usize>,
+    used: &mut [bool],
+    found: &mut Vec<Bounce>,
+) {
+    if chosen.len() == order {
+        check_path(ear, src, walls, chosen, found);
+        return;
+    }
+    for &i in near {
+        if used[i] {
+            continue;
+        }
+        used[i] = true;
+        chosen.push(i);
+        enumerate(ear, src, walls, near, order, chosen, used, found);
+        chosen.pop();
+        used[i] = false;
+    }
+}
+
+fn check_path(
+    ear: [f32; 3],
+    src: [f32; 3],
+    walls: &[Wall],
+    chosen: &[usize],
+    found: &mut Vec<Bounce>,
+) {
+    // Four vertical faces per wall. A small base-four counter enumerates them
+    // without a separate recursive helper for each path.
+    for mut code in 0..4usize.pow(chosen.len() as u32) {
+        let mut faces = Vec::with_capacity(chosen.len());
+        for _ in chosen {
+            faces.push([(0usize, -1.0f32), (0, 1.0), (2, -1.0), (2, 1.0)][code & 3]);
+            code >>= 2;
+        }
+        let mut image = src;
+        for (step, &i) in chosen.iter().rev().enumerate() {
+            let (axis, side) = faces[step];
+            let face = walls[i].at.c[axis] + side * walls[i].at.h[axis];
+            image[axis] = 2.0 * face - image[axis];
+        }
+
+        // Walk the unfolded path from the ear back to the source. The image of
+        // the next leg changes after every bounce; using that image is what
+        // makes the crossings agree instead of being chosen independently.
+        let mut segments = Vec::with_capacity(chosen.len() + 1);
+        let mut points = Vec::with_capacity(chosen.len());
+        let mut from = ear;
+        let mut unfolded = image;
+        let mut path = 0.0;
+        let mut valid = true;
+        for (step, &i) in chosen.iter().enumerate() {
+            let wall = walls[i];
+            let Some((t, _)) = wall.at.crossing(from, unfolded) else {
+                valid = false;
+                break;
+            };
+            let at = lerp(from, unfolded, t);
+            let (axis, side) = faces[chosen.len() - 1 - step];
+            let face = wall.at.c[axis] + side * wall.at.h[axis];
+            if (at[axis] - face).abs() > 1.5 {
+                valid = false;
+                break;
+            }
+            path += distance(from, at);
+            segments.push((from, at));
+            points.push(at);
+            from = at;
+            if step + 1 < chosen.len() {
+                let (axis, side) = faces[chosen.len() - 1 - step];
+                let face = walls[i].at.c[axis] + side * walls[i].at.h[axis];
+                unfolded[axis] = 2.0 * face - unfolded[axis];
+            }
+        }
+        if !valid {
+            continue;
+        }
+        path += distance(from, src);
+        segments.push((from, src));
+        let direct = distance(ear, src);
+        let delay = (path - direct) / ECHO_SPEED;
+        if !(0.004..=LATE).contains(&delay) || blocked(walls, &segments, chosen) {
+            continue;
+        }
+        let mut loss = 0.5f32.powi((chosen.len() - 1) as i32);
+        let mut dull = 0.0;
+        for &i in chosen {
+            loss *= reflect(walls[i].material);
+            dull += absorb(walls[i].material) * 4.0;
+        }
+        let gain = loss * direct / path;
+        // Higher orders are details of the early field, below the first-order
+        // floor on purpose: the diffuse tail already carries this energy.
+        if gain < 0.008 {
+            continue;
+        }
+        found.push(Bounce {
+            // The last surface before the ear gives the echo its direction.
+            at: points[0],
+            delay,
+            gain,
+            dull: dull.clamp(0.0, if chosen.len() == 2 { 0.75 } else { 0.85 }),
+            order: chosen.len(),
+        });
+    }
 }
 
 fn lerp(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -979,7 +1058,9 @@ mod tests {
 
         // One echo would be a different room from two.
         let both = echoes(ear, src, &[left, right], 3);
-        assert_eq!(both.len(), 2, "a corridor answered once: {both:?}");
+        assert_eq!(both.len(), 3, "a corridor answered once: {both:?}");
+        assert_eq!((both[0].order, both[1].order, both[2].order), (1, 1, 2));
+        assert!(both.windows(2).all(|p| p[0].order <= p[1].order));
         assert!(
             both[0].at[2] < 0.0 && both[1].at[2] > 0.0,
             "both on one side"
@@ -990,6 +1071,24 @@ mod tests {
         let third = wall((100.0, 0.0, 0.0), (10.0, 200.0, 200.0));
         assert_eq!(echoes(ear, src, &[left, right, third], 1).len(), 1);
         assert_eq!(echoes(ear, src, &[left, right, third], 0).len(), 0);
+    }
+
+    #[test]
+    fn three_surfaces_can_answer_in_one_path() {
+        let ear = [0.0, 0.0, 0.0];
+        let src = [0.0, 0.0, -60.0];
+        let walls = [
+            wall((0.0, 0.0, -100.0), (240.0, 200.0, 10.0)),
+            wall((0.0, 0.0, 100.0), (240.0, 200.0, 10.0)),
+            wall((100.0, 0.0, 0.0), (10.0, 200.0, 200.0)),
+        ];
+        let found = higher_order(ear, src, &walls, 3, MAX_ORDER);
+        assert!(found.iter().any(|b| b.order == MAX_ORDER), "{found:?}");
+        for b in found {
+            assert!(b.delay >= 0.004 && b.delay <= LATE);
+            assert!(b.gain > 0.0 && b.gain < 0.1);
+            assert!(walls.iter().any(|w| gap_at(w.at, b.at) < 2.0));
+        }
     }
 
     #[test]

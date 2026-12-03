@@ -174,7 +174,15 @@ func _debug_frame(delta: float) -> void:
 			Vector2(gate["x"] + 9.0, gate["y"] + 50.0))
 		var bac := Vector2(ba["x"] + ba.get("w", 0.0) / 2.0, ba["y"] + ba.get("h", 0.0) / 2.0)
 		var bbc := Vector2(bb["x"] + bb.get("w", 0.0) / 2.0, bb["y"] + bb.get("h", 0.0) / 2.0)
+		# Three hand-built surfaces isolate the third-order path from the scene.
+		var third_walls := [
+			{"c": Vector3(0, 0, -100), "h": Vector3(120, 100, 5), "mat": [1.0, 1.0, 1.0, 0.12, 760.0]},
+			{"c": Vector3(0, 0, 100), "h": Vector3(120, 100, 5), "mat": [1.0, 1.0, 1.0, 0.12, 760.0]},
+			{"c": Vector3(100, 0, 0), "h": Vector3(5, 100, 100), "mat": [1.0, 1.0, 1.0, 0.12, 760.0]},
+		]
+		var third_paths := _late_echoes(Vector3.ZERO, Vector3(0, 0, -60), third_walls, 3, 3)
 		var out = {
+			"third_paths": third_paths.size(),
 			"crate_x": c["x"], "crate_vx": c.get("vx", 0.0),
 			"hero_x": find("Player")["x"],
 			"hero_y": find("Player")["y"],
@@ -313,6 +321,10 @@ if (got.pane_alive) {
 }
 if (!(got.weight_y > 400)) {
   fails.push(`the weight stopped on a pane that should be gone: y ${got.weight_y.toFixed(1)}`);
+}
+// 6b. Three surfaces can answer in one path, not only one or two.
+if (!(got.third_paths >= 1)) {
+  fails.push("a three-surface pocket produced no third-order reflection");
 }
 // 6. The crate did not go through the wall at 520.
 if (got.crate_x + 40 > 522) {

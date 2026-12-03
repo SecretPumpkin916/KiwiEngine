@@ -689,9 +689,11 @@ func _ear() -> Vector3:
 # face, and the straight line from the ear to the mirror is the path the bounce
 # took. One per surface, so a corridor answers from both walls.
 const MAX_ECHOES := 3
-# Second bounces are built from the nearest few surfaces only: pairs are
-# quadratic, and the far walls only ever put their double bounce into the tail.
+const MAX_ORDER := 3
+# Higher bounces use only the nearest few surfaces: permutations grow
+# factorially, and far walls only ever put their double bounce into the tail.
 const NEAR_WALLS := 5
+const NEAR_TRIPLE := 4
 
 # Every box a sound can bounce off, minus the one it is inside: a thing does
 # not reflect off itself.
@@ -755,88 +757,110 @@ func _first_echoes(ear: Vector3, src: Vector3, walls: Array) -> Array:
 					"at": ear + (mirror - ear) * t0,
 					"delay": delay,
 					"gain": loud,
-					"dull": min(0.6, absorb * 2.0),
-				}
+				"dull": min(0.6, absorb * 2.0),
+				"order": 1,
+			}
 		if not best.is_empty():
 			found.append(best)
 	found.sort_custom(func(a, b): return a["gain"] > b["gain"])
 	return found
 
-# Off one wall, then off another: mirror the source across the first wall it
-# hits, mirror that across the second, and the line from the ear to the
-# twice-mirrored point crosses both boxes where the sound actually bounced.
-# A path that would have to go through a third wall is dropped, not bent.
-func _late_echoes(ear: Vector3, src: Vector3, walls: Array, budget: int) -> Array:
+# Mirror the source across the surfaces in reverse travel order, then walk the
+# unfolded line back to the source. The same rule serves orders two and three.
+func _surface_orders(near: Array, depth: int, chosen: Array, used: Array, out: Array) -> void:
+	if chosen.size() == depth:
+		out.append(chosen.duplicate())
+		return
+	for i in near:
+		if used.has(i):
+			continue
+		used.append(i)
+		chosen.append(i)
+		_surface_orders(near, depth, chosen, used, out)
+		chosen.pop_back()
+		used.pop_back()
+
+func _late_echoes(ear: Vector3, src: Vector3, walls: Array, budget: int, depth: int) -> Array:
+	if walls.size() < depth:
+		return []
 	var direct := ear.distance_to(src)
-	var order: Array = []
+	var near: Array = []
 	for i in walls.size():
-		order.append(i)
-	order.sort_custom(func(a, b): return _box_gap(walls[a], src) < _box_gap(walls[b], src))
-	if order.size() > NEAR_WALLS:
-		order = order.slice(0, NEAR_WALLS)
+		near.append(i)
+	near.sort_custom(func(a, b): return _box_gap(walls[a], src) < _box_gap(walls[b], src))
+	var cap := NEAR_TRIPLE if depth == 3 else NEAR_WALLS
+	if near.size() > cap:
+		near = near.slice(0, cap)
+	var orders: Array = []
+	_surface_orders(near, depth, [], [], orders)
 	var found: Array = []
-	for ia in order:
-		for ib in order:
-			if ia == ib:
+	var face_choices := [[0, -1.0], [0, 1.0], [2, -1.0], [2, 1.0]]
+	for chosen in orders:
+		for code in range(4 ** depth):
+			var bits := code
+			var picked: Array = []
+			var image := src
+			for k in depth:
+				picked.append(face_choices[bits & 3])
+				bits >>= 2
+			for k in range(depth - 1, -1, -1):
+				var w: Dictionary = walls[chosen[k]]
+				var f: Array = picked[k]
+				var face: float = w["c"][f[0]] + f[1] * w["h"][f[0]]
+				image[f[0]] = 2.0 * face - image[f[0]]
+			var from := ear
+			var path := 0.0
+			var segments: Array = []
+			var points: Array = []
+			var valid := true
+			for k in depth:
+				var w: Dictionary = walls[chosen[k]]
+				var f: Array = picked[k]
+				var face: float = w["c"][f[0]] + f[1] * w["h"][f[0]]
+				var span := _crossing(from, image, w["c"], w["h"])
+				if span.size() == 0:
+					valid = false
+					break
+				var at: Vector3 = from + (image - from) * span[0]
+				if abs(at[f[0]] - face) > 1.5:
+					valid = false
+					break
+				path += from.distance_to(at)
+				segments.append([from, at])
+				points.append(at)
+				from = at
+				image[f[0]] = 2.0 * face - image[f[0]]
+			if not valid:
 				continue
-			var wall_a: Dictionary = walls[ia]
-			var wall_b: Dictionary = walls[ib]
-			var ca: Vector3 = wall_a["c"]
-			var ha: Vector3 = wall_a["h"]
-			var mat_a: Array = wall_a["mat"]
-			var cb: Vector3 = wall_b["c"]
-			var hb: Vector3 = wall_b["h"]
-			var mat_b: Array = wall_b["mat"]
-			for kb in [0, 2]:
-				for sb in [-1.0, 1.0]:
-					var face_b: float = cb[kb] + sb * hb[kb]
-					var first := src
-					first[kb] = 2.0 * face_b - src[kb]
-					for ka in [0, 2]:
-						for sa in [-1.0, 1.0]:
-							var face_a: float = ca[ka] + sa * ha[ka]
-							var second := first
-							second[ka] = 2.0 * face_a - first[ka]
-							var span_a := _crossing(ear, second, ca, ha)
-							if span_a.size() == 0:
-								continue
-							var pa: Vector3 = ear + (second - ear) * span_a[0]
-							# The mirrored face must be the one the sound meets.
-							if abs(pa[ka] - face_a) > 1.5:
-								continue
-							var span_b := _crossing(pa, first, cb, hb)
-							if span_b.size() == 0:
-								continue
-							var pb: Vector3 = pa + (first - pa) * span_b[0]
-							if abs(pb[kb] - face_b) > 1.5:
-								continue
-							var path := ear.distance_to(pa) + pa.distance_to(pb) + pb.distance_to(src)
-							var delay: float = (path - direct) / ECHO_SPEED
-							if delay < 0.004 or delay > 0.5:
-								continue
-							if _in_the_way(walls, ia, ib, [[ear, pa], [pa, pb], [pb, src]]):
-								continue
-							var ra: float = max(0.0, 1.0 - 0.18 * mat_a[1])
-							var rb: float = max(0.0, 1.0 - 0.18 * mat_b[1])
-							var loud: float = 0.25 * (direct / path) * ra * rb
-							if loud < 0.012:
-								continue
-							found.append({
-								"at": pb,
-								"delay": delay,
-								"gain": loud,
-								"dull": min(0.75, 0.72 * (mat_a[1] + mat_b[1])),
-							})
+			path += from.distance_to(src)
+			segments.append([from, src])
+			var delay: float = (path - direct) / ECHO_SPEED
+			if delay < 0.004 or delay > 0.5 or _in_the_way(walls, chosen, segments):
+				continue
+			var loud := pow(0.5, depth - 1) * direct / path
+			var dull := 0.0
+			for i in chosen:
+				var absorb: float = 0.18 * walls[i]["mat"][1]
+				loud *= max(0.0, 1.0 - absorb)
+				dull += absorb * 4.0
+			if loud < 0.008:
+				continue
+			found.append({
+				"at": points[0],
+				"delay": delay,
+				"gain": loud,
+				"dull": min(0.75 if depth == 2 else 0.85, dull),
+				"order": depth,
+			})
 	found.sort_custom(func(a, b): return a["gain"] > b["gain"])
 	if found.size() > budget:
 		found = found.slice(0, budget)
 	return found
 
-# Does any wall other than the two that did the bouncing stand across one of
-# these segments? The list is already free of the box the sound came from.
-func _in_the_way(walls: Array, ia: int, ib: int, segments: Array) -> bool:
+# Does any wall that did not take part stand across one of these segments?
+func _in_the_way(walls: Array, used: Array, segments: Array) -> bool:
 	for i in walls.size():
-		if i == ia or i == ib:
+		if used.has(i):
 			continue
 		var w: Dictionary = walls[i]
 		for seg in segments:
@@ -852,11 +876,12 @@ func _echoes(ear: Vector3, src: Vector3) -> Array:
 	var found: Array = _first_echoes(ear, src, walls)
 	if found.size() > MAX_ECHOES:
 		found = found.slice(0, MAX_ECHOES)
-	# Whatever the first reflections left of the budget goes to the paths that
-	# bounced twice: in a corridor that is the third answer, in a corner the
-	# flutter. A fourth voice is not added for it.
-	if found.size() < MAX_ECHOES:
-		found.append_array(_late_echoes(ear, src, walls, MAX_ECHOES - found.size()))
+	# Lower orders get first claim on the voice budget. Only a spare slot pays
+	# for a longer path; a fourth voice is never added for it.
+	for depth in range(2, MAX_ORDER + 1):
+		if found.size() >= MAX_ECHOES:
+			break
+		found.append_array(_late_echoes(ear, src, walls, MAX_ECHOES - found.size(), depth))
 	return found
 
 func _play_due_echoes(_delta: float) -> void:

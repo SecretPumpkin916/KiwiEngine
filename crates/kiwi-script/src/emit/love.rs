@@ -1066,10 +1066,12 @@ local ECHO_SPEED = 2400
 -- First reflections, loudest first: one per surface, so a corridor answers
 -- from both walls.
 local MAX_ECHOES = 3
+local MAX_ORDER = 3
 
--- Second bounces are built from the nearest few surfaces only: pairs are
--- quadratic, and the far walls only ever put their double bounce into the tail.
+-- Higher bounces use only the nearest few surfaces: permutations grow
+-- factorially, and far walls only ever put their double bounce into the tail.
 local NEAR_WALLS = 5
+local NEAR_TRIPLE = 4
 
 -- Every box a sound can bounce off, minus the one it is inside: a thing does
 -- not reflect off itself.
@@ -1135,6 +1137,7 @@ local function first_echoes(ear, src, walls)
                                 delay = delay,
                                 gain = loud,
                                 dull = math.min(0.6, absorb * 2),
+                                order = 1,
                             }}
                         end
                     end
@@ -1147,11 +1150,12 @@ local function first_echoes(ear, src, walls)
     return found
 end
 
--- Does any wall other than the two that did the bouncing stand across one of
--- these segments? The list is already free of the box the sound came from.
-local function in_the_way(walls, ia, ib, segments)
+-- Does any wall that did not take part stand across one of these segments?
+local function in_the_way(walls, used, segments)
     for i, w in ipairs(walls) do
-        if i ~= ia and i ~= ib then
+        local took_part = false
+        for _, j in ipairs(used) do if i == j then took_part = true; break end end
+        if not took_part then
             for _, seg in ipairs(segments) do
                 if crossing(seg[1], seg[2], w.c, w.h) then return true end
             end
@@ -1160,68 +1164,86 @@ local function in_the_way(walls, ia, ib, segments)
     return false
 end
 
--- Off one wall, then off another: mirror the source across the first wall it
--- hits, mirror that across the second, and the line from the ear to the
--- twice-mirrored point crosses both boxes where the sound actually bounced.
--- A path that would have to go through a third wall is dropped, not bent.
-local function late_echoes(ear, src, walls, budget)
+-- Mirror the source across the surfaces in reverse travel order, then walk the
+-- unfolded line back to the source. The same rule serves orders two and three.
+local function late_echoes(ear, src, walls, budget, depth)
+    if #walls < depth then return {{}} end
     local direct = dist3(ear, src)
-    local order = {{}}
-    for i = 1, #walls do order[i] = i end
-    table.sort(order, function(a, b)
+    local near = {{}}
+    for i = 1, #walls do near[i] = i end
+    table.sort(near, function(a, b)
         return box_gap(walls[a], src) < box_gap(walls[b], src)
     end)
-    while #order > NEAR_WALLS do table.remove(order) end
-    local found = {{}}
-    for _, ia in ipairs(order) do
-        for _, ib in ipairs(order) do
-            if ia ~= ib then
-                local wa, wb = walls[ia], walls[ib]
-                for _, kb in ipairs({{ 1, 3 }}) do
-                    for _, sb in ipairs({{ -1, 1 }}) do
-                        local face_b = wb.c[kb] + sb * wb.h[kb]
-                        local first = {{ src[1], src[2], src[3] }}
-                        first[kb] = 2 * face_b - src[kb]
-                        for _, ka in ipairs({{ 1, 3 }}) do
-                            for _, sa in ipairs({{ -1, 1 }}) do
-                                local face_a = wa.c[ka] + sa * wa.h[ka]
-                                local second = {{ first[1], first[2], first[3] }}
-                                second[ka] = 2 * face_a - first[ka]
-                                local ta = crossing(ear, second, wa.c, wa.h)
-                                if ta then
-                                    local pa = lerp3(ear, second, ta)
-                                    -- The mirrored face must be the one the
-                                    -- sound actually meets.
-                                    if math.abs(pa[ka] - face_a) <= 1.5 then
-                                        local tb = crossing(pa, first, wb.c, wb.h)
-                                        if tb then
-                                            local pb = lerp3(pa, first, tb)
-                                            local path = dist3(ear, pa) + dist3(pa, pb) + dist3(pb, src)
-                                            local delay = (path - direct) / ECHO_SPEED
-                                            local segments = {{ {{ ear, pa }}, {{ pa, pb }}, {{ pb, src }} }}
-                                            if delay >= 0.004 and delay <= 0.5
-                                                and math.abs(pb[kb] - face_b) <= 1.5
-                                                and not in_the_way(walls, ia, ib, segments) then
-                                                local ra = math.max(0, 1 - 0.18 * wa.mat[2])
-                                                local rb = math.max(0, 1 - 0.18 * wb.mat[2])
-                                                local loud = 0.25 * (direct / path) * ra * rb
-                                                if loud >= 0.012 then
-                                                    found[#found + 1] = {{
-                                                        at = pb,
-                                                        delay = delay,
-                                                        gain = loud,
-                                                        dull = math.min(0.75, 0.72 * (wa.mat[2] + wb.mat[2])),
-                                                    }}
-                                                end
-                                            end
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
+    local cap = depth == 3 and NEAR_TRIPLE or NEAR_WALLS
+    while #near > cap do table.remove(near) end
+    local orders, chosen, used = {{}}, {{}}, {{}}
+    local function walk()
+        if #chosen == depth then
+            local copy = {{}}
+            for i = 1, depth do copy[i] = chosen[i] end
+            orders[#orders + 1] = copy
+            return
+        end
+        for _, i in ipairs(near) do
+            if not used[i] then
+                used[i] = true; chosen[#chosen + 1] = i
+                walk()
+                chosen[#chosen] = nil; used[i] = nil
             end
+        end
+    end
+    walk()
+    local found = {{}}
+    local faces = {{ {{ 1, -1 }}, {{ 1, 1 }}, {{ 3, -1 }}, {{ 3, 1 }} }}
+    for _, path in ipairs(orders) do
+        for code = 0, 4 ^ depth - 1 do
+          repeat
+            local bits, picked = code, {{}}
+            local image = {{ src[1], src[2], src[3] }}
+            for k = 1, depth do
+                picked[k] = faces[(bits & 3) + 1]
+                bits = math.floor(bits / 4)
+            end
+            for k = depth, 1, -1 do
+                local w, f = walls[path[k]], picked[k]
+                local face = w.c[f[1]] + f[2] * w.h[f[1]]
+                image[f[1]] = 2 * face - image[f[1]]
+            end
+            local from, length, segments, points = ear, 0, {{}}, {{}}
+            local valid = true
+            for k = 1, depth do
+                local w, f = walls[path[k]], picked[k]
+                local face = w.c[f[1]] + f[2] * w.h[f[1]]
+                local t = crossing(from, image, w.c, w.h)
+                if not t then valid = false; break end
+                local at = lerp3(from, image, t)
+                if math.abs(at[f[1]] - face) > 1.5 then valid = false; break end
+                length = length + dist3(from, at)
+                segments[#segments + 1] = {{ from, at }}
+                points[#points + 1] = at
+                from = at
+                image[f[1]] = 2 * face - image[f[1]]
+            end
+            if not valid then break end
+            length = length + dist3(from, src)
+            segments[#segments + 1] = {{ from, src }}
+            local delay = (length - direct) / ECHO_SPEED
+            if delay < 0.004 or delay > 0.5 or in_the_way(walls, path, segments) then
+                break
+            end
+            local loud = 0.5 ^ (depth - 1) * direct / length
+            local dull = 0
+            for _, i in ipairs(path) do
+                local absorb = 0.18 * walls[i].mat[2]
+                loud = loud * math.max(0, 1 - absorb)
+                dull = dull + absorb * 4
+            end
+            if loud < 0.008 then break end
+            found[#found + 1] = {{
+                at = points[1], delay = delay, gain = loud,
+                dull = math.min(depth == 2 and 0.75 or 0.85, dull), order = depth,
+            }}
+          until true
         end
     end
     table.sort(found, function(a, b) return a.gain > b.gain end)
@@ -1237,11 +1259,11 @@ echoes_at = function(ear, src)
     local found = first_echoes(ear, src, walls)
     local capped = {{}}
     for i = 1, math.min(#found, MAX_ECHOES) do capped[i] = found[i] end
-    -- Whatever the first reflections left of the budget goes to the paths that
-    -- bounced twice: in a corridor that is the third answer, in a corner the
-    -- flutter. A fourth voice is not added for it.
-    if #capped < MAX_ECHOES then
-        for _, b in ipairs(late_echoes(ear, src, walls, MAX_ECHOES - #capped)) do
+    -- Lower orders get first claim on the voice budget. Only a spare slot pays
+    -- for a longer path; a fourth voice is never added for it.
+    for depth = 2, MAX_ORDER do
+        if #capped >= MAX_ECHOES then break end
+        for _, b in ipairs(late_echoes(ear, src, walls, MAX_ECHOES - #capped, depth)) do
             capped[#capped + 1] = b
         end
     end
@@ -1550,6 +1572,9 @@ _G.kiwi = {{
     ents = function() return ents end,
     echo = function(ear, src) return echoes_at(ear, src)[1] end,
     echoes = function(ear, src) return echoes_at(ear, src) end,
+    reflections = function(ear, src, order)
+        return late_echoes(ear, src, echo_surfaces(src), 3, order or 2)
+    end,
     steps = function() return steps_played end,
     knocks = function() return knocks_played end,
 }}

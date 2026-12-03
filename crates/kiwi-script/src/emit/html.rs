@@ -1379,9 +1379,11 @@ const RUNTIME: &str = r##"
   // because that is the one you hear as a separate event.
   var ECHO_SPEED = 2400;
   var MAX_ECHOES = 3;
-  // Second bounces are built from the nearest few surfaces only: pairs are
-  // quadratic and the far walls only ever land in the tail.
+  var MAX_ORDER = 3;
+  // Higher bounces use only the nearest few surfaces: permutations grow
+  // factorially, and far walls only ever land in the tail.
   var NEAR_WALLS = 5;
+  var NEAR_TRIPLE = 4;
 
   // Every box a sound can bounce off, minus the one it is inside: a thing does
   // not reflect off itself.
@@ -1446,7 +1448,8 @@ const RUNTIME: &str = r##"
             at: lerp3(ear, mirror, t0),
             delay: delay,
             gain: loud,
-            dull: Math.min(0.6, absorb * 2)
+            dull: Math.min(0.6, absorb * 2),
+            order: 1
           };
         }
       }
@@ -1456,72 +1459,71 @@ const RUNTIME: &str = r##"
     return found;
   }
 
-  // Off one wall, then off another: mirror the source across the first wall it
-  // hits, mirror that across the second, and the line from the ear to the
-  // twice-mirrored point crosses both boxes where the sound actually bounced.
-  // A path that would have to go through a third wall is dropped, not bent.
-  function lateEchoes(ear, src, walls, budget) {
-    var direct = dist3(ear, src);
-    var near = walls.slice().sort(function (a, b) {
-      return boxGap(a, src) - boxGap(b, src);
-    }).slice(0, NEAR_WALLS);
-    var found = [];
-    for (var ia = 0; ia < near.length; ia++) {
-      for (var ib = 0; ib < near.length; ib++) {
-        if (ia === ib) continue;
-        var a = near[ia], b = near[ib];
-        for (var kb = 0; kb < 3; kb += 2) {
-          for (var sb = -1; sb <= 1; sb += 2) {
-            var faceB = b.c[kb] + sb * b.h[kb];
-            var first = [src[0], src[1], src[2]];
-            first[kb] = 2 * faceB - src[kb];
-            for (var ka = 0; ka < 3; ka += 2) {
-              for (var sa = -1; sa <= 1; sa += 2) {
-                var faceA = a.c[ka] + sa * a.h[ka];
-                var second = [first[0], first[1], first[2]];
-                second[ka] = 2 * faceA - first[ka];
-                var spanA = crossing(ear, second, a.c, a.h);
-                if (!spanA) continue;
-                var pa = lerp3(ear, second, spanA[0]);
-                // The mirrored face must be the one the sound meets.
-                if (Math.abs(pa[ka] - faceA) > 1.5) continue;
-                var spanB = crossing(pa, first, b.c, b.h);
-                if (!spanB) continue;
-                var pb = lerp3(pa, first, spanB[0]);
-                if (Math.abs(pb[kb] - faceB) > 1.5) continue;
-                var path = dist3(ear, pa) + dist3(pa, pb) + dist3(pb, src);
-                var delay = (path - direct) / ECHO_SPEED;
-                if (delay < 0.004 || delay > 0.5) continue;
-                if (inTheWay(walls, near[ia], near[ib],
-                             [[ear, pa], [pa, pb], [pb, src]])) continue;
-                var ra = Math.max(0, 1 - 0.18 * a.mat.absorption);
-                var rb = Math.max(0, 1 - 0.18 * b.mat.absorption);
-                var loud = 0.25 * (direct / path) * ra * rb;
-                if (loud < 0.012) continue;
-                found.push({
-                  at: pb,
-                  delay: delay,
-                  gain: loud,
-                  dull: Math.min(0.75, 0.72 * (a.mat.absorption + b.mat.absorption))
-                });
-              }
-            }
-          }
+  // Higher orders use the same image-source rule: mirror the source across the
+  // surfaces in reverse travel order, then walk the unfolded line back to the
+  // source. The face and occlusion checks are per segment, not per candidate.
+  function lateEchoes(ear, src, walls, budget, order) {
+    var direct = dist3(ear, src), found = [];
+    if (walls.length < order) return found;
+    var near = walls.map(function (w, i) { return i; }).sort(function (a, b) {
+      return boxGap(walls[a], src) - boxGap(walls[b], src);
+    }).slice(0, order === 3 ? NEAR_TRIPLE : NEAR_WALLS);
+    var chosen = [], used = [];
+    var faces = [[0, -1], [0, 1], [2, -1], [2, 1]];
+    function walk() {
+      if (chosen.length < order) {
+        for (var i = 0; i < near.length; i++) {
+          if (used[near[i]]) continue;
+          used[near[i]] = true; chosen.push(near[i]);
+          walk();
+          chosen.pop(); used[near[i]] = false;
         }
+        return;
+      }
+      for (var code = 0; code < Math.pow(4, order); code++) {
+        var bits = code, picked = [], image = src.slice();
+        for (var k = 0; k < order; k++) {
+          picked.push(faces[bits & 3]); bits >>= 2;
+        }
+        for (var k = order - 1; k >= 0; k--) {
+          var w = walls[chosen[k]], f = picked[k], face = w.c[f[0]] + f[1] * w.h[f[0]];
+          image[f[0]] = 2 * face - image[f[0]];
+        }
+        var from = ear, path = 0, segments = [], points = [], valid = true;
+        for (var k = 0; k < order; k++) {
+          var w = walls[chosen[k]], f = picked[k], face = w.c[f[0]] + f[1] * w.h[f[0]];
+          var span = crossing(from, image, w.c, w.h);
+          if (!span) { valid = false; break; }
+          var at = lerp3(from, image, span[0]);
+          if (Math.abs(at[f[0]] - face) > 1.5) { valid = false; break; }
+          path += dist3(from, at); segments.push([from, at]); points.push(at); from = at;
+          image[f[0]] = 2 * face - image[f[0]];
+        }
+        if (!valid) continue;
+        path += dist3(from, src); segments.push([from, src]);
+        var delay = (path - direct) / ECHO_SPEED;
+        if (delay < 0.004 || delay > 0.5 || inTheWay(walls, chosen, segments)) continue;
+        var loud = Math.pow(0.5, order - 1) * direct / path, dull = 0;
+        for (var k = 0; k < order; k++) {
+          var absorb = 0.18 * walls[chosen[k]].mat.absorption;
+          loud *= Math.max(0, 1 - absorb); dull += absorb * 4;
+        }
+        if (loud < 0.008) continue;
+        found.push({ at: points[0], delay: delay, gain: loud,
+          dull: Math.min(order === 2 ? 0.75 : 0.85, dull), order: order });
       }
     }
+    walk();
     found.sort(function (a, b) { return b.gain - a.gain; });
     return found.slice(0, budget);
   }
 
-  // Does any wall other than the two that did the bouncing stand across one of
-  // these segments? The list is already free of the box the sound came from.
-  function inTheWay(walls, a, b, segments) {
+  // Does any wall that did not take part stand across one of these segments?
+  function inTheWay(walls, used, segments) {
     for (var i = 0; i < walls.length; i++) {
-      var w = walls[i];
-      if (w === a || w === b) continue;
+      if (used.indexOf(i) >= 0) continue;
       for (var s = 0; s < segments.length; s++) {
-        if (crossing(segments[s][0], segments[s][1], w.c, w.h)) return true;
+        if (crossing(segments[s][0], segments[s][1], walls[i].c, walls[i].h)) return true;
       }
     }
     return false;
@@ -1534,11 +1536,10 @@ const RUNTIME: &str = r##"
     if (direct < 1) return [];
     var walls = echoSurfaces(src);
     var found = firstEchoes(ear, src, walls).slice(0, MAX_ECHOES);
-    // Whatever the first reflections left of the budget goes to the paths that
-    // bounced twice: in a corridor that is the third answer, in a corner it is
-    // the flutter. A fourth voice is not added for it.
-    if (found.length < MAX_ECHOES) {
-      found = found.concat(lateEchoes(ear, src, walls, MAX_ECHOES - found.length));
+    // Lower orders always get first claim on the voice budget. Only a spare
+    // slot pays for a longer path; a fourth voice is never added for it.
+    for (var order = 2; order <= MAX_ORDER && found.length < MAX_ECHOES; order++) {
+      found = found.concat(lateEchoes(ear, src, walls, MAX_ECHOES - found.length, order));
     }
     return found;
   }
@@ -1864,6 +1865,10 @@ const RUNTIME: &str = r##"
     tail: function (x, y, z) { return tailAt(x, y, z); },
     echo: function (x, y, z) { return echoesAt(x, y, z)[0] || null; },
     echoes: function (x, y, z) { return echoesAt(x, y, z); },
+    reflections: function (x, y, z, order) {
+      var src = [x, y, z || 0];
+      return lateEchoes([W / 2, H / 2, camZ], src, echoSurfaces(src), 3, order || 2);
+    },
     steps: function (name) {
       if (!name) return stepsTaken;
       var e = named(name);

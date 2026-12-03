@@ -6,6 +6,18 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A reflection off three surfaces.** Early echoes now enumerate a third order
+  after first and second order have taken their share of the three-voice budget.
+  One recursive image-source implementation replaces the hand-written pair loop:
+  mirror across the travel path in reverse, then validate every crossing against
+  its chosen face and every segment against the walls that did not take part.
+  The nearest five surfaces (four for a third bounce) are permuted without
+  repetition; lower orders always
+  win, so a third bounce never crowds out a first. `Bounce.order` records the path
+  length, and the browser, Godot and LÖVE probes each construct a three-surface
+  pocket and require a valid third-order result. The native test checks the same
+  geometry, delay, gain and surface placement.
+
 - **A hinge that knows where to stop.** `weld` fixes a pair's whole relative
   pose; `hinge: 100` fixes only the pivot's radius and bearing and lets the
   leaf turn. `limit: 35` permits 35 degrees either way from the built pose

@@ -323,6 +323,18 @@ if sounds_built < 180 then
     "%d buffers were baked, expected 180 (eighteen sounds, two dry and four rooms)", sounds_built)
 end
 
+-- Three hand-built surfaces isolate a path that needs three bounces.
+local was_alive = {}
+for i, e in ipairs(ents) do was_alive[i] = e.alive; e.alive = false end
+ents[#ents + 1] = { alive = true, solid = true, x = -120, y = -100, z = -100, w = 240, h = 200, d = 10 }
+ents[#ents + 1] = { alive = true, solid = true, x = -120, y = -100, z = 100, w = 240, h = 200, d = 10 }
+ents[#ents + 1] = { alive = true, solid = true, x = 95, y = -100, z = 0, w = 10, h = 200, d = 200 }
+local third = kiwi.reflections({ 0, 0, 0 }, { 0, 0, -60 }, 3)
+if #third < 1 then
+  fails[#fails + 1] = "a three-surface pocket produced no third-order reflection"
+end
+for i, e in ipairs(ents) do if was_alive[i] ~= nil then e.alive = was_alive[i] end end
+
 if #fails > 0 then
   io.stderr:write("x love " .. path .. "\n")
   for _, f in ipairs(fails) do io.stderr:write("         " .. f .. "\n") end
@@ -331,5 +343,6 @@ end
 
 print(string.format(
   "+ love %s\n  crate %.0f -> %.0f px, resting at y %.0f\n  wall unmoved at %.0f, %d voices played, %d buffers baked, %d placed in space" ..
-  (reflect and string.format(", echo %.0f ms off the wall", reflect.delay * 1000) or ", no echo"),
+  (reflect and string.format(", echo %.0f ms off the wall", reflect.delay * 1000) or ", no echo") ..
+  string.format(", %d third-order path(s)", #third),
   path, start_x, crate.x, crate.y, wall.x, played, sounds_built, #panned.positions))

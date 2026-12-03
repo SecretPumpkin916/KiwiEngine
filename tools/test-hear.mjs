@@ -506,6 +506,25 @@ if (!(glassFloor > stoneFloor * 1.2)) {
       `vs stone ${stoneFloor.toFixed(0)} Hz`,
   );
 }
+// 11. Three surfaces in one path. A U-shaped pocket has a route that touches
+//     the near wall, the far wall and the end wall; two bounces cannot describe
+//     it. Lower orders keep priority, and every path still has to clear the
+//     walls that did not take part.
+for (const e of ents) e.alive = false;
+box(W / 2, H / 2, -100, 240, 200, 10);
+box(W / 2, H / 2, 100, 240, 200, 10);
+box(W / 2 + 100, H / 2, 0, 10, 200, 200);
+const thirdOrder = kiwi.reflections(W / 2, H / 2, -60, 3);
+const third = thirdOrder.filter((e) => e.order === 3);
+if (!third.length) {
+  fails.push(`a three-surface pocket produced no third-order path: ${JSON.stringify(thirdOrder)}`);
+} else {
+  if (thirdOrder.length > 3) fails.push(`the three-voice budget grew to ${thirdOrder.length}`);
+  for (const b of third) {
+    if (!(b.delay >= 0.004 && b.delay <= 0.5)) fails.push(`third-order delay ${b.delay}`);
+    if (!(b.gain > 0 && b.gain < 0.1)) fails.push(`third-order gain ${b.gain}`);
+  }
+}
 for (const e of ents) e.alive = false;
 
 if (fails.length) {
@@ -530,5 +549,6 @@ console.log(
     `  tail: stone ${stoneCut.toFixed(0)} Hz / send ${stoneTail.send.toFixed(2)}, ` +
     `glass ${glassCut.toFixed(0)} Hz / send ${glassTail.send.toFixed(2)}\n` +
     `  ceiling: glass ${glassCeiling.toFixed(0)} Hz vs stone ${stoneCeiling.toFixed(0)} Hz; ` +
-    `floor: glass ${glassFloor.toFixed(0)} Hz vs stone ${stoneFloor.toFixed(0)} Hz`,
+    `floor: glass ${glassFloor.toFixed(0)} Hz vs stone ${stoneFloor.toFixed(0)} Hz\n` +
+    `  three-surface paths: ${third.length}, gain ${third.length ? third[0].gain.toFixed(3) : "?"}`,
 );
