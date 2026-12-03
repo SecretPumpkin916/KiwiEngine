@@ -6,6 +6,19 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **The tail is made of the walls.** Reverb used to be chosen by room *size*
+  alone: a stone room and a glass room of the same dimensions baked the same
+  tail. `acoustics::tail` now looks at the four surfaces the listener stands
+  between — the same rays `aperture` casts, keeping the material instead of just
+  the distance — and returns two numbers: how much of the tail comes back
+  (`send`) and how dark it is (`dull`). Glass gives it back and keeps its top,
+  stone swallows it, a field has almost nothing to give. The path's muffling and
+  the room's colour compose (`1 − (1−a)(1−b)`) instead of being the same number.
+  Native, Godot and LÖVE crossfade their existing bright/dull wet pair; the
+  browser gives the wet path its own filter and send gain, so the direct sound
+  stays open while the room does not. Measured in the browser probe: the same
+  four walls read 2.8 kHz / 0.79 in stone and 15.9 kHz / 1.10 in glass.
+
 - **A corner answers a third time.** The image-source method now runs twice:
   after the first reflections have taken the voices they need, whatever is left
   of the three-voice budget goes to paths that bounced off one wall and then

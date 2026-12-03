@@ -37,7 +37,7 @@ use bevy::audio::{AudioPlayer, AudioSource, PlaybackMode, PlaybackSettings, Spat
 use bevy::prelude::*;
 use std::collections::HashMap;
 
-use crate::acoustics::{self, Bounce, Material, Room, Wall};
+use crate::acoustics::{self, Bounce, Material, Room, Tail, Wall};
 use crate::parts::{BoxDepth, BoxShape, Extra, Player, Velocity};
 use crate::physics::{Aabb, Thud, Thuds};
 use crate::Score;
@@ -239,7 +239,9 @@ impl Voice {
     }
 
     /// Play it: dry and wet, each split between bright and dull by `occlusion`,
-    /// through the room the sound happened in.
+    /// through the room the sound happened in. The tail gets its own split: the
+    /// path decides how much of the *sound* is muffled, the walls decide how
+    /// much of the *room* comes back and how dark it is.
     fn play(
         &self,
         commands: &mut Commands,
@@ -249,14 +251,19 @@ impl Voice {
         pitch: f32,
         room: Room,
         bounces: &[Bounce],
+        tail: Tail,
     ) {
         let dull = dull.clamp(0.0, 1.0);
+        // Two low-passes in series do not add, they compose: a sound behind a
+        // wall in a stone room is duller than either alone.
+        let heard = 1.0 - (1.0 - dull) * (1.0 - tail.dull.clamp(0.0, 1.0));
+        let wet = WET * tail.send.clamp(0.0, 2.0);
         let (wet_bright, wet_dull) = &self.wet[room as usize];
         for (handle, level) in [
             (&self.bright, gain * (1.0 - dull)),
             (&self.dull, gain * dull),
-            (wet_bright, gain * (1.0 - dull) * WET),
-            (wet_dull, gain * dull * WET),
+            (wet_bright, gain * (1.0 - heard) * wet),
+            (wet_dull, gain * heard * wet),
         ] {
             if let Some(h) = handle {
                 play_one(commands, h, at, level, pitch);
@@ -431,7 +438,7 @@ fn play_one(
 }
 
 /// Play a sound through a wall, in the room it happened in, with its first
-/// reflection if there is one.
+/// reflections and the tail those walls give back.
 fn play(
     commands: &mut Commands,
     voice: &Voice,
@@ -441,8 +448,9 @@ fn play(
     pitch: f32,
     room: Room,
     bounces: &[Bounce],
+    tail: Tail,
 ) {
-    voice.play(commands, at, gain, dullness, pitch, room, bounces);
+    voice.play(commands, at, gain, dullness, pitch, room, bounces, tail);
 }
 
 /// A sound that has not happened yet.
@@ -564,6 +572,9 @@ pub fn hear_events(
     // The room is measured at the ear, because a room is what you are standing
     // in: the same crate landing sounds tight in a closet and open in a field.
     let room = acoustics::room_of(ear.to_array(), &walls);
+    // What the room gives back, and how dark it is. One look at the four walls
+    // the listener stands between, not a second pass per sound.
+    let tail = acoustics::tail(ear.to_array(), &walls);
     let gain = attenuate(distance) * audible.through;
 
     // Landings come from the solver, not from a player query: every body that
@@ -586,6 +597,7 @@ pub fn hear_events(
             pitch,
             room,
             &bounces,
+            tail,
         );
     }
     thuds.0.clear();
@@ -609,6 +621,7 @@ pub fn hear_events(
                 &walls,
                 MAX_ECHOES,
             ),
+            tail,
         );
     }
 
@@ -629,6 +642,7 @@ pub fn hear_events(
                 &walls,
                 MAX_ECHOES,
             ),
+            tail,
         );
         sound.last_score = score.0;
     }

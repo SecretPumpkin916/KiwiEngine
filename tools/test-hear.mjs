@@ -58,7 +58,16 @@ class FakeAudio {
   }
   createBiquadFilter() {
     const f = { type: "", frequency: param(20000), connect() {} };
-    voices.push({ filter: f, osc: this.pending });
+    // A voice has two filters now: the path's, and the tail's. They are recorded
+    // separately so "a wall muffles the sound" and "a room colours the tail"
+    // stay two different measurements.
+    let v = voices.find((v) => v.osc === this.pending);
+    if (!v) {
+      v = { osc: this.pending };
+      voices.push(v);
+    }
+    if (!v.filter) v.filter = f;
+    else v.tail = f;
     return f;
   }
   createStereoPanner() {
@@ -398,6 +407,50 @@ sideB.alive = false;
 endA.alive = false;
 endB.alive = false;
 
+// 9. The tail is made of the walls. Same four walls, same places, same size —
+//    only the material changes. Glass gives the tail back and keeps its top;
+//    stone swallows most of it and returns what is left low. Until this
+//    existed, the two rooms baked the same tail.
+for (const e of ents) e.alive = false;
+const squareRoom = (material) => {
+  const walls = [
+    box(W / 2 - 205, H / 2 - 150, 0, 10, 300, 300),
+    box(W / 2 + 195, H / 2 - 150, 0, 10, 300, 300),
+    box(W / 2 - 150, H / 2 - 150, -205, 300, 300, 10),
+    box(W / 2 - 150, H / 2 - 150, 195, 300, 300, 10),
+  ];
+  for (const w of walls) w.fields = material ? { [material]: true } : {};
+  return walls;
+};
+squareRoom("stone");
+const stoneTail = kiwi.tail(W / 2, H / 2, 0);
+for (const e of ents) e.alive = false;
+squareRoom("glass");
+const glassTail = kiwi.tail(W / 2, H / 2, 0);
+if (!(glassTail.dull < stoneTail.dull)) {
+  fails.push(`a stone room was not darker than a glass one: ${glassTail.dull} vs ${stoneTail.dull}`);
+}
+if (!(glassTail.send > stoneTail.send)) {
+  fails.push(`a glass room did not give the tail back: ${glassTail.send} vs ${stoneTail.send}`);
+}
+// And it reaches the mixer: the tail's own filter is dark in that stone room,
+// while the dry path stays open — a room does not muffle the sound, it colours
+// what comes back.
+const tailCutoff = (material) => {
+  for (const e of ents) e.alive = false;
+  squareRoom(material);
+  voices.length = 0;
+  kiwi.hear("land", W / 2 + 20, H / 2 - 20, 0, 1, 1, "wood");
+  const v = voices.find((v) => v.tail);
+  return v ? v.tail.frequency.value : 0;
+};
+const stoneCut = tailCutoff("stone");
+const glassCut = tailCutoff("glass");
+if (!(glassCut > stoneCut * 1.5)) {
+  fails.push(`the tail was not coloured by the room: glass ${glassCut} Hz vs stone ${stoneCut} Hz`);
+}
+for (const e of ents) e.alive = false;
+
 if (fails.length) {
   console.error(`x ${fails.join("\n  ")}`);
   process.exit(1);
@@ -416,5 +469,7 @@ console.log(
     `glass ${glass.through.toFixed(2)} (dull ${glass.dull.toFixed(2)})\n` +
     `  landings: wood ${fWood.toFixed(0)} Hz, stone ${fStone.toFixed(0)}, ` +
     `metal ${fMetal.toFixed(0)}, glass ${fGlass.toFixed(0)}\n` +
-    `  reflection: ${echo ? `${(echo.delay * 1000).toFixed(0)} ms late, gain ${echo.gain.toFixed(2)}` : "none"}`,
+    `  reflection: ${echo ? `${(echo.delay * 1000).toFixed(0)} ms late, gain ${echo.gain.toFixed(2)}` : "none"}\n` +
+    `  tail: stone ${stoneCut.toFixed(0)} Hz / send ${stoneTail.send.toFixed(2)}, ` +
+    `glass ${glassCut.toFixed(0)} Hz / send ${glassTail.send.toFixed(2)}`,
 );

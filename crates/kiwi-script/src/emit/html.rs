@@ -691,7 +691,9 @@ const RUNTIME: &str = r##"
       var conv = a.createConvolver();
       conv.buffer = makeIR(a, ROOM_SCALES[i]);
       var send = a.createGain();
-      send.gain.value = 0.22;
+      // The reference send. Each voice scales it by what the room gives back
+      // (`tailAt`), so a glass room rings and a stone one does not.
+      send.gain.value = WET;
       conv.connect(send);
       send.connect(a.destination);
       wet.push(conv);
@@ -818,11 +820,11 @@ const RUNTIME: &str = r##"
     return nearest;
   }
 
-  // How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
-  // The same segment test the solver uses, against walls at the ear's height.
-  function freePath(from, dx, dz) {
+  // The nearest wall along a horizontal ray, and what it is made of. A distance
+  // sizes a room; it cannot colour one.
+  function facingAt(from, dx, dz) {
     var far = [from[0] + dx * OPEN_ROOM, from[1], from[2] + dz * OPEN_ROOM];
-    var best = OPEN_ROOM;
+    var best = null;
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
       if (!e.alive || !e.still || !(e.w > 0)) continue;
@@ -830,9 +832,41 @@ const RUNTIME: &str = r##"
       var h = [e.w / 2, e.h / 2, (e.d || 0) / 2];
       if (from[1] < c[1] - h[1] || from[1] > c[1] + h[1]) continue;
       var span = crossing(from, far, c, h);
-      if (span) best = Math.min(best, span[0] * OPEN_ROOM);
+      if (!span) continue;
+      var d = Math.min(OPEN_ROOM, span[0] * OPEN_ROOM);
+      if (!best || d < best.d) best = { d: d, mat: materialOf(e) };
     }
     return best;
+  }
+
+  // How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
+  // The same segment test the solver uses, against walls at the ear's height.
+  function freePath(from, dx, dz) {
+    var hit = facingAt(from, dx, dz);
+    return hit ? hit.d : OPEN_ROOM;
+  }
+
+  // What the room does to the tail — which is not what one wall does to the
+  // direct sound. The four surfaces the ear stands between, weighted by how
+  // near they are: a glass room keeps the tail bright and gives it back, a stone
+  // room swallows most of it and returns the rest low.
+  var WET = 0.22;
+
+  function tailAt(x, y, z) {
+    var ear = [x, y, z];
+    var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    var weight = 0, dark = 0;
+    for (var i = 0; i < dirs.length; i++) {
+      var hit = facingAt(ear, dirs[i][0], dirs[i][1]);
+      if (!hit) continue;
+      var w = 1 / (1 + Math.pow(hit.d / 220, 2));
+      weight += w;
+      dark += w * Math.min(1, Math.max(0, (hit.mat.absorption - 0.2) / 1.6));
+    }
+    if (weight < 1e-3) return { send: 0.45, dull: 0.3 };
+    dark /= weight;
+    var enclosed = weight / (weight + 1);
+    return { send: (0.55 + 0.75 * (1 - dark)) * (0.6 + 0.4 * enclosed), dull: dark };
   }
 
   // Which of the four rooms this is. One number cannot tell a cupboard from a
@@ -1103,6 +1137,10 @@ const RUNTIME: &str = r##"
     var out = audioBus(a);
     var p = pitch || 1;
     var room = roomAt(W / 2, H / 2, camZ);
+    // The room's answer, computed once per sound: how much comes back and how
+    // dark it is. Not the same question as how muffled the path was.
+    var roomTail = tailAt(W / 2, H / 2, camZ);
+    var heard = 1 - (1 - air.dull) * (1 - roomTail.dull);
 
     function voice(f0, f1, ms, type, level, delay, panAt, cutoffAt) {
       var o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
@@ -1128,7 +1166,16 @@ const RUNTIME: &str = r##"
         tail = panNode;
       }
       tail.connect(out.dry);
-      tail.connect(out.wet[room]);
+      // The tail is its own filter: a muffled path and a dead room are
+      // different events, and they compose rather than add.
+      var wf = a.createBiquadFilter();
+      wf.type = 'lowpass';
+      wf.frequency.value = 20000 * Math.pow(0.025, heard);
+      var wg = a.createGain();
+      wg.gain.value = roomTail.send;
+      tail.connect(wf);
+      wf.connect(wg);
+      wg.connect(out.wet[room]);
       o.start(t + delay);
       o.stop(t + delay + ms / 1000 + 0.02);
     }
@@ -1365,6 +1412,7 @@ const RUNTIME: &str = r##"
     acoustics: function (x, y, z) { return acoustics(x, y, z); },
     enclosure: function (x, y, z) { return enclosure(x, y, z); },
     room: function (x, y, z) { return roomAt(x, y, z); },
+    tail: function (x, y, z) { return tailAt(x, y, z); },
     echo: function (x, y, z) { return echoesAt(x, y, z)[0] || null; },
     echoes: function (x, y, z) { return echoesAt(x, y, z); },
     hear: function (kind, x, y, z, force, pitch, material) {

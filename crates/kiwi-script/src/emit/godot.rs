@@ -841,13 +841,19 @@ func _play(kind: String, x: float, y: float, z: float, gain: float,
 	if bank.has("wood"):
 		bank = bank[mat] if bank.has(mat) else bank["wood"]
 	var dry = bank["dry"]
-	var wet = bank["wet"][room]
+	var wet_bank = bank["wet"][room]
+	# The room's answer: how much comes back and how dark it is. Two low-passes
+	# in series compose, so a muffled path in a dead room is duller than either.
+	var room_tail := _tail(_ear())
+	var wet_send: float = WET * room_tail["send"]
+	var heard: float = 1.0 - (1.0 - dull) * (1.0 - room_tail["dull"])
 	for i in range(2):
-		var level: float = gain * ((1.0 - dull) if i == 0 else dull)
-		if level <= 0.004:
-			continue
-		_spawn(dry[i], x, y, z, level, pitch)
-		_spawn(wet[i], x, y, z, level * WET, pitch)
+		var dry_level: float = gain * ((1.0 - dull) if i == 0 else dull)
+		if dry_level > 0.004:
+			_spawn(dry[i], x, y, z, dry_level, pitch)
+		var wet_level: float = gain * ((1.0 - heard) if i == 0 else heard) * wet_send
+		if wet_level > 0.004:
+			_spawn(wet_bank[i], x, y, z, wet_level, pitch)
 	# And the wall answers once. The echo is a separate, later voice placed at
 	# the bounce point, so it is panned from the wall rather than from the sound.
 	if bounce:
@@ -1164,10 +1170,11 @@ func _enclosure(at: Vector3) -> float:
 		nearest = min(nearest, sqrt(d2))
 	return nearest
 
-# How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
-func _free_path(at: Vector3, dir: Vector3) -> float:
+# The nearest wall along a horizontal ray, and what it is made of. A distance
+# sizes a room; it cannot colour one.
+func _facing(at: Vector3, dir: Vector3) -> Dictionary:
 	var far: Vector3 = at + dir * OPEN_ROOM
-	var best := OPEN_ROOM
+	var best := {}
 	for e in ents:
 		if not e["alive"] or not _solid(e) or not (e.get("w", 0.0) > 0.0):
 			continue
@@ -1177,8 +1184,38 @@ func _free_path(at: Vector3, dir: Vector3) -> float:
 			continue
 		var span := _crossing(at, far, c, h)
 		if span.size() > 0:
-			best = min(best, span[0] * OPEN_ROOM)
+			var d: float = min(OPEN_ROOM, span[0] * OPEN_ROOM)
+			if best.is_empty() or d < best["d"]:
+				best = {"d": d, "mat": _material(e)}
 	return best
+
+# How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
+func _free_path(at: Vector3, dir: Vector3) -> float:
+	var hit := _facing(at, dir)
+	return OPEN_ROOM if hit.is_empty() else hit["d"]
+
+# What the room does to the tail: how much it gives back and how dark it is.
+# The four surfaces the ear stands between, weighted by how near they are — a
+# glass room keeps the tail bright, a stone room returns what is left low.
+func _tail(at: Vector3) -> Dictionary:
+	var weight := 0.0
+	var dark := 0.0
+	for dir in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+		var hit := _facing(at, dir)
+		if hit.is_empty():
+			continue
+		var w: float = 1.0 / (1.0 + pow(hit["d"] / 220.0, 2.0))
+		var mat: Array = hit["mat"]
+		weight += w
+		dark += w * clamp((mat[1] - 0.2) / 1.6, 0.0, 1.0)
+	if weight < 0.001:
+		return {"send": 0.45, "dull": 0.3}
+	dark /= weight
+	var enclosed: float = weight / (weight + 1.0)
+	return {
+		"send": (0.55 + 0.75 * (1.0 - dark)) * (0.6 + 0.4 * enclosed),
+		"dull": dark,
+	}
 
 # Which of the four rooms. One number cannot tell a cupboard from a corridor: a
 # cupboard is walled in every direction, a corridor is walled in across one axis

@@ -519,12 +519,22 @@ pub fn aperture(ear: [f32; 3], walls: &[Wall]) -> (f32, f32) {
 /// why the segment test is used rather than a plane intersect: this is the same
 /// geometry the solver and the occlusion code use.
 pub fn free_path(ear: [f32; 3], dir: [f32; 3], walls: &[Wall]) -> f32 {
+    facing(ear, dir, walls).map_or(OPEN, |(d, _)| d)
+}
+
+/// The nearest wall along a horizontal ray, and what it is made of.
+///
+/// The distance alone is enough to size a room; it is not enough to *colour*
+/// one. A stone room and a glass room of the same size have the same walls in
+/// the same places, and the only thing that tells your ears which one you are
+/// standing in is what those walls give back.
+fn facing(ear: [f32; 3], dir: [f32; 3], walls: &[Wall]) -> Option<(f32, Material)> {
     let far = [
         ear[0] + dir[0] * OPEN,
         ear[1] + dir[1] * OPEN,
         ear[2] + dir[2] * OPEN,
     ];
-    let mut best = OPEN;
+    let mut best: Option<(f32, Material)> = None;
     for wall in walls {
         // Only walls at ear height: the floor runs the length of the level and
         // would otherwise turn every ray into a 20 px dead end.
@@ -533,10 +543,77 @@ pub fn free_path(ear: [f32; 3], dir: [f32; 3], walls: &[Wall]) -> f32 {
             continue;
         }
         if let Some((t0, _)) = wall.at.crossing(ear, far) {
-            best = best.min((t0.clamp(0.0, 1.0) * OPEN).min(OPEN));
+            let d = (t0.clamp(0.0, 1.0) * OPEN).min(OPEN);
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, wall.material));
+            }
         }
     }
     best
+}
+
+/// What the room does to the tail — as opposed to what one wall does to the
+/// direct sound.
+///
+/// `Room` says how *long* the tail is; this says how much of it comes back and
+/// how dark it is, from the four surfaces the listener is actually standing
+/// between. A glass room gives the tail back and keeps its top; a stone room
+/// swallows most of it and returns what is left low. Until this existed, the
+/// two were the same room: same tail, same colour, different walls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tail {
+    /// Multiplier on the wet send. 1 is the reference room; glass is above it,
+    /// stone below.
+    pub send: f32,
+    /// How much of the top the room takes off the tail, 0..1, on the same scale
+    /// as `Muffled::dull`.
+    pub dull: f32,
+}
+
+/// How dark a material makes a tail, 0..1. Not the same number as its
+/// absorption: a wall that eats 1.2 eats *everything* compared to glass at 0.3,
+/// but a room of metal does not sound twice as dead as a room of wood, so the
+/// curve is compressed to what an ear would call a difference.
+fn colour(m: Material) -> f32 {
+    ((m.absorption() - 0.2) / 1.6).clamp(0.0, 1.0)
+}
+
+/// The tail the room will give back to a sound heard here.
+pub fn tail(ear: [f32; 3], walls: &[Wall]) -> Tail {
+    let mut weight = 0.0f32;
+    let mut dark = 0.0f32;
+    for dir in [
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+    ] {
+        let Some((d, m)) = facing(ear, dir, walls) else {
+            continue;
+        };
+        // Near surfaces shape the room you are in; a wall across the field is
+        // in the tail already, through `Room`'s longer scale.
+        let w = 1.0 / (1.0 + (d / 220.0).powi(2));
+        weight += w;
+        dark += w * colour(m);
+    }
+    if weight < 1e-3 {
+        // Nothing to come back from. A field does not ring, and the little it
+        // does return is the air's, not a wall's.
+        return Tail {
+            send: 0.45,
+            dull: 0.3,
+        };
+    }
+    let dark = dark / weight;
+    // How enclosed the listener is, on the same 0..1 scale: four near walls
+    // answer more of the tail than one wall across the field, and a wall you
+    // stand beside more than one you can only see.
+    let enclosed = weight / (weight + 1.0);
+    Tail {
+        send: (0.55 + 0.75 * (1.0 - dark)) * (0.6 + 0.4 * enclosed),
+        dull: dark,
+    }
 }
 
 /// The room shape from the two distances.
@@ -938,6 +1015,52 @@ mod tests {
         // The ordinary room is the reference, the one the tail was tuned for.
         assert_eq!(Room::Room.scale(), 1.0);
         assert_eq!(Room::ALL.len(), 4);
+    }
+
+    #[test]
+    fn a_room_of_glass_gives_the_tail_back() {
+        // Four walls, same places, same size — only the material differs. This
+        // is the whole claim: the tail is made of the walls, not of the room's
+        // dimensions.
+        let room = |m: Material| {
+            [
+                made_of((200.0, 0.0, 0.0), (10.0, 200.0, 300.0), m),
+                made_of((-200.0, 0.0, 0.0), (10.0, 200.0, 300.0), m),
+                made_of((0.0, 0.0, 200.0), (300.0, 200.0, 10.0), m),
+                made_of((0.0, 0.0, -200.0), (300.0, 200.0, 10.0), m),
+            ]
+        };
+        let glass = tail([0.0, 0.0, 0.0], &room(Material::Glass));
+        let wood = tail([0.0, 0.0, 0.0], &room(Material::Wood));
+        let stone = tail([0.0, 0.0, 0.0], &room(Material::Stone));
+
+        assert!(
+            glass.send > wood.send && wood.send > stone.send,
+            "the room did not give the tail back by material: {glass:?} {wood:?} {stone:?}"
+        );
+        assert!(
+            glass.dull < wood.dull && wood.dull < stone.dull,
+            "the tail was not coloured by the walls: {glass:?} {wood:?} {stone:?}"
+        );
+
+        // Nothing to come back from: a field is not a room, and it is not dark
+        // either — it is quiet.
+        let field = tail([0.0, 0.0, 0.0], &[]);
+        assert!(field.send < wood.send, "{field:?}");
+        assert!(field.dull < wood.dull, "{field:?}");
+
+        // And proximity matters: the same wall 80 px away answers more of the
+        // tail than one across the field, because more of the sound reaches it
+        // while it is still loud.
+        let close = tail(
+            [0.0, 0.0, 0.0],
+            &[wall((0.0, 0.0, -80.0), (400.0, 200.0, 10.0))],
+        );
+        let far = tail(
+            [0.0, 0.0, 0.0],
+            &[wall((0.0, 0.0, -500.0), (400.0, 200.0, 10.0))],
+        );
+        assert!(close.send > far.send, "{close:?} vs {far:?}");
     }
 
     #[test]

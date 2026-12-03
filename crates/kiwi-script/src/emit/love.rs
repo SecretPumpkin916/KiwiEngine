@@ -506,11 +506,20 @@ play = function(kind, gain, dullness, pitch, x, room, mat, bounce, y, z)
     if not pair or gain <= 0.004 then return end
     local WET = 0.22
     local wet = pair.wet[math.min(3, math.max(1, (room or 1) + 1))]
+    -- The room's answer: how much comes back and how dark it is. Two low-passes
+    -- in series compose, so a muffled path in a dead room is duller than either.
+    local room_tail = tail_at(ear_at())
+    local wet_send = WET * room_tail.send
+    local heard = 1 - (1 - dullness) * (1 - room_tail.dull)
     for i = 1, 2 do
-        local level = (i == 1) and gain * (1 - dullness) or gain * dullness
-        if level > 0.004 then
-            play_one(pair.dry[i], level, pitch, x)
-            play_one(wet[i], level * WET, pitch, x)
+        local dry_level = (i == 1) and gain * (1 - dullness) or gain * dullness
+        if dry_level > 0.004 then
+            play_one(pair.dry[i], dry_level, pitch, x)
+        end
+        local wet_level = (i == 1) and gain * (1 - heard) * wet_send
+            or gain * heard * wet_send
+        if wet_level > 0.004 then
+            play_one(wet[i], wet_level, pitch, x)
         end
     end
     -- And the wall answers once: a later voice at the bounce point, so LÖVE pans
@@ -663,21 +672,33 @@ enclosure = function(at)
     return nearest
 end
 
--- How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
-local function free_path(at, dx, dz)
+-- The nearest wall along a horizontal ray, and what it is made of. A distance
+-- sizes a room; it cannot colour one.
+local function facing(at, dx, dz)
     local far = {{ at[1] + dx * OPEN_ROOM, at[2], at[3] + dz * OPEN_ROOM }}
-    local best = OPEN_ROOM
+    local best = nil
     for _, e in ipairs(ents) do
         if e.alive and solid(e) and (e.w or 0) > 0 then
             local c = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
             local h = {{ (e.w or 0) / 2, (e.h or 0) / 2, (e.d or 0) / 2 }}
             if at[2] >= c[2] - h[2] and at[2] <= c[2] + h[2] then
                 local t0 = crossing(at, far, c, h)
-                if t0 and t0 * OPEN_ROOM < best then best = t0 * OPEN_ROOM end
+                if t0 then
+                    local d = math.min(OPEN_ROOM, t0 * OPEN_ROOM)
+                    if not best or d < best.d then
+                        best = {{ d = d, mat = material_of(e) }}
+                    end
+                end
             end
         end
     end
     return best
+end
+
+-- How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
+local function free_path(at, dx, dz)
+    local hit = facing(at, dx, dz)
+    return hit and hit.d or OPEN_ROOM
 end
 
 -- Which of the four rooms. One number cannot tell a cupboard from a corridor: a
@@ -694,6 +715,28 @@ room_of = function(at)
     if (x_open > 300 and z_near < 150) or (z_open > 300 and x_near < 150) then return 1 end
     if near < 280 then return 2 end
     return 3
+end
+
+-- What the room does to the tail: how much it gives back and how dark it is.
+-- The four surfaces the ear stands between, weighted by how near they are — a
+-- glass room keeps the tail bright, a stone room returns what is left low.
+tail_at = function(at)
+    local weight, dark = 0, 0
+    for _, dir in ipairs({{ {{ 1, 0 }}, {{ -1, 0 }}, {{ 0, 1 }}, {{ 0, -1 }} }}) do
+        local hit = facing(at, dir[1], dir[2])
+        if hit then
+            local w = 1 / (1 + (hit.d / 220) ^ 2)
+            weight = weight + w
+            dark = dark + w * math.min(1, math.max(0, (hit.mat[2] - 0.2) / 1.6))
+        end
+    end
+    if weight < 0.001 then return {{ send = 0.45, dull = 0.3 }} end
+    dark = dark / weight
+    local enclosed = weight / (weight + 1)
+    return {{
+        send = (0.55 + 0.75 * (1 - dark)) * (0.6 + 0.4 * enclosed),
+        dull = dark,
+    }}
 end
 
 -- The first reflection: mirror the source across a wall's near face, and the
