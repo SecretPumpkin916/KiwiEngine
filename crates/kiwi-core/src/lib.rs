@@ -343,6 +343,7 @@ impl Kiwi {
         self.app.add_systems(
             Update,
             (
+                parts::patrol,
                 physics::integrate,
                 parts::rescue,
                 audio::move_ears,
@@ -533,6 +534,26 @@ fn born(
             // this a crate re-accelerates from zero every frame and drifts down
             // as if the air were treacle.
             e.insert(Velocity::default());
+        }
+        // A thing that walks by itself. It needs somewhere to keep its speed,
+        // exactly like a falling body does, so it gets a `Velocity` whether or
+        // not it also falls.
+        if let Some(speed) = t
+            .fields
+            .iter()
+            .find(|(n, _)| *n == "walks")
+            .map(|(_, v)| *v)
+        {
+            if speed > 0.0 {
+                e.insert(Walks {
+                    speed: speed as f32,
+                    dir: 1.0,
+                    started: false,
+                });
+                if t.gravity.is_none() {
+                    e.insert(Velocity::default());
+                }
+            }
         }
         if t.is_player {
             e.insert((Player, Velocity::default(), Standing(false)));

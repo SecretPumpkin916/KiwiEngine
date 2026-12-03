@@ -91,7 +91,7 @@ const frames = (n) => {
 
 frames(90); // land first: a falling player is not walking
 
-const before = win.kiwi.steps();
+const before = win.kiwi.steps("Player");
 const down = listeners.keydown;
 const up = listeners.keyup;
 if (!down || !up) {
@@ -104,12 +104,12 @@ notes.length = 0;
 down({ code: "KeyD", preventDefault: noop });
 frames(90);
 up({ code: "KeyD", preventDefault: noop });
-const walked = win.kiwi.steps() - before;
+const walked = win.kiwi.steps("Player") - before;
 
 // Then stand still for as long again.
-const afterWalk = win.kiwi.steps();
+const afterWalk = win.kiwi.steps("Player");
 frames(90);
-const idle = win.kiwi.steps() - afterWalk;
+const idle = win.kiwi.steps("Player") - afterWalk;
 
 const fails = [];
 if (!(walked >= 2)) {

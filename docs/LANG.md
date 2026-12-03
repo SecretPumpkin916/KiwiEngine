@@ -346,6 +346,38 @@ with `spins` is turned by the visual system, and a solid box with `spins` is
 turned by the solver, so a collision can change its spin. Two systems writing
 one rotation is a bug that only shows up on a slow frame.
 
+#### A thing that walks
+
+`walks: 90` makes a body go somewhere by itself. There is no path-finding in it
+and no controller: it asks the solver for 90 px/s every frame, and when the
+solver refuses — a wall, the edge of the world, a crate too heavy to shift — it
+turns round. That is the whole of it, and it is deliberately not a rule: a rule
+would have to know what a collision is, and the solver already does.
+
+```rust
+#[part]
+struct Walker {
+    pos: Vec2,
+    fall: f32,
+    mass: f32,
+    body: Cube,
+    walks: f32,
+}
+
+spawn Walker at (290.0, 388.0) {
+    fall: 900.0,
+    mass: 5.0,
+    body: Cube { w: 36.0, h: 52.0, d: 36.0, color: "#FF7A7A" },
+    walks: 90.0,
+};
+```
+
+It is also the first thing in this engine that makes a noise without being told
+to. It walks on the floor, so the floor decides the note of its footsteps, the
+distance decides how loud they are, the walls decide what is left of them, and
+the pan decides which ear — which is the entire engine in one sentence, and it
+took a thing with feet to hear it.
+
 A body is anything with `ground`, `fall`, or `player`. A coin has none of the
 three, so you walk through it; a crate has `fall`, so it falls, stacks and can
 be shoved *and* still be eaten.
@@ -608,7 +640,9 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 - **Footsteps, which are a distance and not an event.** The player used to move
   in silence: nothing landed, nothing was pressed, so nothing was heard. A step
   is now owed by *distance walked* (110 px, about two body widths) on a surface
-  that is under the feet — so walking into a wall takes no steps, walking off a
+  that is under the feet — and by **anything with feet**, not just the player, so
+  a thing that walks by itself can be heard coming, placed left or right, and
+  muffled by the wall between you — so walking into a wall takes no steps, walking off a
   ledge takes none, and standing still is silent even though a timer would keep
   ticking. The surface decides the note: `Material::step` is four more waveforms,
   higher and shorter than `impact` because the thing that lands is a foot, and

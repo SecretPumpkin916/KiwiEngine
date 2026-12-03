@@ -65,6 +65,27 @@ struct Pane {
 // spawned before it: `tie:` is the rope's length to the previous thing, `rod:`
 // the same as something that pushes back, and `spring:` the same as a force.
 // That is the whole of a joint in this language — a number, and an order.
+// A thing that walks by itself. `walks:` is a speed it asks for every frame;
+// when the solver will not give it — a wall, the edge of the world — it turns
+// round. It is the first thing in this level that makes noise without being
+// told to, which is the whole point of a game with ears.
+#[part]
+struct Post {
+    pos: Vec2,
+    body: Cube,
+    ground: bool,
+    stone: bool,
+}
+
+#[part]
+struct Walker {
+    pos: Vec2,
+    fall: f32,
+    mass: f32,
+    body: Cube,
+    walks: f32,
+}
+
 #[part]
 struct Link {
     pos: Vec2,
@@ -157,6 +178,28 @@ spawn Pane at (700.0, 386.0, 0.0) {
     ground: true,
     glass: true,
     breaks: true,
+};
+
+// Two posts, so the walker has something to turn round at. It is the solver
+// that decides: a body that asked for 90 px/s and ended the frame at zero is
+// against something, and that is the whole of its "AI".
+spawn Post at (250.0, 380.0, -380.0) {
+    body: Cube { w: 24.0, h: 80.0, d: 60.0, color: "#6B7B8C" },
+    ground: true,
+    stone: true,
+};
+
+spawn Post at (400.0, 380.0, -380.0) {
+    body: Cube { w: 24.0, h: 80.0, d: 60.0, color: "#6B7B8C" },
+    ground: true,
+    stone: true,
+};
+
+spawn Walker at (290.0, 388.0, -380.0) {
+    fall: 900.0,
+    mass: 5.0,
+    body: Cube { w: 36.0, h: 52.0, d: 36.0, color: "#FF7A7A" },
+    walks: 90.0,
 };
 
 spawn Link at (600.0, 150.0, -320.0) {

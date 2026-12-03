@@ -199,6 +199,9 @@ const RUNTIME: &str = r##"
         color: sq ? sq[isCube ? 3 : 2] : '#ffffff',
         fall: numOf(f.fall),
         speed: numOf(f.speed),
+        // A thing that walks by itself: a speed to ask for, and a direction it
+        // turns round from when the solver will not give it.
+        walks: numOf(f.walks), dir: 1, walkedOnce: false,
         still: !!f.ground || !!f.solid,
         player: !!f.player, spins: !!f.spins, edible: !!f.edible,
         text: typeof f.text === 'string' ? f.text : null,
@@ -663,6 +666,14 @@ const RUNTIME: &str = r##"
       if (!e.alive) continue;
       // Spinning is visual: a prop that never moves still turns.
       if (e.spins) e.angle += 1.8 * dt;
+      // Walking is a speed it asks for every frame. If the frame before it did
+      // not get that speed, something is in the way, so it turns round — the
+      // same rule as `parts::patrol` in the native build.
+      if (e.walks > 0) {
+        if (e.walkedOnce && e.dir * e.vx < e.walks * 0.5) e.dir = -e.dir;
+        e.vx = e.dir * e.walks;
+        e.walkedOnce = true;
+      }
       if (!(e.still || e.player || e.fall > 0)) continue;
 
       var inv = (e.still && !(e.fall > 0)) ? 0 : 1 / (e.fields.mass || (e.player ? 100 : 20));
@@ -726,13 +737,17 @@ const RUNTIME: &str = r##"
       // move; walking off a ledge takes none either, because there is no
       // surface. One step every `STEP_LENGTH` px, alternating pitch, and no
       // reflection — at four steps a second the early field would be footsteps.
-      if (e.player) {
+      if (e.player || e.walks > 0) {
         var walk = Math.abs(b.v[0]) + Math.abs(b.v[2]);
         if (b.grounded && b.surface && walk > 40) {
           e.walked = (e.walked || 0) + walk * dt;
           while (e.walked >= STEP_LENGTH) {
             e.walked -= STEP_LENGTH;
             stepsTaken++;
+            // Counted per body as well as in total: "did the player walk" and
+            // "did anything walk" are different questions, and the walker makes
+            // the difference visible.
+            e.steps = (e.steps || 0) + 1;
             hear('step', e.x + e.w / 2, e.y + e.h, e.z || 0,
                  Math.min(1, Math.max(0.35, walk / 220)) * 0.55,
                  stepsTaken % 2 ? 1.05 : 1.0, materialName(b.surface));
@@ -1637,7 +1652,11 @@ const RUNTIME: &str = r##"
     tail: function (x, y, z) { return tailAt(x, y, z); },
     echo: function (x, y, z) { return echoesAt(x, y, z)[0] || null; },
     echoes: function (x, y, z) { return echoesAt(x, y, z); },
-    steps: function () { return stepsTaken; },
+    steps: function (name) {
+      if (!name) return stepsTaken;
+      var e = named(name);
+      return e ? (e.steps || 0) : 0;
+    },
     hear: function (kind, x, y, z, force, pitch, material) {
       hear(kind, x, y, z, force, pitch, material);
     }

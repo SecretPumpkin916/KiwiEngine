@@ -86,6 +86,23 @@ pub struct Velocity(pub Vec2);
 #[derive(Component, Default)]
 pub struct DepthVelocity(pub f32);
 
+/// Part "walks": it goes somewhere by itself.
+///
+/// Not a rule and not a controller: it asks for a speed, and when the solver
+/// refuses to give it — a wall, the edge of the world, a crate too heavy to
+/// shift — it turns around. That is what makes it a *thing that lives here*
+/// rather than the player with a different colour, and it is why its footsteps
+/// are worth listening to: you can hear where it is before you can see it.
+#[derive(Component)]
+pub struct Walks {
+    pub speed: f32,
+    /// `1.0` or `-1.0`: which way it is trying to go.
+    pub dir: f32,
+    /// Set after the first frame, so the very first "blocked" reading — when
+    /// there is no speed yet, because nothing has moved — is not a wall.
+    pub started: bool,
+}
+
 /// Whether its feet are on the ground right now.
 #[derive(Component, Default)]
 pub struct Standing(pub bool);
@@ -128,6 +145,20 @@ pub struct Tied {
 // `crate::physics`, because they are one solver acting on the whole world, not
 // six independent per-part habits. Splitting them by part is what let a fast
 // fall tunnel through a thin floor.
+
+/// Anything with "walks" asks for a speed every frame, and turns round when it
+/// does not get it.
+pub fn patrol(mut q: Query<(&mut Walks, &mut Velocity)>) {
+    for (mut walks, mut vel) in &mut q {
+        // The solver has the last word on speed, so a body that asked for 120
+        // and ended the frame at 0 is against something. Turn.
+        if walks.started && vel.0.x.abs() < walks.speed * 0.5 {
+            walks.dir = -walks.dir;
+        }
+        vel.0.x = walks.dir * walks.speed;
+        walks.started = true;
+    }
+}
 
 /// Anything with "spins" turns a little each frame.
 pub fn spin(

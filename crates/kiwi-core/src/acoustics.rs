@@ -646,8 +646,19 @@ pub fn tail(ear: [f32; 3], walls: &[Wall]) -> Tail {
 pub fn standing_on(feet: [f32; 3], walls: &[Wall]) -> Option<Material> {
     let mut best: Option<(f32, Material)> = None;
     for wall in walls {
-        let top = wall.at.c[1] - wall.at.h[1];
-        if top < feet[1] - 2.0 || top > feet[1] + 10.0 {
+        // Either edge of the box, whichever is nearer the feet. The solver's
+        // world has y up and the generated ones draw y down, and a "top" that
+        // knew which was which would be a bug in exactly one of the four
+        // targets. A surface you are standing on is the one whose edge is at
+        // your feet, and that is the same sentence in both conventions.
+        let (low, high) = (wall.at.c[1] - wall.at.h[1], wall.at.c[1] + wall.at.h[1]);
+        let edge = if (low - feet[1]).abs() < (high - feet[1]).abs() {
+            low
+        } else {
+            high
+        };
+        let gap = (edge - feet[1]).abs();
+        if gap > 10.0 {
             continue;
         }
         if (feet[0] - wall.at.c[0]).abs() > wall.at.h[0] + 1.0
@@ -655,10 +666,10 @@ pub fn standing_on(feet: [f32; 3], walls: &[Wall]) -> Option<Material> {
         {
             continue;
         }
-        // The highest top wins: standing on a crate that is on a floor is
+        // The nearest edge wins: standing on a crate that is on a floor is
         // standing on the crate.
-        if best.is_none_or(|(t, _)| top < t) {
-            best = Some((top, wall.material));
+        if best.is_none_or(|(g, _)| gap < g) {
+            best = Some((gap, wall.material));
         }
     }
     best.map(|(_, m)| m)

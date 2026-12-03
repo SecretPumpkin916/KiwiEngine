@@ -1204,7 +1204,16 @@ func _step(dt: float) -> void:
 	for e in ents:
 		if not e["alive"]:
 			continue
-		var drive = e.get("speed", 0.0)
+		# Walking is a speed it asks for every frame. If the frame before it did
+		# not get that speed, something is in the way, so it turns round.
+		var drive: float = e.get("speed", 0.0)
+		var walks: float = e.get("walks", 0.0)
+		if walks > 0.0:
+			if e.get("_walked_once", false) and e.get("dir", 1.0) * e.get("vx", 0.0) < walks * 0.5:
+				e["dir"] = -e.get("dir", 1.0)
+			e["dir"] = e.get("dir", 1.0)
+			drive = e["dir"] * walks
+			e["_walked_once"] = true
 		if drive != 0.0:
 			e["vx"] = drive
 		elif e.get("on_ground", false):
@@ -1272,26 +1281,29 @@ __Z_REACH__
 # a ledge takes none because there is no surface. No reflection: at four steps a
 # second the early field would be footsteps.
 func _hear_steps(dt: float) -> void:
-	if player == null or player.is_empty():
-		return
-	if not player.get("on_ground", false):
-		player["_walked"] = 0.0
-		return
-	var walk: float = abs(player.get("vx", 0.0)) + abs(player.get("zspeed", 0.0))
-	var under = player.get("_surface", null)
-	if walk <= 40.0 or under == null:
-		return
-	player["_walked"] = player.get("_walked", 0.0) + walk * dt
-	while player["_walked"] >= STEP_LENGTH:
-		player["_walked"] -= STEP_LENGTH
-		steps_played += 1
-		_play("step",
-			player["x"] + player.get("w", 0.0) / 2.0,
-			player["y"] + player.get("h", 0.0),
-			player.get("z", 0.0),
-			clamp(walk / 220.0, 0.35, 1.0) * 0.55, 0.0,
-			1.05 if steps_played % 2 == 1 else 1.0,
-			int(_room_at(_ear())), _mat_name(under), false)
+	# Everyone with feet takes them, not just the player: a thing that walks by
+	# itself is the one sound in the level you can place without seeing it.
+	for e in ents:
+		if not e["alive"] or not (e.get("player", false) or e == player or e.get("walks", 0.0) > 0.0):
+			continue
+		if not e.get("on_ground", false):
+			e["_walked"] = 0.0
+			continue
+		var walk: float = abs(e.get("vx", 0.0)) + abs(e.get("zspeed", 0.0))
+		var under = e.get("_surface", null)
+		if walk <= 40.0 or under == null:
+			continue
+		e["_walked"] = e.get("_walked", 0.0) + walk * dt
+		while e["_walked"] >= STEP_LENGTH:
+			e["_walked"] -= STEP_LENGTH
+			steps_played += 1
+			_play("step",
+				e["x"] + e.get("w", 0.0) / 2.0,
+				e["y"] + e.get("h", 0.0),
+				e.get("z", 0.0),
+				clamp(walk / 220.0, 0.35, 1.0) * 0.55, 0.0,
+				1.05 if steps_played % 2 == 1 else 1.0,
+				int(_room_at(_ear())), _mat_name(under), false)
 
 # Every box that found a floor this step makes a noise, and how much of it
 # reaches you depends on where you are standing. Collected first and played

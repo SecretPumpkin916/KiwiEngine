@@ -6,6 +6,24 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A thing that walks by itself, and everyone's footsteps are heard.** `walks:
+  90` asks the solver for 90 px/s every frame; when the solver refuses — a wall,
+  the edge of the world — the body turns round. That is the whole behaviour, and
+  it is deliberately not a rule: a rule would have to know what a collision is.
+  Footsteps stopped belonging to the player: any body with feet owes a step every
+  110 px of ground covered, so a walker can be heard coming, placed left or
+  right, and muffled by whatever is between you and it. `box3d` gained a walker
+  between two posts at the back of the level, and `tools/test-patrol.mjs` checks
+  that it walks, turns, takes steps of its own, and that those steps arrive
+  off-centre. Per-body step counts (`kiwi.steps(name)`) came with it, because
+  "did the player walk" and "did anything walk" are now different questions.
+- **The ground probe no longer assumes which way is up.** `standing_on` found a
+  surface by taking the *lower* edge of the box, which is the top of a floor in
+  the generated targets' screen coordinates and the *bottom* of one in the
+  native build's y-up world — so the native build's footsteps never fired. It
+  now takes whichever edge is nearer the feet, which is the same sentence in
+  both conventions.
+
 - **Two more words for a joint: `rod:` and `spring:`.** `tie:` is a rope — it
   holds two bodies apart and lets them come together. `rod:` is the same join
   with the "only stretch" test removed, so it pushes back, and a row of rods is a

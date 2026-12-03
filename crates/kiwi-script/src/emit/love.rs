@@ -433,6 +433,17 @@ end"##
     clock = clock + dt
     for _, e in ipairs(ents) do
         if e.alive then
+            -- Walking is a speed it asks for every frame. If the frame before it
+            -- did not get that speed, something is in the way, so it turns round.
+            local walk_speed = e.walks or 0
+            if walk_speed > 0 then
+                if e._walked_once and (e.dir or 1) * (e.vx or 0) < walk_speed * 0.5 then
+                    e.dir = -(e.dir or 1)
+                end
+                e.dir = e.dir or 1
+                e.vx = e.dir * walk_speed
+                e._walked_once = true
+            end
             local drive = e.speed or 0
             if drive ~= 0 then
                 e.vx = drive
@@ -1201,22 +1212,33 @@ end
 local STEP_LENGTH = 110
 steps_played = 0
 
+-- Everyone with feet takes them, not just the player: a thing that walks by
+-- itself is the one sound in the level you can place without seeing it.
 hear_steps = function(dt)
-    if not player then return end
-    if not player.on_ground then player._walked = 0 return end
-    local walk = math.abs(player.vx or 0) + math.abs(player.zspeed or 0)
-    local under = player._surface
-    if walk <= 40 or not under then return end
-    player._walked = (player._walked or 0) + walk * dt
-    while player._walked >= STEP_LENGTH do
-        player._walked = player._walked - STEP_LENGTH
-        steps_played = steps_played + 1
-        local cx = (player.x or 0) + (player.w or 0) / 2
-        local cy = (player.y or 0) + (player.h or 0) / 2
-        play("step", math.min(1, math.max(0.35, walk / 220)) * 0.55, 0,
-            (steps_played % 2 == 1) and 1.05 or 1.0, cx,
-            room_of({{ cx, cy, player.z or 0 }}), mat_name(under), false,
-            (player.y or 0) + (player.h or 0), player.z or 0)
+    for _, e in ipairs(ents) do
+        -- `e == player` as well as `e.player`: the flag is a script field, and
+        -- a thing the engine itself decided is the player still has feet.
+        if e.alive and (e.player or e == player or (e.walks or 0) > 0) then
+            if not e.on_ground then
+                e._walked = 0
+            else
+                local walk = math.abs(e.vx or 0) + math.abs(e.zspeed or 0)
+                local under = e._surface
+                if walk > 40 and under then
+                    e._walked = (e._walked or 0) + walk * dt
+                    while e._walked >= STEP_LENGTH do
+                        e._walked = e._walked - STEP_LENGTH
+                        steps_played = steps_played + 1
+                        local cx = (e.x or 0) + (e.w or 0) / 2
+                        local cy = (e.y or 0) + (e.h or 0) / 2
+                        play("step", math.min(1, math.max(0.35, walk / 220)) * 0.55, 0,
+                            (steps_played % 2 == 1) and 1.05 or 1.0, cx,
+                            room_of({{ cx, cy, e.z or 0 }}), mat_name(under), false,
+                            (e.y or 0) + (e.h or 0), e.z or 0)
+                    end
+                end
+            end
+        end
     end
 end
 
