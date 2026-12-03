@@ -161,6 +161,56 @@ local function penetration(e, w, axis)
     return math.min((e.z or 0) + ed, (w.z or 0) + wd) - math.max((e.z or 0) - ed, (w.z or 0) - wd)
 end
 
+-- Where a thing is tied to, fixed the first time it is asked. The hook does not
+-- follow the box: that is the whole difference between hanging and being
+-- dragged.
+local function hook_of(e)
+    if e._hook == nil then
+        local rope = e.hangs or 0
+        if rope <= 0 then
+            e._hook = false
+        else
+            -- `sway` is how far to the side the hook is, and the hook is
+            -- always exactly `rope` away — so a level can hang something
+            -- already out of its arc and the rope is taut from the first
+            -- frame, not stretched.
+            local sw = math.max(-0.95 * rope, math.min(0.95 * rope, e.sway or 0))
+            e._hook = {{
+                e.x + (e.w or 0) / 2 + sw,
+                e.y + (e.h or 0) / 2 - math.sqrt(rope * rope - sw * sw),
+                e.z or 0,
+            }}
+        end
+    end
+    return e._hook
+end
+
+-- Hold a body inside its rope's reach. A rope pulls and never pushes, so a body
+-- closer than its length is free — which is what makes a hung crate swing
+-- instead of orbit.
+local function tether(e, brakes)
+    local hk = hook_of(e)
+    if not hk then return end
+    local rope = e.hangs or 0
+    local hw, hh = (e.w or 0) / 2, (e.h or 0) / 2
+    local dx, dy = e.x + hw - hk[1], e.y + hh - hk[2]
+    local dist = math.sqrt(dx * dx + dy * dy)
+    if dist <= 0.0001 then return end
+    local taut = dist >= rope - 0.01
+    if dist > rope then
+        local k = rope / dist
+        e.x = hk[1] + dx * k - hw
+        e.y = hk[2] + dy * k - hh
+    end
+    if not brakes or not taut then return end
+    local nx, ny = dx / dist, dy / dist
+    local out = (e.vx or 0) * nx + (e.vy or 0) * ny
+    if out > 0 then
+        e.vx = (e.vx or 0) - nx * out
+        e.vy = (e.vy or 0) - ny * out
+    end
+end
+
 -- Move one box along one axis, pushing whatever light thing is in the way and
 -- giving up the part the pushed thing could not take. False means something
 -- immovable stopped it: a wall, the floor, a pile too deep to argue with.
@@ -288,9 +338,12 @@ end"##
             local drive = e.speed or 0
             if drive ~= 0 then
                 e.vx = drive
-            else
+            elseif e.on_ground then
                 -- A crate that was pushed slides, and stops. Without this it
                 -- would either slide forever or stop the instant it was let go.
+                -- Only *on the ground*: in the air there is nothing to scrub
+                -- against, and applying it there quietly killed every swing and
+                -- every jump in this target and no other.
                 local v = e.vx or 0
                 -- What it is sliding on decides how quickly it stops: stone
                 -- scrubs a crate to a halt, glass lets it run.
@@ -312,6 +365,7 @@ end"##
                 end
             end
             e.y = e.y + e.vy * dt
+            tether(e, false)
             if e.spins then e.angle = (e.angle or 0) + 1.8 * dt end
             e._was_ground = e.on_ground
             -- The fall speed is spent by the time the contact pass zeroes `vy`,
@@ -350,6 +404,11 @@ end"##
                 end
             end
         end
+    end
+    -- The rope's say on the speed, once: what was stretching it is gone, what
+    -- is along the arc is the swing.
+    for _, e in ipairs(ents) do
+        if e.alive then tether(e, true) end
     end
     hear_landings()
     hear_steps(dt)
@@ -1255,7 +1314,10 @@ fn lua_field(name: &str, v: &Val) -> Option<String> {
             };
             Some(format!("w = {w:.1}, h = {h:.1}, color = \"{color}\""))
         }
-        (_, Val::Num(n)) => Some(format!("{name} = {n:.1}")),
+        // `num()` and not `Num(_)`: a negative field is written `sway: -70`, and
+        // that is a unary minus around a number, not a number. Pattern-matching
+        // the literal alone dropped every negative field in this target.
+        (_, v) if v.num().is_some() => Some(format!("{name} = {:.1}", v.num().unwrap())),
         (_, Val::Bool(b)) => Some(format!("{name} = {b}")),
         (_, Val::Text(t)) => Some(format!("{name} = \"{t}\"")),
         _ => None,

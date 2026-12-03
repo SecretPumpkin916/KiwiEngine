@@ -6,6 +6,28 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A body can hang.** `hangs: 130` ties a box to a hook by a rope of that
+  length, and `sway:` puts the hook to one side so a level can start something
+  already swinging. It is a rope, not a rod: the position is projected back onto
+  the circle only when the body is *further* than the rope, and the velocity that
+  survives is the part around the arc — so a hung crate swings through the bottom
+  and back instead of orbiting, and a slack rope lets it fall. The hook is fixed
+  at spawn, which is the difference between hanging and being dragged, and the
+  body is otherwise an ordinary body: `fall`, `mass`, contacts, thuds and the
+  material under it all still apply. No new syntax: `hangs` and `sway` are plain
+  fields.
+- **Four bugs the rope found, all of them older than the rope.** The browser
+  target rebuilt every body's horizontal speed from `speed` — the field a rule
+  writes for the *player* — so a pushed crate (and a swinging bag) lost its
+  momentum at every frame boundary; only the player ever had any. LÖVE and Godot
+  applied their sliding friction in mid-air as well as on the ground, which
+  quietly killed the swing in those two targets. And `sway: -70` — a negative
+  number anywhere in a spawn block — became the *string* `"-70.0"` in the Godot
+  output, was dropped entirely in the LÖVE output, and read as zero in the
+  browser one: three targets, three different ways of losing a number the author
+  wrote. All four now agree, and `tools/test-swing.mjs` plus the Godot and LÖVE
+  probes each watch a hung bag swing.
+
 - **The player walks.** Movement used to be silent: a step is not an event the
   solver discovers and not a key press, so nothing played. A footstep is now
   owed by *distance walked* — 110 px, about two body widths — on whatever surface

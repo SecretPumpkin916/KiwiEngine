@@ -350,6 +350,51 @@ A body is anything with `ground`, `fall`, or `player`. A coin has none of the
 three, so you walk through it; a crate has `fall`, so it falls, stacks and can
 be shoved *and* still be eaten.
 
+#### A body on a rope
+
+`hangs: 130` ties a body to a hook and gives the rope a length. `sway: -70` says
+how far to the side the hook is; the hook is always exactly `hangs` away, so a
+level can hang something already out of its arc and it swings from the first
+frame instead of being stretched taut by the first step.
+
+```rust
+#[part]
+struct Bag {
+    pos: Vec2,
+    fall: f32,
+    mass: f32,
+    body: Cube,
+    hangs: f32,
+    sway: f32,
+}
+
+spawn Bag at (430.0, 320.0, -140.0) {
+    fall: 900.0,
+    mass: 6.0,
+    body: Cube { w: 56.0, h: 56.0, d: 56.0, color: "#C46BFF" },
+    hangs: 130.0,
+    sway: -70.0,
+};
+```
+
+A rope is not a rod, and that is the whole of the implementation: the position
+is projected back onto the circle only when the body is **further** than the
+rope, so a body closer than its length is free to fall. The velocity is split —
+the part along the rope is removed, the part around it survives — and that
+surviving part is the swing. It is corrected with the contacts, once per
+iteration, but the velocity is only touched once per sub-step: doing it every
+iteration takes a little of the swing away each time, and a hung crate that dies
+in one period is a crate hanging in treacle.
+
+Nothing else is new. A rope is a constraint, not an object: there is no rope
+mesh, no hook, and no second body. `fall` is still what makes it heavy, `mass`
+is still what makes it hard to shove, and the surface under it still decides
+what a landing sounds like. The hook does not follow the box — that is the whole
+difference between hanging and being dragged.
+
+Two bodies tied to each other, and anything that bends or dents, are still not
+simulated.
+
 #### Light
 
 #### Light
@@ -513,8 +558,10 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 
 Still absent, and not claimed: more than two bounces (a third reflection would
 need its three crossings validated against each other, and the budget stops
-being obvious long before that), and any **deformation** — a surface can break
-and be gone, but it cannot dent, bend or crack part-way. Diffraction is
+being obvious long before that), any **deformation** — a surface can break and
+be gone, but it cannot dent, bend or crack part-way — and any **joint between two
+bodies**: a rope ties a box to a point in the world, not to another box, so
+there are no chains. Diffraction is
 approximated by the corner detour, which is the right *shape* and not the right
 physics.
 

@@ -60,6 +60,20 @@ struct Pane {
     breaks: bool,
 }
 
+// A punchbag: a box on a rope. `hangs:` is how much rope there is, in px, and
+// `sway:` puts the hook to one side — which is how a level starts something
+// already swinging. Both are plain fields; the engine reads them, the language
+// did not grow a word for it.
+#[part]
+struct Bag {
+    pos: Vec2,
+    fall: f32,
+    mass: f32,
+    body: Cube,
+    hangs: f32,
+    sway: f32,
+}
+
 #[part]
 struct Prop {
     pos: Vec2,
@@ -125,6 +139,17 @@ spawn Pane at (700.0, 386.0, 0.0) {
     ground: true,
     glass: true,
     breaks: true,
+};
+
+// Hung with the hook 70 px to its left, so it starts off the bottom of its own
+// arc: let go and it swings through the middle and back. Nothing here is a
+// timer or a rule — gravity and one rope are the whole animation.
+spawn Bag at (430.0, 320.0, -140.0) {
+    fall: 900.0,
+    mass: 6.0,
+    body: Cube { w: 56.0, h: 56.0, d: 56.0, color: "#C46BFF" },
+    hangs: 130.0,
+    sway: -70.0,
 };
 
 spawn Prop at (180.0, 300.0, -260.0) {

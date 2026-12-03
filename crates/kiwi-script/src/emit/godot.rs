@@ -420,6 +420,10 @@ fn gd_value(v: &crate::v3::ir::Val) -> String {
             // The caller writes `"name": value`, so a shape has to be one field.
             format!("{{\"w\": {w:.1}, \"h\": {h:.1}, \"color\": \"{color}\"}}")
         }
+        // `num()` and not `Num(_)`: a negative field is a unary minus around a
+        // number, and the fallback below would have written it as the *string*
+        // "-70.0" — a number that compares as text and breaks every `>=`.
+        other if other.num().is_some() => format!("{:.1}", other.num().unwrap()),
         other => {
             let mut s = String::new();
             other.write_c(&mut s);
@@ -1042,6 +1046,55 @@ func _shift(e, axis: String, dx: float, depth := 0, skip = null) -> bool:
 		w[key] = max(w.get(key, 0.0), e.get(key, 0.0) * share)
 	return true
 
+# Where a thing is tied to, fixed the first time it is asked. The hook does not
+# follow the box: that is the whole difference between hanging and being
+# dragged.
+func _hook(e) -> Array:
+	if not e.has("_hook"):
+		var rope: float = e.get("hangs", 0.0)
+		if rope <= 0.0:
+			e["_hook"] = []
+		else:
+			# `sway` is how far to the side the hook is, and the hook is always
+			# exactly `rope` away — so a level can hang something already out of
+			# its arc and the rope is taut from the first frame, not stretched.
+			var sw: float = clamp(e.get("sway", 0.0), -0.95 * rope, 0.95 * rope)
+			e["_hook"] = [
+				e["x"] + e.get("w", 0.0) / 2.0 + sw,
+				e["y"] + e.get("h", 0.0) / 2.0 - sqrt(rope * rope - sw * sw),
+				e.get("z", 0.0),
+			]
+	return e["_hook"]
+
+# Hold a body inside its rope's reach. A rope pulls and never pushes, so a body
+# closer than its length is free — which is what makes a hung crate swing
+# instead of orbit.
+func _tether(e, brakes: bool) -> void:
+	var hk: Array = _hook(e)
+	if hk.is_empty():
+		return
+	var rope: float = e.get("hangs", 0.0)
+	var half_w: float = e.get("w", 0.0) / 2.0
+	var half_h: float = e.get("h", 0.0) / 2.0
+	var dx: float = e["x"] + half_w - hk[0]
+	var dy: float = e["y"] + half_h - hk[1]
+	var dist: float = sqrt(dx * dx + dy * dy)
+	if dist <= 0.0001:
+		return
+	var taut: bool = dist >= rope - 0.01
+	if dist > rope:
+		var k: float = rope / dist
+		e["x"] = hk[0] + dx * k - half_w
+		e["y"] = hk[1] + dy * k - half_h
+	if not brakes or not taut:
+		return
+	var nx: float = dx / dist
+	var ny: float = dy / dist
+	var out: float = e.get("vx", 0.0) * nx + e.get("vy", 0.0) * ny
+	if out > 0.0:
+		e["vx"] = e.get("vx", 0.0) - nx * out
+		e["vy"] = e.get("vy", 0.0) - ny * out
+
 func _step(dt: float) -> void:
 	for e in ents:
 		if not e["alive"]:
@@ -1049,9 +1102,12 @@ func _step(dt: float) -> void:
 		var drive = e.get("speed", 0.0)
 		if drive != 0.0:
 			e["vx"] = drive
-		else:
+		elif e.get("on_ground", false):
 			# A crate that was pushed slides, and stops. Without this it would
-			# either slide forever or stop the instant it was let go.
+			# either slide forever or stop the instant it was let go. Only *on the
+			# ground*: in the air there is nothing to scrub against, and applying
+			# it there quietly killed every swing and every jump in this target
+			# and no other.
 			e["vx"] = move_toward(e.get("vx", 0.0), 0.0, SLIDE * _material(e)[2] * dt)
 		var g = e.get("fall", 0.0)
 		if g > 0.0:
@@ -1070,6 +1126,9 @@ __Z_CLAMP__
 		e["_impact"] = abs(e.get("vy", 0.0))
 		e["on_ground"] = false
 	for i in range(ITERATIONS):
+		for m in ents:
+			if m["alive"]:
+				_tether(m, false)
 		for m in ents:
 			if not m["alive"] or m.get("fall", 0.0) <= 0.0:
 				continue
@@ -1092,6 +1151,11 @@ __Z_REACH__
 					m["on_ground"] = true
 					# What it landed on, so the thud is made by that material.
 					m["_surface"] = s
+	# The rope's say on the speed, once: what was stretching it is gone, what is
+	# along the arc is the swing.
+	for m in ents:
+		if m["alive"]:
+			_tether(m, true)
 	_hear_landings()
 	_hear_steps(dt)
 

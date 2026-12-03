@@ -550,6 +550,35 @@ fn born(
         if t.edible {
             e.insert(Edible);
         }
+        // A rope, if the script asked for one. `hangs:` is the length and the
+        // hook is that far above the box's spawn point; `sway:` moves the hook
+        // sideways, which is how a level starts something already swinging.
+        if let Some(len) = t
+            .fields
+            .iter()
+            .find(|(n, _)| *n == "hangs")
+            .map(|(_, v)| *v)
+        {
+            if len > 0.0 {
+                let sway = t
+                    .fields
+                    .iter()
+                    .find(|(n, _)| *n == "sway")
+                    .map(|(_, v)| *v)
+                    .unwrap_or(0.0);
+                // The hook is always exactly `len` away: `sway` says how far
+                // to the side it is, so a level can hang something already out
+                // of its arc and the rope is taut from the first frame.
+                let len = len as f32;
+                let sw = (sway as f32).clamp(-0.95 * len, 0.95 * len);
+                let up = (len * len - sw * sw).max(0.0).sqrt();
+                e.insert(Rope {
+                    // `pos` is already in the solver's coordinates: y up.
+                    pivot: pos + Vec3::new(sw, up, 0.0),
+                    len,
+                });
+            }
+        }
         if !t.fields.is_empty() {
             let mut map = std::collections::BTreeMap::new();
             for (name, value) in &t.fields {

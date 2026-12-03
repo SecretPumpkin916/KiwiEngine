@@ -90,6 +90,18 @@ pub struct DepthVelocity(pub f32);
 #[derive(Component, Default)]
 pub struct Standing(pub bool);
 
+/// Part "hangs": tied by a rope to a point in the world.
+///
+/// The pivot is fixed at spawn and does not follow the box, which is the whole
+/// difference between hanging and being dragged: a hung crate swings back to
+/// where it was hung, and a crate pushed sideways keeps going.
+#[derive(Component)]
+pub struct Rope {
+    pub pivot: Vec3,
+    /// How much rope, in px.
+    pub len: f32,
+}
+
 // ============================================================
 // Built-in part behaviour
 // ============================================================

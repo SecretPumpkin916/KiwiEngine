@@ -96,13 +96,29 @@ local pane = { part = "Pane", alive = true, x = 660, y = 380, w = 150, h = 16,
 local weight = { part = "Weight", alive = true, x = 720, y = 200, w = 40, h = 40,
   fall = 900, mass = 8, vx = 0, vy = 0, on_ground = false, angle = 0 }
 
+-- A punchbag on a rope, out of everybody's way: it is the one body whose
+-- movement is decided by a constraint rather than a contact.
+local bag = { part = "Bag", alive = true, x = 180, y = 150, w = 56, h = 56,
+  fall = 900, mass = 6, hangs = 130, sway = -70, vx = 0, vy = 0, on_ground = false, angle = 0 }
+
+-- Every hand-built thing is in the same world, and a 3D world reads `z` on
+-- every body: a missing one is a crash in the middle of the first step.
+for _, e in ipairs({ floor, wall, crate, hero, pane, weight, bag }) do
+  e.z = e.z or 0
+  e.zspeed = e.zspeed or 0
+end
+
 for i = #ents, 1, -1 do ents[i] = nil end
-ents[1], ents[2], ents[3], ents[4], ents[5], ents[6] = floor, wall, crate, hero, pane, weight
+ents[1], ents[2], ents[3], ents[4], ents[5], ents[6], ents[7] = floor, wall, crate, hero, pane, weight, bag
 
 -- Half a second of settling before the push starts. The sounds that matter
 -- (the crate landing) happen during it, so the count is taken from zero.
 local landed = played
-for _ = 1, 30 do love.update(1 / 60) end
+local bag_min_x = bag.x
+for _ = 1, 30 do
+  love.update(1 / 60)
+  bag_min_x = math.min(bag_min_x, bag.x)
+end
 local start_x = crate.x
 local start_played = played
 
@@ -148,6 +164,17 @@ else
     fails[#fails + 1] = string.format(
       "the echo bounced at x %.1f, not on the wall at %.1f", reflect.at[1], wall.x)
   end
+end
+
+-- The rope held: the bag swung, but never further than its rope reaches.
+local hook_x = bag.x + bag.w / 2 + 70
+local hook_y = bag.y + bag.h / 2 - math.sqrt(130 * 130 - 70 * 70)
+local reach = math.sqrt((bag.x + bag.w / 2 - hook_x) ^ 2 + (bag.y + bag.h / 2 - hook_y) ^ 2)
+if reach > 131 then
+  fails[#fails + 1] = string.format("the rope stretched to %.1f px", reach)
+end
+if not (bag_min_x < bag.x - 10) then
+  fails[#fails + 1] = string.format("the bag never swung: it stayed at x %.1f", bag.x)
 end
 
 -- Walking made footsteps: a distance, not a timer.

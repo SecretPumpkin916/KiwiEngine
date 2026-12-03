@@ -172,6 +172,18 @@ const RUNTIME: &str = r##"
     released: function (k) { return !held[k]; }
   };
 
+  // A number a script wrote, which may be a unary minus around one: `sway: -70`
+  // arrives as {un:'-', value:70}, not as -70. Reading only `typeof === 'number'`
+  // silently turned every negative field into a zero in this target.
+  function numOf(v) {
+    if (typeof v === 'number') return v;
+    if (v && typeof v === 'object') {
+      if (v.un === '-' && v.value !== undefined) return -numOf(v.value);
+      if (typeof v.value === 'number') return v.value;
+    }
+    return 0;
+  }
+
   function restart() {
     ents = G.things.map(function (t) {
       var f = t.fields || {};
@@ -181,17 +193,28 @@ const RUNTIME: &str = r##"
         part: t.part, name: t.part,
         x: t.at[0], y: t.at[1],
         z: typeof t.z === 'number' ? t.z : 0,
-        vx: 0, vy: 0, zspeed: typeof f.zspeed === 'number' ? f.zspeed : 0,
+        vx: 0, vy: 0, zspeed: numOf(f.zspeed),
         w: sq ? sq[0] : 0, h: sq ? sq[1] : 0,
         d: isCube ? sq[2] : 0,
         color: sq ? sq[isCube ? 3 : 2] : '#ffffff',
-        fall: typeof f.fall === 'number' ? f.fall : 0,
-        speed: typeof f.speed === 'number' ? f.speed : 0,
+        fall: numOf(f.fall),
+        speed: numOf(f.speed),
         still: !!f.ground || !!f.solid,
         player: !!f.player, spins: !!f.spins, edible: !!f.edible,
         text: typeof f.text === 'string' ? f.text : null,
         on_ground: false, alive: true, angle: 0, fields: f
       };
+      // A rope: the hook is `hangs` px above the box and does not move with it.
+      // That is the whole difference between hanging and being dragged.
+      if (numOf(f.hangs) > 0) {
+        e.rope = numOf(f.hangs);
+        // `sway` is how far to the side the hook is, and the hook is always
+        // exactly `hangs` away — so a level can hang something already out of
+        // its arc and the rope is taut from the first frame, not stretched.
+        var sw = Math.max(-0.95 * e.rope, Math.min(0.95 * e.rope, numOf(f.sway)));
+        e.hook = [e.x + e.w / 2 + sw,
+                  e.y + e.h / 2 - Math.sqrt(e.rope * e.rope - sw * sw), e.z];
+      }
       return e;
     });
     score = 0; clock = 0; toasts = []; camX = 0; camZ = 0; stepsTaken = 0;
@@ -469,6 +492,31 @@ const RUNTIME: &str = r##"
     }
   }
 
+  // Hold a body inside its rope's reach. A rope pulls and never pushes, so a
+  // body closer than its length is free — that is what makes a hung crate
+  // swing instead of orbit.
+  function tieBody(b, brakes) {
+    if (!b.hook) return;
+    var d = [b.p[0] - b.hook[0], b.p[1] - b.hook[1], b.p[2] - b.hook[2]];
+    var dist = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (dist <= 1e-4) return;
+    var taut = dist >= b.rope - 0.01;
+    if (dist > b.rope) {
+      var k = b.rope / dist;
+      b.p[0] = b.hook[0] + d[0] * k;
+      b.p[1] = b.hook[1] + d[1] * k;
+      b.p[2] = b.hook[2] + d[2] * k;
+    }
+    if (!brakes || !taut) return;
+    var n = [d[0] / dist, d[1] / dist, d[2] / dist];
+    var out = b.v[0] * n[0] + b.v[1] * n[1] + b.v[2] * n[2];
+    if (out > 0) {
+      b.v[0] -= n[0] * out;
+      b.v[1] -= n[1] * out;
+      b.v[2] -= n[2] * out;
+    }
+  }
+
   function solveWorld(bodies, dt) {
     var steps = Math.max(1, Math.min(256, Math.ceil(dt / MAX_STEP)));
     var h = dt / steps;
@@ -495,12 +543,15 @@ const RUNTIME: &str = r##"
         }
       }
       for (var it = 0; it < ITER; it++) {
+        for (var i = 0; i < bodies.length; i++) if (bodies[i].inv > 0) tieBody(bodies[i], false);
         for (var i = 0; i < bodies.length; i++) {
           for (var j = i + 1; j < bodies.length; j++) {
             resolvePair(bodies[i], bodies[j]);
           }
         }
       }
+      // The rope's say on the speed, once per sub-step.
+      for (var i = 0; i < bodies.length; i++) if (bodies[i].inv > 0) tieBody(bodies[i], true);
       for (var i = 0; i < bodies.length; i++) {
         var b = bodies[i];
         if (b.inv > 0 && b.grounded && b.drag > 0) {
@@ -543,7 +594,11 @@ const RUNTIME: &str = r##"
         e: e,
         p: [e.x + e.w / 2, e.y + e.h / 2, e.z || 0],
         h: [e.w / 2, e.h / 2, (e.d || 0) / 2],
-        v: [e.speed || 0, e.vy || 0, e.zspeed || 0],
+        // The player is *driven* — a rule writes `speed` every frame — and
+        // everything else carries its own momentum. Reading `speed` for both
+        // meant a pushed crate lost its speed the moment the frame turned over,
+        // and a hung one lost its swing the same way.
+        v: [e.player ? (e.speed || 0) : (e.speed || e.vx || 0), e.vy || 0, e.zspeed || 0],
         inv: inv,
         g: e.fall || 0,
         // What it is made of changes how it moves as well as how it sounds. A
@@ -563,7 +618,9 @@ const RUNTIME: &str = r##"
           : 0,
         impact: 0,
         grounded: false,
-        surface: null
+        surface: null,
+        hook: e.hook || null,
+        rope: e.rope || 0
       });
     }
 

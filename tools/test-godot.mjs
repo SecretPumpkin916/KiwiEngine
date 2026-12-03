@@ -77,7 +77,13 @@ func _debug_frame(delta: float) -> void:
 		var weight = {"part": "Weight", "alive": true, "x": 760.0, "y": 200.0, "z": 0.0,
 			"w": 40.0, "h": 40.0, "d": 40.0, "fall": 900.0, "mass": 8.0, "vx": 0.0, "vy": 0.0,
 			"on_ground": false, "angle": 0.0}
-		ents = [floor_box, side, crate_box, hero, pane, weight]
+		# A punchbag on a rope, out of everybody's way: the one body whose
+		# movement is decided by a constraint rather than by a contact.
+		var bag = {"part": "Bag", "alive": true, "x": 180.0, "y": 150.0, "z": 0.0,
+			"w": 56.0, "h": 56.0, "d": 56.0, "fall": 900.0, "mass": 6.0,
+			"hangs": 130.0, "sway": -70.0, "vx": 0.0, "vy": 0.0,
+			"on_ground": false, "angle": 0.0}
+		ents = [floor_box, side, crate_box, hero, pane, weight, bag]
 		# One frame later the reference values are taken: the crate is at rest and
 		# the player is standing.
 	if __t < 0.5:
@@ -93,6 +99,12 @@ func _debug_frame(delta: float) -> void:
 	if __t > 2.0:
 		var c = find("Block")
 		var w = find("Wall")
+		var bag := find("Bag")
+		var bag_hook: Array = bag.get("_hook", [])
+		var bag_centre := Vector2(bag["x"] + 28.0, bag["y"] + 28.0)
+		var bag_reach := 0.0
+		if bag_hook.size() > 0:
+			bag_reach = bag_centre.distance_to(Vector2(bag_hook[0], bag_hook[1]))
 		var pane_alive := true
 		var weight_y := 0.0
 		for e in ents:
@@ -108,6 +120,8 @@ func _debug_frame(delta: float) -> void:
 			"crate_ground": c.get("on_ground", false),
 			"crate_y": c["y"],
 			"pane_alive": pane_alive,
+			"bag_x": bag["x"],
+			"bag_reach": bag_reach,
 			"weight_y": weight_y,
 			"echoes": echoes_played,
 			"steps": steps_played,
@@ -173,6 +187,14 @@ if (!(got.echoes >= 1)) {
 // 4. The player is standing, not sunk: 44 px tall on a floor at 470.
 if (Math.abs(got.hero_y + 44 - 470) > 2) {
   fails.push(`the player is not on the floor: y ${got.hero_y.toFixed(1)}`);
+}
+// 4c. The rope held, and the bag swung: it is off the bottom of its own arc,
+//     so it must have moved, and it must never be further than its rope.
+if (!(got.bag_reach < 131)) {
+  fails.push(`the rope stretched to ${got.bag_reach.toFixed(1)} px`);
+}
+if (!(Math.abs(got.bag_x - 180) > 10)) {
+  fails.push(`the bag never swung: x = ${got.bag_x.toFixed(1)}`);
 }
 // 5. The pane of glass is gone, and the weight that broke it kept falling.
 if (got.pane_alive) {

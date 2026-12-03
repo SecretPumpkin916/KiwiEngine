@@ -39,7 +39,7 @@ use bevy::prelude::*;
 use crate::material::Material;
 use crate::parts::{
     AngularVelocity, BoxDepth, BoxShape, DepthVelocity, Edible, Extra, Falling, Ground, Player,
-    Standing, Velocity,
+    Rope, Standing, Velocity,
 };
 use crate::{WorldDepth, WorldSize};
 
@@ -229,6 +229,11 @@ pub struct Body {
     pub cos: f32,
     pub sin: f32,
     pub grounded: bool,
+    /// The point this body is tied to, if any. A rope, not a rod: it holds a
+    /// body *in*, and never pushes it away.
+    pub hook: Option<[f32; 3]>,
+    /// How much rope there is, in px. Only meaningful with a hook.
+    pub rope: f32,
 }
 
 impl Body {
@@ -262,6 +267,58 @@ impl Default for Body {
             inertia: 0.0,
             grounded: false,
             material: Material::Wood,
+            hook: None,
+            rope: 0.0,
+        }
+    }
+}
+
+/// Hold a body inside its rope's reach.
+///
+/// A rope is not a rod: it stops a body going *away* from the hook and does
+/// nothing when the body is closer than its length, which is what makes a hung
+/// crate swing instead of orbiting. The velocity is projected rather than
+/// zeroed, so the part of the movement along the arc survives — that is the
+/// swing — while the part that stretches the rope is removed, because a rope
+/// that let it through would pump energy in every frame.
+///
+/// The position correction runs with the contacts, once per iteration, so a
+/// stack leaning on a hung crate converges against both. The velocity is only
+/// touched once per sub-step: doing it every iteration takes a little of the
+/// swing away each time, and a hung crate that dies in one period is a crate
+/// hanging in treacle.
+fn tether(body: &mut Body, brakes: bool) {
+    let Some(hook) = body.hook else {
+        return;
+    };
+    let d = [
+        body.p[0] - hook[0],
+        body.p[1] - hook[1],
+        body.p[2] - hook[2],
+    ];
+    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if dist <= 1e-4 {
+        return;
+    }
+    // A rope is taut only when it is out of slack, and only a taut rope has an
+    // opinion about which way you are going.
+    let taut = dist >= body.rope - 0.01;
+    if dist > body.rope {
+        let k = body.rope / dist;
+        for i in 0..3 {
+            body.p[i] = hook[i] + d[i] * k;
+        }
+    }
+    if !brakes || !taut {
+        return;
+    }
+    // Outward is the only direction a rope objects to. What is left is the
+    // movement along the arc, and that is the swing.
+    let n = [d[0] / dist, d[1] / dist, d[2] / dist];
+    let out = body.v[0] * n[0] + body.v[1] * n[1] + body.v[2] * n[2];
+    if out > 0.0 {
+        for i in 0..3 {
+            body.v[i] -= n[i] * out;
         }
     }
 }
@@ -449,6 +506,11 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
         // see the corrections of earlier ones, which is what lets a correction
         // travel down a stack.
         for _ in 0..ITERATIONS {
+            for body in bodies.iter_mut() {
+                if body.moving() {
+                    tether(body, false);
+                }
+            }
             for i in 0..bodies.len() {
                 let (head, tail) = bodies.split_at_mut(i + 1);
                 let a = &mut head[i];
@@ -457,6 +519,14 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
                         thuds.push(thud);
                     }
                 }
+            }
+        }
+
+        // The rope's say on the speed, once: the part of the movement that was
+        // stretching it is gone, the part along the arc is the swing.
+        for body in bodies.iter_mut() {
+            if body.moving() {
+                tether(body, true);
             }
         }
 
@@ -497,6 +567,7 @@ pub fn integrate(
         Option<&Edible>,
         Option<&Player>,
         Option<&mut AngularVelocity>,
+        Option<&Rope>,
     )>,
 ) {
     let frame = time.delta_secs().min(MAX_FRAME);
@@ -507,7 +578,7 @@ pub fn integrate(
     // not know about, so it is read in a second pass.
     let mut speeds: Vec<(f32, f32)> = Vec::new();
 
-    for (entity, t, shape, d, vel, zvel, _, falling, extra, ground, edible, player, omega) in
+    for (entity, t, shape, d, vel, zvel, _, falling, extra, ground, edible, player, omega, rope) in
         q.iter_mut()
     {
         // What takes part is decided by whether something is *solid*, not by
@@ -583,6 +654,9 @@ pub fn integrate(
             },
             grounded: false,
             material,
+            // Where it is tied to, in world space, and how much rope there is.
+            hook: rope.map(|r| r.pivot.to_array()),
+            rope: rope.map(|r| r.len).unwrap_or(0.0),
         });
         order.push(entity);
         speeds.push((
@@ -601,7 +675,7 @@ pub fn integrate(
     thuds.0.extend(solve_world(&mut bodies, frame));
 
     let mut i = 0;
-    for (entity, mut t, shape, d, mut vel, mut zvel, standing, _, _, _, _, _, mut omega) in
+    for (entity, mut t, shape, d, mut vel, mut zvel, standing, _, _, _, _, _, mut omega, _) in
         q.iter_mut()
     {
         if i >= bodies.len() || order[i] != entity {
@@ -678,6 +752,90 @@ mod tests {
             gravity: 900.0,
             ..Default::default()
         }
+    }
+
+    /// A crate on a rope: gravity, a hook 120 px above where it starts, and
+    /// nothing else in the world.
+    fn hung(mass: f32, sideways: f32) -> Body {
+        let mut b = box_at(sideways, 0.0, mass);
+        b.hook = Some([0.0, 120.0, 0.0]);
+        b.rope = 120.0;
+        b
+    }
+
+    #[test]
+    fn a_hung_box_swings_back_to_where_it_was_hung() {
+        // Started 80 px to the side, so the rope is over-taut: it has to be
+        // pulled in, then swing down through the bottom and back out again.
+        // That is the whole difference between a rope and a rod, and it is why
+        // the test watches the arc rather than one frame in it — a pendulum is
+        // somewhere different every second.
+        let mut w = vec![hung(20.0, 80.0)];
+        let (mut lowest, mut furthest) = (f32::MAX, 0.0f32);
+        let (mut back_out, mut max_stretch) = (f32::MIN, 0.0f32);
+
+        for _ in 0..120 {
+            solve_world(&mut w, 1.0 / 60.0);
+            let b = w[0];
+            let d = (b.p[0] * b.p[0] + (b.p[1] - 120.0) * (b.p[1] - 120.0)).sqrt();
+            // The rope either holds or is slack; it never stretches.
+            max_stretch = max_stretch.max(d - 120.0);
+            lowest = lowest.min(b.p[1]);
+            // The far side of the arc is negative x; coming back is a positive
+            // x after having been out there.
+            furthest = furthest.max(-b.p[0]);
+            if furthest > 5.0 {
+                back_out = back_out.max(b.p[0]);
+            }
+        }
+
+        assert!(max_stretch < 0.5, "the rope stretched by {max_stretch} px");
+        // The bottom of this arc is the start's own height, 120 px under the
+        // hook: reaching it at all means it swung rather than slid.
+        assert!(lowest < 2.0, "it never reached the bottom: {lowest}");
+        assert!(
+            furthest > 30.0,
+            "it did not swing out the other side: {furthest}"
+        );
+        // And it comes back, but not all the way: the rope's own correction
+        // eats a little of the swing every pass, so a hung box settles instead
+        // of ringing for the rest of the level.
+        assert!(back_out > 10.0, "it never came back: {back_out}");
+        assert!(
+            back_out < 70.0,
+            "the swing did not decay at all: {back_out}"
+        );
+    }
+
+    #[test]
+    fn a_rope_pulls_but_never_pushes() {
+        // Slack: the hook is 120 px up and the body is only 6 px below it, so
+        // there is nothing for a *rope* to do. A rod would shove it away; a rope
+        // lets it fall.
+        let mut b = box_at(0.0, 114.0, 20.0);
+        b.hook = Some([0.0, 120.0, 0.0]);
+        b.rope = 120.0;
+        let mut w = vec![b];
+        for _ in 0..30 {
+            solve_world(&mut w, 1.0 / 60.0);
+        }
+        assert!(
+            w[0].p[1] < 60.0,
+            "a slack rope held the box up: {:?}",
+            w[0].p
+        );
+    }
+
+    #[test]
+    fn a_hung_box_still_stops_on_the_floor() {
+        // A rope is not a force field: a box hung low enough to reach the floor
+        // lands on it, and the rope simply goes slack.
+        let mut b = hung(20.0, 0.0);
+        b.p = [0.0, 60.0, 0.0];
+        let mut w = vec![floor(), b];
+        solve_world(&mut w, 0.6);
+        assert!((w[1].p[1] - 24.0).abs() < 0.5, "{:?}", w[1].p);
+        assert!(w[1].grounded);
     }
 
     #[test]
