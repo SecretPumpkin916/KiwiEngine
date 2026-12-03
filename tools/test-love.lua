@@ -89,8 +89,15 @@ local crate = { part = "Block", alive = true, x = 300, y = 420, w = 40, h = 40,
 local hero = { part = "Player", alive = true, x = 120, y = 400, w = 44, h = 44,
   fall = 900, speed = 0, vx = 0, vy = 0, on_ground = false, angle = 0 }
 
+-- A pane of glass with a weight above it: flagged breaks:, made of glass, so
+-- the weight goes through it and ends up on the floor.
+local pane = { part = "Pane", alive = true, x = 660, y = 380, w = 150, h = 16,
+  ground = true, glass = true, breaks = true, vx = 0, vy = 0, on_ground = false, angle = 0 }
+local weight = { part = "Weight", alive = true, x = 720, y = 200, w = 40, h = 40,
+  fall = 900, mass = 8, vx = 0, vy = 0, on_ground = false, angle = 0 }
+
 for i = #ents, 1, -1 do ents[i] = nil end
-ents[1], ents[2], ents[3], ents[4] = floor, wall, crate, hero
+ents[1], ents[2], ents[3], ents[4], ents[5], ents[6] = floor, wall, crate, hero, pane, weight
 
 -- Half a second of settling before the push starts. The sounds that matter
 -- (the crate landing) happen during it, so the count is taken from zero.
@@ -141,6 +148,15 @@ else
     fails[#fails + 1] = string.format(
       "the echo bounced at x %.1f, not on the wall at %.1f", reflect.at[1], wall.x)
   end
+end
+
+-- A surface that can break, breaks: the pane is gone and the weight is on the
+-- floor rather than standing on glass.
+if pane.alive then
+  fails[#fails + 1] = string.format("the glass pane survived (y %.1f)", pane.y)
+end
+if not (weight.y > 400) then
+  fails[#fails + 1] = string.format("the weight stopped on a broken pane: y %.1f", weight.y)
 end
 
 if #panned.positions == 0 then

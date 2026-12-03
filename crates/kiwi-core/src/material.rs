@@ -150,6 +150,71 @@ impl Material {
         }
     }
 
+    /// The impact speed, in px/s, at which a wall of this material gives way.
+    ///
+    /// A window is not a wall: 320 px/s is a crate dropped from waist height, so
+    /// glass breaks almost whenever something hits it. Stone takes a real fall,
+    /// and steel takes a fall off a cliff. This is a *speed*, not a force,
+    /// because the solver already measures speed and a mass-scaled number would
+    /// make a feather and an anvil different kinds of event.
+    pub fn toughness(self) -> f32 {
+        match self {
+            Material::Wood => 760.0,
+            Material::Stone => 1300.0,
+            Material::Glass => 320.0,
+            Material::Metal => 1900.0,
+        }
+    }
+
+    /// Does a surface of this material give way under this impact?
+    ///
+    /// One line, but it is the whole rule, and all four targets read it: a
+    /// window shatters when a crate is dropped on it, a wooden ledge splinters
+    /// under a hard fall, a stone ledge survives one, and steel survives all but
+    /// a cliff.
+    pub fn gives_way(self, impact: f32) -> bool {
+        impact >= self.toughness()
+    }
+
+    /// What it sounds like when it *fails* — not when it is hit.
+    ///
+    /// Every one of these is longer and dirtier than the landing of the same
+    /// material, because a wall coming apart is not a knock: wood splinters on
+    /// the way down, stone crumbles, glass scatters its top end, metal buckles
+    /// and rings.
+    pub fn crack(self) -> Impact {
+        match self {
+            Material::Wood => Impact {
+                from: 520.0,
+                to: 180.0,
+                ms: 220,
+                decay: 1.8,
+                level: 0.46,
+            },
+            Material::Stone => Impact {
+                from: 180.0,
+                to: 70.0,
+                ms: 280,
+                decay: 2.6,
+                level: 0.50,
+            },
+            Material::Glass => Impact {
+                from: 2600.0,
+                to: 1500.0,
+                ms: 340,
+                decay: 1.5,
+                level: 0.42,
+            },
+            Material::Metal => Impact {
+                from: 380.0,
+                to: 260.0,
+                ms: 460,
+                decay: 1.0,
+                level: 0.46,
+            },
+        }
+    }
+
     /// What a script said, in the order that wins when it says two things.
     /// `stone: true` and `glass: true` on one box is a mistake, and metal beats
     /// stone beats glass beats wood is as defensible as any rule for a mistake.
@@ -210,6 +275,36 @@ mod tests {
                 assert_ne!(all[i], all[j], "two materials share an impact");
             }
         }
+    }
+
+    #[test]
+    fn a_window_breaks_before_a_wall_does() {
+        // The order is the point: everything breaks glass, only a hard fall
+        // breaks stone, and steel is for things you are not meant to get past.
+        assert!(Material::Glass.toughness() < Material::Wood.toughness());
+        assert!(Material::Wood.toughness() < Material::Stone.toughness());
+        assert!(Material::Stone.toughness() < Material::Metal.toughness());
+        // And a landing that is merely audible is not a landing that breaks a
+        // stone wall: 900 px/s is a hard fall, and stone survives it.
+        assert!(Material::Stone.toughness() > 900.0);
+        assert!(Material::Glass.toughness() < 400.0);
+
+        // The rule itself, in one place: `gives_way` is what all four targets
+        // read, so it is worth one line of test rather than none.
+        assert!(Material::Glass.gives_way(400.0));
+        assert!(!Material::Glass.gives_way(200.0));
+        assert!(!Material::Stone.gives_way(900.0));
+        assert!(Material::Stone.gives_way(1400.0));
+        assert!(!Material::Wood.gives_way(700.0));
+
+        // Breaking sounds unlike being hit: longer, and a different note.
+        for m in Material::ALL {
+            let hit = m.impact();
+            let crack = m.crack();
+            assert!(crack.ms > hit.ms, "{m:?} cracked as briefly as it knocked");
+            assert_ne!(crack, hit);
+        }
+        assert!(Material::Glass.crack().from > Material::Stone.crack().from * 5.0);
     }
 
     #[test]

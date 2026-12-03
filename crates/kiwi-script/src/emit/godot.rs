@@ -598,6 +598,15 @@ const IMPACTS := {
 	"metal": [620.0, 540.0, 300, 0.9, 0.26],
 }
 
+# And what it sounds like when it *fails*: longer and dirtier than being hit,
+# because a wall coming apart is not a knock. `Material::crack` in kiwi-core.
+const CRACKS := {
+	"wood": [520.0, 180.0, 220, 1.8, 0.46],
+	"stone": [180.0, 70.0, 280, 2.6, 0.50],
+	"glass": [2600.0, 1500.0, 340, 1.5, 0.42],
+	"metal": [380.0, 260.0, 460, 1.0, 0.46],
+}
+
 func _bake(dry: PackedFloat32Array) -> Dictionary:
 	var dull := _dull(dry, 700.0)
 	var wet: Array = []
@@ -615,6 +624,11 @@ func build_sounds() -> void:
 		var p: Array = IMPACTS[name]
 		lands[name] = _bake(_synth(p[0], p[1], p[2], p[3], p[4]))
 	sounds["land"] = lands
+	var cracks := {}
+	for name in CRACKS:
+		var p: Array = CRACKS[name]
+		cracks[name] = _bake(_synth(p[0], p[1], p[2], p[3], p[4]))
+	sounds["crack"] = cracks
 
 # Reflections waiting to be played, and the one that produced them.
 var echoes: Array = []
@@ -1090,6 +1104,19 @@ func _hear_landings() -> void:
 	for i in range(mini(hits.size(), MAX_THUDS)):
 		var h = hits[i]
 		var e = h["e"]
+		# A surface that can break, breaks: the same landing, and the thing it
+		# landed on is not there afterwards. Its own box stops blocking the
+		# sound of it, because `alive` is what the acoustics loop looks at.
+		var under = e.get("_surface", null)
+		if under != null and _flag(under, "breaks"):
+			var under_mat: Array = _material(under)
+			if e.get("_impact", 0.0) >= under_mat[4]:
+				under["alive"] = false
+				_play("crack",
+					under["x"] + under.get("w", 0.0) / 2.0,
+					under["y"] + under.get("h", 0.0) / 2.0,
+					under.get("z", 0.0), min(1.0, h["gain"] * 1.3), h["dull"],
+					1.0, h["room"], h["mat"])
 		_play("land",
 			e["x"] + e.get("w", 0.0) / 2.0,
 			e["y"] + e.get("h", 0.0),
@@ -1114,17 +1141,17 @@ func _flag(e, name: String) -> bool:
 		return v
 	return typeof(v) == TYPE_FLOAT and v > 0.5
 
-# opacity, absorption, friction, restitution — the same four numbers as
-# `kiwi_core::material::Material`, so a wall that sounds like stone also stops a
-# crate like stone.
+# opacity, absorption, friction, restitution, toughness — the same five numbers
+# as `kiwi_core::material::Material`, so a wall that sounds like stone also stops
+# a crate like stone and gives way at the same speed.
 func _material(e) -> Array:
 	if _flag(e, "metal"):
-		return [2.2, 1.2, 0.6, 0.55]
+		return [2.2, 1.2, 0.6, 0.55, 1900.0]
 	if _flag(e, "stone"):
-		return [1.6, 1.05, 1.7, 0.03]
+		return [1.6, 1.05, 1.7, 0.03, 1300.0]
 	if _flag(e, "glass"):
-		return [0.35, 0.3, 0.3, 0.25]
-	return [1.0, 1.0, 1.0, 0.12]
+		return [0.35, 0.3, 0.3, 0.25, 320.0]
+	return [1.0, 1.0, 1.0, 0.12, 760.0]
 
 func _mat_name(e) -> String:
 	if e == null:

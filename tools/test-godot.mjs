@@ -69,7 +69,15 @@ func _debug_frame(delta: float) -> void:
 		var hero = {"part": "Player", "alive": true, "x": 120.0, "y": 400.0, "z": 0.0,
 			"w": 44.0, "h": 44.0, "d": 44.0, "fall": 900.0, "speed": 0.0, "zspeed": 0.0,
 			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0, "player": true}
-		ents = [floor_box, side, crate_box, hero]
+		# A pane of glass with a weight above it: it is flagged breaks: and made
+		# of glass, so the weight goes through it and ends up on the floor.
+		var pane = {"part": "Pane", "alive": true, "x": 700.0, "y": 380.0, "z": 0.0,
+			"w": 150.0, "h": 16.0, "d": 150.0, "ground": true, "glass": true, "breaks": true,
+			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
+		var weight = {"part": "Weight", "alive": true, "x": 760.0, "y": 200.0, "z": 0.0,
+			"w": 40.0, "h": 40.0, "d": 40.0, "fall": 900.0, "mass": 8.0, "vx": 0.0, "vy": 0.0,
+			"on_ground": false, "angle": 0.0}
+		ents = [floor_box, side, crate_box, hero, pane, weight]
 		# One frame later the reference values are taken: the crate is at rest and
 		# the player is standing.
 	if __t < 0.5:
@@ -85,6 +93,13 @@ func _debug_frame(delta: float) -> void:
 	if __t > 2.0:
 		var c = find("Block")
 		var w = find("Wall")
+		var pane_alive := true
+		var weight_y := 0.0
+		for e in ents:
+			if e.get("part", "") == "Pane":
+				pane_alive = e.get("alive", true)
+			elif e.get("part", "") == "Weight":
+				weight_y = e["y"]
 		var out = {
 			"crate_x": c["x"], "crate_vx": c.get("vx", 0.0),
 			"hero_x": find("Player")["x"],
@@ -92,6 +107,8 @@ func _debug_frame(delta: float) -> void:
 			"wall_x": w["x"],
 			"crate_ground": c.get("on_ground", false),
 			"crate_y": c["y"],
+			"pane_alive": pane_alive,
+			"weight_y": weight_y,
 			"echoes": echoes_played,
 			"ref": __probe_ref
 		}
@@ -152,7 +169,14 @@ if (!(got.echoes >= 1)) {
 if (Math.abs(got.hero_y + 44 - 470) > 2) {
   fails.push(`the player is not on the floor: y ${got.hero_y.toFixed(1)}`);
 }
-// 5. The crate did not go through the wall at 520.
+// 5. The pane of glass is gone, and the weight that broke it kept falling.
+if (got.pane_alive) {
+  fails.push("the glass pane survived a crate landing on it");
+}
+if (!(got.weight_y > 400)) {
+  fails.push(`the weight stopped on a pane that should be gone: y ${got.weight_y.toFixed(1)}`);
+}
+// 6. The crate did not go through the wall at 520.
 if (got.crate_x + 40 > 522) {
   fails.push(`the crate passed through the wall: right edge ${(got.crate_x + 40).toFixed(1)}`);
 }

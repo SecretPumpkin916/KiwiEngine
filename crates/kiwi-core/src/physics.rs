@@ -177,6 +177,11 @@ pub struct Thud {
     /// steel plate are different events, and the difference is here rather than
     /// in the material of the thing that fell.
     pub material: Material,
+    /// Where the thing it landed on is centred. The solver has no entities, so
+    /// this is how "which box did it hit" survives into a system that does: a
+    /// wall that can break is found by its centre, not by an index that the
+    /// snapshot order might have changed.
+    pub on: [f32; 3],
 }
 
 /// The thuds produced this frame, waiting to be heard.
@@ -368,10 +373,12 @@ fn resolve(a: &mut Body, b: &mut Body) -> Option<Thud> {
         // The surface is whichever body is *underneath*: `n` points from b to
         // a, so a positive y means a is on top and b is the floor.
         let material = if n[1] > 0.0 { b.material } else { a.material };
+        let on = if n[1] > 0.0 { b.p } else { a.p };
         thud = Some(Thud {
             at,
             impact: -vn,
             material,
+            on,
         });
     }
     if vn < 0.0 {

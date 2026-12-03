@@ -222,7 +222,7 @@ local function add_score(n)
     if p then
         local cx = p.x + (p.w or 0) / 2
         play("bite", 1, 0, 1, cx,
-            room_of(enclosure({{ cx, p.y + (p.h or 0) / 2, p.z or 0 }})),
+            room_of({{ cx, p.y + (p.h or 0) / 2, p.z or 0 }}),
             nil, true, p.y + (p.h or 0) / 2, p.z or 0)
     end
 end
@@ -237,7 +237,7 @@ local function jump(who, v)
         if who.part == "Player" then
             local cx = who.x + (who.w or 0) / 2
             play("jump", 1, 0, 1 - math.min(math.abs(v or 0) / 2400, 0.12), cx,
-                room_of(enclosure({{ cx, who.y + (who.h or 0) / 2, who.z or 0 }})),
+                room_of({{ cx, who.y + (who.h or 0) / 2, who.z or 0 }}),
                 nil, true, who.y + (who.h or 0) / 2, who.z or 0)
         end
     end
@@ -463,6 +463,15 @@ local IMPACTS = {{
     metal = {{ 620, 540, 300, 0.9, 0.26 }},
 }}
 
+-- What it sounds like when it *fails*: longer and dirtier than being hit,
+-- because a wall coming apart is not a knock. Same as `Material::crack`.
+local CRACKS = {{
+    wood = {{ 520, 180, 220, 1.8, 0.34 }},
+    stone = {{ 180, 70, 280, 2.6, 0.38 }},
+    glass = {{ 2600, 1500, 340, 1.5, 0.28 }},
+    metal = {{ 380, 260, 460, 1.0, 0.32 }},
+}}
+
 function build_sounds()
     SOUND.jump = bake(synth(420, 660, 120, 1.6, 0.32))
     SOUND.bite = bake(synth(880, 880, 60, 2.0, 0.22))
@@ -471,6 +480,11 @@ function build_sounds()
         lands[name] = bake(synth(p[1], p[2], p[3], p[4], p[5]))
     end
     SOUND.land = lands
+    local cracks = {{}}
+    for name, p in pairs(CRACKS) do
+        cracks[name] = bake(synth(p[1], p[2], p[3], p[4], p[5]))
+    end
+    SOUND.crack = cracks
 end
 
 -- `dullness` is how much of the sound arrives through a wall: the two dry
@@ -551,14 +565,14 @@ local BEND = 220
 -- much of the top it takes, and it is a *different* number: glass blocks some
 -- sound and almost none of the treble, which is why you can hear through a
 -- window and not through a door.
--- opacity, absorption, friction, restitution — the same four numbers as
--- `kiwi_core::material::Material`, so a wall that sounds like stone also stops a
--- crate like stone.
+-- opacity, absorption, friction, restitution, toughness — the same five numbers
+-- as `kiwi_core::material::Material`, so a wall that sounds like stone also
+-- stops a crate like stone and gives way at the same speed.
 local MATERIALS = {{
-    wood = {{ 1.0, 1.0, 1.0, 0.12 }},
-    stone = {{ 1.6, 1.05, 1.7, 0.03 }},
-    glass = {{ 0.35, 0.3, 0.3, 0.25 }},
-    metal = {{ 2.2, 1.2, 0.6, 0.55 }},
+    wood = {{ 1.0, 1.0, 1.0, 0.12, 760 }},
+    stone = {{ 1.6, 1.05, 1.7, 0.03, 1300 }},
+    glass = {{ 0.35, 0.3, 0.3, 0.25, 320 }},
+    metal = {{ 2.2, 1.2, 0.6, 0.55, 1900 }},
 }}
 
 material_of = function(e)
@@ -937,7 +951,7 @@ local function hear_at(e)
     local src = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
     local through, dullness = acoustics(ear, src)
     local d = dist3(ear, src)
-    return through / (1 + (d / 260) ^ 2), dullness, room_of(enclosure(ear))
+    return through / (1 + (d / 260) ^ 2), dullness, room_of(ear)
 end
 
 -- Every box that found a floor this step makes a noise. Collected first and
@@ -965,6 +979,8 @@ hear_landings = function()
                     pitch = 1 + (e._impact or 0) / 2400,
                     room = room,
                     mat = mat_name(e._surface),
+                    surface = e._surface,
+                    impact = e._impact or 0,
                 }}
             end
         end
@@ -972,6 +988,16 @@ hear_landings = function()
     table.sort(hits, function(a, b) return a.gain > b.gain end)
     for i = 1, math.min(#hits, MAX_THUDS) do
         local h = hits[i]
+        -- A surface that can break, breaks: the same landing, and the thing it
+        -- landed on is not there afterwards. Its own box stops blocking the
+        -- sound of it, because `alive` is what the acoustics loop looks at.
+        local under = h.surface
+        if under and under.breaks and h.impact >= material_of(under)[5] then
+            under.alive = false
+            play("crack", math.min(1, h.gain * 1.3), h.dull, 1,
+                 (under.x or 0) + (under.w or 0) / 2, h.room, h.mat, true,
+                 (under.y or 0) + (under.h or 0) / 2, under.z or 0)
+        end
         play("land", h.gain, h.dull, h.pitch, h.x, h.room, h.mat, true, h.y, h.z)
     end
 end

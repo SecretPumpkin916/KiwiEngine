@@ -341,6 +341,15 @@ if (!(fStone < fWood && fWood < fMetal && fMetal < fGlass)) {
   );
 }
 
+// 7b-2. A wall giving way is not a landing: glass scatters its top end, and it
+//       is a different voice from the tick of something landing on it.
+voices.length = 0;
+kiwi.hear("crack", W / 2 + 20, H / 2 - 20, 0, 1, 1, "glass");
+const fCrack = voices[0] && voices[0].osc ? voices[0].osc.frequency.value : 0;
+if (!(fCrack > fGlass * 1.2)) {
+  fails.push(`a shatter was not above a tick: ${fCrack} Hz vs ${fGlass} Hz`);
+}
+
 // 7c. A wall answers: the page places a second, later voice at the bounce point.
 for (const e of ents) e.alive = false;
 const reflect = box(W / 2 - 20, H / 2 - 150, 120, 40, 300, 20);

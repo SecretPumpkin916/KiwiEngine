@@ -497,14 +497,12 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   ~89 000 px/s at this scale, where a 900 px/s fall shifts the pitch by one
   percent — inaudible. The engine uses 2 400, and says so.
 
-Still absent, and not claimed: a **second** bounce — sound off one wall and then
-another needs the two crossing points validated against each other, and it is
-where the budget stops being obvious; the tail itself is still one room rather
-than a sum of surfaces. Materials behave
-differently in friction, restitution and two acoustic numbers, but there is no
-deformation and no breaking: a wall can be heard and felt, but not destroyed.
-Diffraction is approximated by the corner
-detour, which is the right *shape* and not the right physics.
+Still absent, and not claimed: more than two bounces (a third reflection would
+need its three crossings validated against each other, and the budget stops
+being obvious long before that), and any **deformation** — a surface can break
+and be gone, but it cannot dent, bend or crack part-way. Diffraction is
+approximated by the corner detour, which is the right *shape* and not the right
+physics.
 
 #### Materials
 
@@ -542,6 +540,10 @@ hearing something through a window and not hearing it through a door. Metal beat
 stone beats glass beats wood if a box claims two, because a box claiming two
 materials is a mistake and something has to win.
 
+A fifth number, `toughness`, is not in that table because it is not a
+property of the wall you are looking at — it is the speed at which the surface
+stops being there. See **A surface that gives way**.
+
 The last two columns are the same idea applied to the solver, because a material
 that only changed how a wall *sounds* would be a texture with opinions. A crate
 shoved across stone scrubs to a halt in about a third of the distance it needs on
@@ -550,6 +552,50 @@ stone does not come back at all. Both are defaults: `bounce:` and `drag:` on the
 thing still win, and a player is not made of anything, so it lands instead of
 bouncing. The four numbers live in `crates/kiwi-core/src/material.rs` and are
 repeated, number for number, in all four runnable targets.
+
+#### A surface that gives way
+
+A box is not necessarily permanent. Add `breaks: true` to it and it stops being
+there when something lands on it hard enough — for that material's idea of hard
+enough:
+
+| | glass | wood | stone | metal |
+|---|---|---|---|---|
+| impact that breaks it | 320 px/s | 760 | 1300 | 1900 |
+
+The impact is the *approach speed* the solver already measures, not a force, so
+a heavy crate and a light one break the same window at the same speed. 320 px/s
+is a crate dropped from about waist height, which is what makes a pane of glass
+a promise rather than a wall; stone takes a real fall and steel takes a cliff.
+
+```rust
+#[part]
+struct Pane {
+    pos: Vec2,
+    body: Cube,
+    ground: bool,
+    glass: bool,
+    breaks: bool,
+}
+
+spawn Pane at (700.0, 386.0) {
+    body: Cube { w: 150.0, h: 16.0, d: 150.0, color: "#8FE3E8" },
+    ground: true,
+    glass: true,
+    breaks: true,
+};
+```
+
+Breaking is the only thing in the engine that makes a *hole*, and it makes it by
+removing the box: occlusion, diffraction, early reflections and the room's own
+colour are computed from the boxes that are still there, so the sound of the
+room changes the moment the glass does, with no separate "hole" model. The
+surface that broke does not block the sound of it breaking.
+
+It is deliberately one hit, not a health bar: a number would need per-box state
+in four targets and would buy a mechanic (`hit it three times`) that no level
+here uses. `breaks:` is a plain field like `stone:`, so a level can say it
+without the language growing a word for it.
 
 **Where the five targets stand:**
 

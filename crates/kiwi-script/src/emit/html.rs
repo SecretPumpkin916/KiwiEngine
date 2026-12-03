@@ -469,11 +469,17 @@ const RUNTIME: &str = r##"
   function solveWorld(bodies, dt) {
     var steps = Math.max(1, Math.min(256, Math.ceil(dt / MAX_STEP)));
     var h = dt / steps;
+    // Once per *frame*, not per sub-step: a box that lands in the first of four
+    // sub-steps is standing still by the fourth, and resetting here would report
+    // the gentle contact instead of the fall — the thud would be a quarter as
+    // loud as the one the native solver makes for the same landing.
+    for (var i = 0; i < bodies.length; i++) {
+      bodies[i].grounded = false;
+      bodies[i].impact = 0;
+    }
     for (var s = 0; s < steps; s++) {
       for (var i = 0; i < bodies.length; i++) {
         var b = bodies[i];
-        b.grounded = false;
-        b.impact = 0;
         if (b.inv <= 0) continue;
         b.v[1] = Math.max(-MAX_FALL, Math.min(MAX_FALL, b.v[1] + b.g * h));
         b.p[0] += b.v[0] * h; b.p[1] += b.v[1] * h; b.p[2] += b.v[2] * h;
@@ -591,6 +597,18 @@ const RUNTIME: &str = r##"
         var lx = e.x + e.w / 2, ly = e.y + e.h, lz = e.z;
         var force = Math.min(1, 0.25 + 0.75 * b.impact / 900);
         var surface = materialName(b.surface);
+        // A surface that can break, breaks: the same landing, and the thing it
+        // landed on is not there afterwards. Its own box has already stopped
+        // blocking the sound of it, because `alive` is what the acoustics loop
+        // looks at.
+        var canBreak = b.surface && b.surface.fields && b.surface.fields.breaks;
+        if (canBreak && b.impact >= (MATERIALS[surface] || MATERIALS.wood).toughness) {
+          b.surface.alive = false;
+          hear('crack',
+               b.surface.x + b.surface.w / 2,
+               b.surface.y + b.surface.h / 2,
+               b.surface.z || 0, 1.3, 1, surface);
+        }
         var air = acoustics(lx, ly, lz);
         var dx = lx - W / 2, dy = ly - H / 2, dz = lz - camZ;
         var loud = air.through / (1 + (dx * dx + dy * dy + dz * dz) / (REF_DISTANCE * REF_DISTANCE)) * force;
@@ -733,11 +751,13 @@ const RUNTIME: &str = r##"
   // The same four materials the native build has, with the same four numbers:
   // how much sound they block, how much treble they take, how quickly something
   // sliding on them stops, and how much of an impact comes back.
+  // `toughness` is the impact speed at which a surface gives way, in px/s — the
+  // same number as `Material::toughness` in the engine. A window is not a wall.
   var MATERIALS = {
-    wood:  { opacity: 1.0,  absorption: 1.0,  friction: 1.0,  restitution: 0.12 },
-    stone: { opacity: 1.6,  absorption: 1.05, friction: 1.7,  restitution: 0.03 },
-    glass: { opacity: 0.35, absorption: 0.3,  friction: 0.3,  restitution: 0.25 },
-    metal: { opacity: 2.2,  absorption: 1.2,  friction: 0.6,  restitution: 0.55 }
+    wood:  { opacity: 1.0,  absorption: 1.0,  friction: 1.0,  restitution: 0.12, toughness: 760 },
+    stone: { opacity: 1.6,  absorption: 1.05, friction: 1.7,  restitution: 0.03, toughness: 1300 },
+    glass: { opacity: 0.35, absorption: 0.3,  friction: 0.3,  restitution: 0.25, toughness: 320 },
+    metal: { opacity: 2.2,  absorption: 1.2,  friction: 0.6,  restitution: 0.55, toughness: 1900 }
   };
 
   function materialName(e) {
@@ -756,6 +776,15 @@ const RUNTIME: &str = r##"
     stone: { from: 105,  to: 58,   ms: 110, level: 0.22, type: "triangle" },
     glass: { from: 1400, to: 1050, ms: 80,  level: 0.14, type: "sine" },
     metal: { from: 620,  to: 540,  ms: 300, level: 0.20, type: "sine" }
+  };
+
+  // What a material sounds like when it *fails*: longer and dirtier than being
+  // hit, because a wall coming apart is not a knock.
+  var CRACKS = {
+    wood:  { from: 520,  to: 180,  ms: 220, level: 0.34, type: "sawtooth" },
+    stone: { from: 180,  to: 70,   ms: 280, level: 0.38, type: "square" },
+    glass: { from: 2600, to: 1500, ms: 340, level: 0.28, type: "sine" },
+    metal: { from: 380,  to: 260,  ms: 460, level: 0.32, type: "sawtooth" }
   };
 
   function materialOf(e) {
@@ -1185,6 +1214,9 @@ const RUNTIME: &str = r##"
     } else if (kind === 'land') {
       var im = IMPACTS[material] || IMPACTS.wood;
       voice(im.from, im.to, im.ms, im.type, gain * im.level, 0);
+    } else if (kind === 'crack') {
+      var cr = CRACKS[material] || CRACKS.wood;
+      voice(cr.from, cr.to, cr.ms, cr.type, gain * cr.level, 0);
     } else {
       voice(880, 880, 60, 'square', gain * 0.09, 0);
       voice(1320, 1320, 90, 'square', gain * 0.09, 0.06);

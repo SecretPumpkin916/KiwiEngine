@@ -296,6 +296,10 @@ pub struct Sound {
     /// on stone and the same crate on a steel plate are different events, so
     /// they are different sounds — baked, not pitch-shifted.
     pub lands: [Voice; 4],
+    /// And one per material for the moment it *fails*, which is a longer and
+    /// dirtier sound than being hit: wood splinters, stone crumbles, glass
+    /// scatters its top end, metal buckles.
+    pub breaks: [Voice; 4],
     pub bite: Voice,
     /// What each player was doing last frame. A jump is a *change* in vertical
     /// speed, and `Velocity` is rewritten every frame, so a change has to be
@@ -309,6 +313,7 @@ impl Default for Sound {
         Self {
             jump: Voice::default(),
             lands: std::array::from_fn(|_| Voice::default()),
+            breaks: std::array::from_fn(|_| Voice::default()),
             bite: Voice::default(),
             last: HashMap::new(),
             last_score: 0,
@@ -331,8 +336,16 @@ pub fn setup_sounds(mut sound: ResMut<Sound>, mut assets: ResMut<Assets<AudioSou
         sound.lands[material as usize] =
             Voice::bake(&mut assets, &sweep(i.from, i.to, i.ms, i.decay, i.level));
     }
+    // One break per material: a wall giving way is not a landing.
+    for material in Material::ALL {
+        let c = material.crack();
+        sound.breaks[material as usize] =
+            Voice::bake(&mut assets, &sweep(c.from, c.to, c.ms, c.decay, c.level));
+    }
     sound.bite = Voice::bake(&mut assets, &bite);
-    info!("sounds: jump, 4 landings (wood/stone/glass/metal), bite — in a room, no assets");
+    info!(
+        "sounds: jump, 4 landings, 4 breaks (wood/stone/glass/metal), bite — in a room, no assets"
+    );
 }
 
 /// How loud a landing is, and how dull: the solver's impact, the distance from
@@ -524,7 +537,16 @@ pub fn hear_events(
     mut thuds: ResMut<Thuds>,
     ears: Query<&Transform, With<Ears>>,
     player: Query<(Entity, &Transform, &Velocity), With<Player>>,
-    obstacles: Query<(&Transform, &BoxShape, Option<&BoxDepth>, Option<&Extra>), Without<Player>>,
+    obstacles: Query<
+        (
+            Entity,
+            &Transform,
+            &BoxShape,
+            Option<&BoxDepth>,
+            Option<&Extra>,
+        ),
+        Without<Player>,
+    >,
 ) {
     let Ok((entity, at, velocity)) = player.single() else {
         // With no player there is nothing to listen from; keep the score in
@@ -549,7 +571,7 @@ pub fn hear_events(
     // how cheaply the sound can go round it.
     let walls: Vec<Wall> = obstacles
         .iter()
-        .map(|(wt, shape, d, extra)| {
+        .map(|(_, wt, shape, d, extra)| {
             let flag = |name: &str| {
                 extra
                     .and_then(|e| e.0.get(name).copied())
@@ -600,6 +622,48 @@ pub fn hear_events(
             tail,
         );
     }
+    // A surface that can break, breaks. The thud is the same event the noise
+    // came from; the only new question is whether the thing it landed on is
+    // still there. `thud.on` is where that thing is centred, because the solver
+    // has no entities and this system does.
+    let mut broken: Vec<Entity> = Vec::new();
+    for thud in &thuds.0 {
+        if broken.len() >= MAX_THUDS {
+            break;
+        }
+        for (entity, at, _shape, _depth, extra) in obstacles.iter() {
+            let Some(extra) = extra else { continue };
+            if extra.0.get("breaks").copied().unwrap_or(0.0) <= 0.5 {
+                continue;
+            }
+            let c = at.translation;
+            if (c.x - thud.on[0]).abs() > 2.0 || (c.y - thud.on[1]).abs() > 2.0 {
+                continue;
+            }
+            if !thud.material.gives_way(thud.impact) {
+                continue;
+            }
+            if broken.contains(&entity) {
+                continue;
+            }
+            broken.push(entity);
+            let (gain, dull) = landing(ear.to_array(), thud.on, thud.impact, &walls);
+            let bounces = acoustics::echoes(ear.to_array(), thud.on, &walls, MAX_ECHOES);
+            sound.breaks[thud.material as usize].play(
+                &mut commands,
+                c,
+                // Breaking is the loudest thing a wall ever does.
+                (gain * 1.6).min(1.0),
+                dull,
+                1.0,
+                room,
+                &bounces,
+                tail,
+            );
+            commands.entity(entity).despawn();
+        }
+    }
+
     thuds.0.clear();
 
     // Jumping: speed went sharply negative between frames. Rules may write the
@@ -691,11 +755,13 @@ mod tests {
             at: [40.0, 0.0, 0.0],
             impact: 900.0,
             material: Material::Wood,
+            on: [40.0, 200.0, 0.0],
         };
         let quiet = Thud {
             at: [3_000.0, 0.0, 0.0],
             impact: 200.0,
             material: Material::Wood,
+            on: [3_000.0, 200.0, 0.0],
         };
         // Twelve thuds at once: only the loudest few are played, and the quiet
         // far-away ones are dropped rather than queued.

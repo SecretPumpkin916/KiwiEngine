@@ -6,6 +6,28 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A surface can give way.** `breaks: true` on a box makes it permanent only
+  until something lands on it hard enough for its material: glass at 320 px/s (a
+  crate dropped from waist height), wood at 760, stone at 1300, metal at 1900.
+  The impact is the approach speed the solver already measures, so a heavy crate
+  and a light one break the same window at the same speed; `Material::toughness`
+  is the one table, repeated in all four targets. Breaking despawns the box, and
+  because occlusion, diffraction, reflections and the room's colour are all
+  computed from the boxes that still exist, the sound of the room opens up the
+  moment the glass does — there is no separate hole model. A break gets its own
+  longer, dirtier sound per material (`Material::crack`), and the surface that
+  broke does not block the sound of it breaking. One hit, not a health bar:
+  per-box state in four targets would buy a mechanic no level here uses.
+- **Two bugs the above found.** The browser solver reset `impact` and `grounded`
+  once per *sub-step* instead of once per frame, so a box that landed in the
+  first of four sub-steps reported the gentle resting contact rather than the
+  fall: its thud was up to four times quieter than the native one, and a hard
+  landing on glass did not break it. And the LÖVE build called
+  `room_of(enclosure(ear))` — passing a distance where a point was wanted — so
+  any *other* body landing while a player existed crashed the game. Both fixed,
+  both now covered: `tools/test-break.mjs` drops a crate through a pane in the
+  browser, and the Godot and LÖVE probes each build a pane with a weight above it.
+
 - **The tail is made of the walls.** Reverb used to be chosen by room *size*
   alone: a stone room and a glass room of the same dimensions baked the same
   tail. `acoustics::tail` now looks at the four surfaces the listener stands
