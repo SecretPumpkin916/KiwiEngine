@@ -102,16 +102,19 @@ pub struct Rope {
     pub len: f32,
 }
 
-/// Part "tied to the thing before it": a rope between two bodies rather than
-/// between a body and the world.
+/// Part "tied to the thing before it": a rope — or a rod — between two bodies
+/// rather than between a body and the world.
 ///
-/// A chain is a row of these, each holding the one above at arm's length. The
-/// entity is resolved to an index by the solver, which is the only place that
-/// knows the order the bodies were gathered in.
+/// A chain is a row of these, each holding the one above at arm's length, and a
+/// truss is the same row with `rigid` set. The entity is resolved to an index by
+/// the solver, which is the only place that knows the order the bodies were
+/// gathered in.
 #[derive(Component)]
-pub struct RopeTo {
+pub struct Tied {
     pub to: Entity,
     pub len: f32,
+    /// What is between: a rope pulls, a rod also pushes, a spring is a force.
+    pub kind: crate::physics::TieKind,
 }
 
 // ============================================================

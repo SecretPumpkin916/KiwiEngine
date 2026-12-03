@@ -49,6 +49,8 @@
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
+
+use crate::physics::TieKind;
 use bevy::window::WindowResolution;
 
 pub mod acoustics;
@@ -583,21 +585,43 @@ fn born(
             }
         }
         // Tied to the thing spawned just before it. A number is the rope's
-        // length, so `tie: 26` means "hold the previous box 26 px away".
-        if let Some(len) = t.fields.iter().find(|(n, _)| *n == "tie").map(|(_, v)| *v) {
-            if len > 0.0 {
-                match last {
-                    Some(to) => {
-                        e.insert(RopeTo {
-                            to,
-                            len: len as f32,
-                        });
-                    }
-                    None => warn!(
-                        "{} is tied to nothing: `tie:` wants a thing before it",
-                        t.name
-                    ),
+        // length, so `tie: 26` means "hold the previous box 26 px away", and
+        // `rod: 26` means the same with something that pushes back.
+        // A rope only pulls, a rod pulls and pushes, and a spring does both but
+        // only takes a fraction of the error per pass: the three are one joint
+        // with two switches, and the words in the level are the switches.
+        let joint = ["tie", "rod", "spring"].iter().find_map(|name| {
+            t.fields
+                .iter()
+                .find(|(n, _)| n == name)
+                .filter(|(_, v)| *v > 0.0)
+                .map(|(n, v)| {
+                    let kind = match *n {
+                        "rod" => TieKind::Rod,
+                        "spring" => TieKind::Spring,
+                        _ => TieKind::Rope,
+                    };
+                    (kind, *v)
+                })
+        });
+        if let Some((kind, len)) = joint {
+            match last {
+                Some(to) => {
+                    e.insert(Tied {
+                        to,
+                        len: len as f32,
+                        kind,
+                    });
                 }
+                None => warn!(
+                    "{} is tied to nothing: `{}:` wants a thing before it",
+                    t.name,
+                    match kind {
+                        TieKind::Rod => "rod",
+                        TieKind::Spring => "spring",
+                        TieKind::Rope => "tie",
+                    }
+                ),
             }
         }
         if !t.fields.is_empty() {

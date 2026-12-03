@@ -517,10 +517,39 @@ const RUNTIME: &str = r##"
     }
   }
 
+  // What joins this thing to the one before it. One field, three words: a rope
+  // pulls, a rod also pushes, a spring is a force.
+  function tieOf(e, before) {
+    var t = numOf(e.fields.tie), r = numOf(e.fields.rod), sp = numOf(e.fields.spring);
+    var len = t || r || sp;
+    if (!(len > 0) || before === 0) return null;
+    return { p: before - 1, len: len, kind: sp > 0 ? 2 : (r > 0 ? 1 : 0) };
+  }
+
   // A rope between two bodies: the same rule as a rope to a hook, except that
   // this hook can move, so each end is pushed back by the other's share of the
   // weight. Without that a chain of equal links would hang from its top link
   // like beads glued to a wall.
+  // How hard a spring pulls per px of stretch, and how fast its bounce dies.
+  // A spring is integrated with the sub-step, so the same numbers mean the same
+  // thing here and in the native build.
+  var SPRING_STIFFNESS = 240;
+  var SPRING_DAMPING = 28;
+
+  function springPair(a, b, len, h) {
+    if (a.inv + b.inv <= 0) return;
+    var d = [b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]];
+    var dist = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (dist <= 1e-4) return;
+    var n = [d[0] / dist, d[1] / dist, d[2] / dist];
+    var rel = (b.v[0] - a.v[0]) * n[0] + (b.v[1] - a.v[1]) * n[1] + (b.v[2] - a.v[2]) * n[2];
+    var pull = SPRING_STIFFNESS * (dist - len) + SPRING_DAMPING * rel;
+    for (var i = 0; i < 3; i++) {
+      a.v[i] += n[i] * pull * h * a.inv;
+      b.v[i] -= n[i] * pull * h * b.inv;
+    }
+  }
+
   function tiePair(a, b, len, brakes) {
     var weight = a.inv + b.inv;
     if (weight <= 0) return;
@@ -548,7 +577,14 @@ const RUNTIME: &str = r##"
   function tieAll(bodies, brakes) {
     for (var i = 0; i < bodies.length; i++) {
       var t = bodies[i].tie;
-      if (t && t.p < bodies.length) tiePair(bodies[t.p], bodies[i], t.len, brakes);
+      if (t && t.kind !== 2 && t.p < bodies.length) tiePair(bodies[t.p], bodies[i], t.len, brakes);
+    }
+  }
+
+  function springAll(bodies, h) {
+    for (var i = 0; i < bodies.length; i++) {
+      var t = bodies[i].tie;
+      if (t && t.kind === 2 && t.p < bodies.length) springPair(bodies[t.p], bodies[i], t.len, h);
     }
   }
 
@@ -577,6 +613,9 @@ const RUNTIME: &str = r##"
           b.c = Math.cos(b.a); b.s = Math.sin(b.a);
         }
       }
+      // Springs first: they change speed, and the contact passes want to see
+      // the speed they produced.
+      springAll(bodies, h);
       for (var it = 0; it < ITER; it++) {
         for (var i = 0; i < bodies.length; i++) if (bodies[i].inv > 0) tieBody(bodies[i], false);
         tieAll(bodies, false);
@@ -660,9 +699,7 @@ const RUNTIME: &str = r##"
         rope: e.rope || 0,
         // Tied to the body built just before this one: a chain in a level is a
         // row of crates, and "the one above" is simply "the one spawned first".
-        tie: (numOf(e.fields.tie) > 0 && bodies.length > 0)
-          ? { p: bodies.length - 1, len: numOf(e.fields.tie) }
-          : null
+        tie: tieOf(e, bodies.length)
       });
     }
 

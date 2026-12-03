@@ -6,6 +6,20 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **Two more words for a joint: `rod:` and `spring:`.** `tie:` is a rope — it
+  holds two bodies apart and lets them come together. `rod:` is the same join
+  with the "only stretch" test removed, so it pushes back, and a row of rods is a
+  structure instead of a chain. `spring:` is a force rather than a correction:
+  the rope and the rod are positional and so inextensible by construction, while
+  a spring's give depends on how long the force has had to act, so it is
+  integrated with the step (`pull = k·(length − rest) + c·rel`, k = 240, c = 28).
+  That also makes the same numbers mean the same thing in all four targets, which
+  run different numbers of passes per frame — a stiffness written as "a fraction
+  of the error per pass" would have been four different springs. The `box3d`
+  chain now carries one of each, and `tools/test-chain.mjs` reads each joint's
+  own field and holds it to its own rule: rope +0.00 px, rod +0.00 px, spring
+  sags 37.7 px at its peak and goes back.
+
 - **The tail is made of six surfaces, not four.** The room's colour was measured
   with four horizontal rays, so a glass ceiling over a stone floor baked exactly
   the same tail as a stone ceiling over the same floor — in every target. The

@@ -39,7 +39,7 @@ use bevy::prelude::*;
 use crate::material::Material;
 use crate::parts::{
     AngularVelocity, BoxDepth, BoxShape, DepthVelocity, Edible, Extra, Falling, Ground, Player,
-    Rope, RopeTo, Standing, Velocity,
+    Rope, Standing, Tied, Velocity,
 };
 use crate::{WorldDepth, WorldSize};
 
@@ -196,6 +196,41 @@ pub struct Thuds(pub Vec<Thud>);
 /// alone gives a resting body 3.75 px/s per sub-step, which must stay silent.
 pub const THUD_MIN: f32 = 120.0;
 
+/// A joint to another body: `len` px of rope, or of rod.
+///
+/// The two differ in one word. A rope holds things *apart* and lets them come
+/// together; a rod holds them apart **and** pushes them back, so a row of rods
+/// is a structure rather than a chain. Both are the same solver step with a
+/// different test, which is why they are one type with a flag.
+#[derive(Clone, Copy, Debug)]
+pub struct Tie {
+    /// Index into the slice the solver was handed.
+    pub to: usize,
+    pub len: f32,
+    pub kind: TieKind,
+}
+
+/// What is between two bodies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TieKind {
+    /// Holds them apart, lets them come together.
+    Rope,
+    /// Holds them apart and pushes them back.
+    Rod,
+    /// A force, not a correction: stretches under load and comes back.
+    Spring,
+}
+
+/// How hard a spring pulls, per px of stretch, in px/s² per unit of mass. A
+/// crate of mass 3 sags 11 px under the engine's own gravity of 900 — a visible
+/// bob, and not a floppy rope.
+pub const SPRING_STIFFNESS: f32 = 240.0;
+
+/// How fast a spring's bounce dies, in 1/s. Just under critical for a crate of
+/// a few units: it swings two or three times and settles, which is a spring
+/// rather than a bell.
+pub const SPRING_DAMPING: f32 = 28.0;
+
 /// One thing the solver moves.
 #[derive(Clone, Copy, Debug)]
 pub struct Body {
@@ -234,9 +269,10 @@ pub struct Body {
     pub hook: Option<[f32; 3]>,
     /// How much rope there is, in px. Only meaningful with a hook.
     pub rope: f32,
-    /// Tied to another body: which one (an index into the same slice) and how
-    /// much rope. A chain is a row of these, each tied to the one above.
-    pub tie: Option<(usize, f32)>,
+    /// Tied to another body: which one (an index into the same slice), how much
+    /// rope, and whether that rope is a rod. A chain is a row of these, each
+    /// tied to the one above.
+    pub tie: Option<Tie>,
 }
 
 impl Body {
@@ -335,14 +371,20 @@ fn tether(body: &mut Body, brakes: bool) {
 /// pushed, or a chain of equal weights would hang from its own top link like a
 /// string of beads glued to a wall. Each end moves by the other's inverse mass,
 /// which is the same weighting the contacts use.
-fn tie(a: &mut Body, b: &mut Body, len: f32, brakes: bool) {
+fn tie(a: &mut Body, b: &mut Body, len: f32, rigid: bool, brakes: bool) {
     let weight = a.inv_mass + b.inv_mass;
     if weight <= 0.0 {
         return;
     }
     let d = [b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]];
     let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    if dist <= 1e-4 || dist <= len {
+    if dist <= 1e-4 {
+        return;
+    }
+    // A rope only objects to being stretched; a rod objects to being
+    // stretched *or* squashed, which is the whole difference between a chain
+    // and a truss.
+    if !rigid && dist <= len {
         return;
     }
     let n = [d[0] / dist, d[1] / dist, d[2] / dist];
@@ -358,11 +400,42 @@ fn tie(a: &mut Body, b: &mut Body, len: f32, brakes: bool) {
     // Only the speed that is stretching it: the rest is the swing, and it is
     // the reason a chain is not a stick.
     let rel = (b.v[0] - a.v[0]) * n[0] + (b.v[1] - a.v[1]) * n[1] + (b.v[2] - a.v[2]) * n[2];
-    if rel > 0.0 {
+    // Outward separates and inward squeezes; a rope only minds the first. A
+    // spring minds both, but only takes its share of the speed too — a spring
+    // that removed all of it would be a rod with a longer list of steps.
+    if rel > 0.0 || (rigid && rel < 0.0) {
         for i in 0..3 {
             a.v[i] += n[i] * rel * wa;
             b.v[i] -= n[i] * rel * wb;
         }
+    }
+}
+
+/// A spring between two bodies: a force, not a correction.
+///
+/// The rope and the rod above are positional — they move a body onto a circle
+/// and take the speed that was stretching it away, so they are inextensible by
+/// construction and do not care how often they are called. A spring cannot work
+/// that way: how far it gives depends on how long the force has had to act, so
+/// it is integrated with `h` like gravity is. That is also what makes the same
+/// numbers mean the same thing in all four targets, which run different numbers
+/// of passes per frame.
+fn spring(a: &mut Body, b: &mut Body, len: f32, h: f32) {
+    if a.inv_mass + b.inv_mass <= 0.0 {
+        return;
+    }
+    let d = [b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]];
+    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if dist <= 1e-4 {
+        return;
+    }
+    let n = [d[0] / dist, d[1] / dist, d[2] / dist];
+    // Hooke along the axis, plus damping so the bounce dies.
+    let rel = (b.v[0] - a.v[0]) * n[0] + (b.v[1] - a.v[1]) * n[1] + (b.v[2] - a.v[2]) * n[2];
+    let pull = SPRING_STIFFNESS * (dist - len) + SPRING_DAMPING * rel;
+    for i in 0..3 {
+        a.v[i] += n[i] * pull * h * a.inv_mass;
+        b.v[i] -= n[i] * pull * h * b.inv_mass;
     }
 }
 
@@ -545,6 +618,19 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
             }
         }
 
+        // Springs first: they change speed, and the contact passes below want
+        // to see the speed they produced.
+        for i in 0..bodies.len() {
+            if let Some(t) = bodies[i].tie {
+                if t.kind == TieKind::Spring && t.to < bodies.len() && t.to != i {
+                    let (mut a, mut b) = (bodies[t.to], bodies[i]);
+                    spring(&mut a, &mut b, t.len, h);
+                    bodies[t.to] = a;
+                    bodies[i] = b;
+                }
+            }
+        }
+
         // Gauss-Seidel: fix each pair in turn, several times over. Later pairs
         // see the corrections of earlier ones, which is what lets a correction
         // travel down a stack.
@@ -556,13 +642,14 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
             }
             // A tie is a pair, so it is solved by index. Two bodies are copied
             // out, corrected, and put back: `Body` is `Copy`, and the borrow
-            // checker is right to insist.
+            // checker is right to insist. Springs are not here: a spring is a
+            // force and is integrated once with `h`, not once per pass.
             for i in 0..bodies.len() {
-                if let Some((p, len)) = bodies[i].tie {
-                    if p < bodies.len() && p != i {
-                        let (mut a, mut b) = (bodies[p], bodies[i]);
-                        tie(&mut a, &mut b, len, false);
-                        bodies[p] = a;
+                if let Some(t) = bodies[i].tie {
+                    if t.kind != TieKind::Spring && t.to < bodies.len() && t.to != i {
+                        let (mut a, mut b) = (bodies[t.to], bodies[i]);
+                        tie(&mut a, &mut b, t.len, t.kind == TieKind::Rod, false);
+                        bodies[t.to] = a;
                         bodies[i] = b;
                     }
                 }
@@ -586,11 +673,11 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
             }
         }
         for i in 0..bodies.len() {
-            if let Some((p, len)) = bodies[i].tie {
-                if p < bodies.len() && p != i {
-                    let (mut a, mut b) = (bodies[p], bodies[i]);
-                    tie(&mut a, &mut b, len, true);
-                    bodies[p] = a;
+            if let Some(t) = bodies[i].tie {
+                if t.kind != TieKind::Spring && t.to < bodies.len() && t.to != i {
+                    let (mut a, mut b) = (bodies[t.to], bodies[i]);
+                    tie(&mut a, &mut b, t.len, t.kind == TieKind::Rod, true);
+                    bodies[t.to] = a;
                     bodies[i] = b;
                 }
             }
@@ -634,7 +721,7 @@ pub fn integrate(
         Option<&Player>,
         Option<&mut AngularVelocity>,
         Option<&Rope>,
-        Option<&RopeTo>,
+        Option<&Tied>,
     )>,
 ) {
     let frame = time.delta_secs().min(MAX_FRAME);
@@ -758,7 +845,7 @@ pub fn integrate(
     // Ties last, because they are the only thing here that names another body:
     // a component holds an `Entity`, and an index is what the solver wants.
     for (entity, _, _, _, _, _, _, _, _, _, _, _, _, _, tied) in q.iter() {
-        let Some(RopeTo { to, len }) = tied else {
+        let Some(Tied { to, len, kind }) = tied else {
             continue;
         };
         let Some(i) = order.iter().position(|e| *e == entity) else {
@@ -768,7 +855,11 @@ pub fn integrate(
             .iter()
             .position(|e| e == to)
             .filter(|p| *p != i)
-            .map(|p| (p, *len));
+            .map(|p| Tie {
+                to: p,
+                len: *len,
+                kind: *kind,
+            });
     }
 
     // The solver is pure; what it heard on the way is handed to the audio
@@ -934,9 +1025,17 @@ mod tests {
         let mut anchor = box_at(0.0, 200.0, 0.0);
         anchor.gravity = 0.0;
         let mut one = box_at(0.0, 160.0, 2.0);
-        one.tie = Some((0, 40.0));
+        one.tie = Some(Tie {
+            to: 0,
+            len: 40.0,
+            kind: TieKind::Rope,
+        });
         let mut two = box_at(30.0, 120.0, 2.0);
-        two.tie = Some((1, 40.0));
+        two.tie = Some(Tie {
+            to: 1,
+            len: 40.0,
+            kind: TieKind::Rope,
+        });
 
         let mut w = vec![anchor, one, two];
         let (mut stretch, mut came_back) = (0.0f32, f32::MIN);
@@ -968,13 +1067,102 @@ mod tests {
         let mut top = box_at(0.0, 200.0, 2.0);
         top.gravity = 0.0;
         let mut bottom = box_at(0.0, 150.0, 2.0);
-        bottom.tie = Some((0, 55.0));
+        bottom.tie = Some(Tie {
+            to: 0,
+            len: 55.0,
+            kind: TieKind::Rope,
+        });
         let mut w = vec![top, bottom];
         solve_world(&mut w, 1.0 / 60.0);
         let gap = (w[1].p[1] - w[0].p[1]).abs();
         // Slack: 50 px of gap on a 55 px rope is *let go*, not pushed out to 55.
         assert!(gap > 50.0, "the link did not fall at all: gap {gap}");
         assert!(gap < 55.0, "a slack rope pushed the link away: gap {gap}");
+    }
+
+    #[test]
+    fn a_rod_pushes_where_a_rope_lets_go() {
+        // Two bodies 30 px apart with 40 px of join, floating. A rope has
+        // nothing to say — they are too close for it. A rod has plenty: it
+        // pushes them apart to 40 and leaves them there.
+        let pair = |kind: TieKind| {
+            let mut a = box_at(0.0, 0.0, 0.0);
+            a.gravity = 0.0;
+            let mut b = box_at(30.0, 0.0, 2.0);
+            b.gravity = 0.0;
+            b.tie = Some(Tie {
+                to: 0,
+                len: 40.0,
+                kind,
+            });
+            vec![a, b]
+        };
+        let mut rope = pair(TieKind::Rope);
+        let mut rod = pair(TieKind::Rod);
+        for _ in 0..30 {
+            solve_world(&mut rope, 1.0 / 60.0);
+            solve_world(&mut rod, 1.0 / 60.0);
+        }
+        let gap = |w: &[Body]| (w[1].p[0] - w[0].p[0]).abs();
+        assert!(
+            (gap(&rope) - 30.0).abs() < 1.0,
+            "a rope pushed: {}",
+            gap(&rope)
+        );
+        assert!(
+            (gap(&rod) - 40.0).abs() < 1.0,
+            "a rod did not push: {}",
+            gap(&rod)
+        );
+    }
+
+    #[test]
+    fn a_spring_stretches_where_a_rope_would_not() {
+        // The same pair twice: a weight under an anchor, 60 px apart, with 60 px
+        // of join. One is a rope, one is a spring. The rope holds; the spring
+        // sags, swings, and comes back.
+        let pair = |kind: TieKind| {
+            let mut anchor = box_at(0.0, 200.0, 0.0);
+            anchor.gravity = 0.0;
+            let mut weight = box_at(0.0, 140.0, 4.0);
+            weight.tie = Some(Tie {
+                to: 0,
+                len: 60.0,
+                kind,
+            });
+            vec![anchor, weight]
+        };
+
+        let mut rope = pair(TieKind::Rope);
+        let mut spring = pair(TieKind::Spring);
+        let (mut rope_stretch, mut most, mut least) = (0.0f32, 0.0f32, f32::MAX);
+        for _ in 0..180 {
+            solve_world(&mut rope, 1.0 / 60.0);
+            solve_world(&mut spring, 1.0 / 60.0);
+            let d_rope = ((rope[1].p[1] - rope[0].p[1]).powi(2) + rope[1].p[0].powi(2)).sqrt();
+            let d_spring =
+                ((spring[1].p[1] - spring[0].p[1]).powi(2) + spring[1].p[0].powi(2)).sqrt();
+            rope_stretch = rope_stretch.max(d_rope - 60.0);
+            most = most.max(d_spring - 60.0);
+            least = least.min(d_spring - 60.0);
+        }
+        assert!(rope_stretch < 0.5, "a rope stretched by {rope_stretch} px");
+        assert!(
+            most > 10.0,
+            "a spring did not sag: {most} px over its length"
+        );
+        // It bobs: the stretch has to go back down again, or it is just a long
+        // rope with a bad attitude.
+        assert!(
+            most - least > 2.0,
+            "a spring did not oscillate: {least}..{most}"
+        );
+        // And it settles rather than ringing for the rest of the level.
+        assert!(
+            spring[1].v[1].abs() < 30.0,
+            "a spring never settled: v = {:?}",
+            spring[1].v
+        );
     }
 
     #[test]

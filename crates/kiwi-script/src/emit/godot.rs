@@ -1101,7 +1101,7 @@ func _tied(e):
 	if e.has("_tie"):
 		return e["_tie"]
 	e["_tie"] = null
-	if e.get("tie", 0.0) > 0.0:
+	if _tie_len(e) > 0.0:
 		var i: int = e.get("_i", -1)
 		if i > 0 and i - 1 < ents.size():
 			e["_tie"] = ents[i - 1]
@@ -1139,13 +1139,66 @@ func _tie_pair(a, b, length: float, brakes: bool) -> void:
 		b["vx"] = b.get("vx", 0.0) - n.x * rel * wb
 		b["vy"] = b.get("vy", 0.0) - n.y * rel * wb
 
-func _tie_all(brakes: bool) -> void:
+# One field, three words: 0 is a rope, 1 a rod, 2 a spring.
+func _tie_kind(e) -> int:
+	if e.get("spring", 0.0) > 0.0:
+		return 2
+	if e.get("rod", 0.0) > 0.0:
+		return 1
+	return 0
+
+func _tie_len(e) -> float:
+	var t: float = e.get("tie", 0.0)
+	if t > 0.0:
+		return t
+	var r: float = e.get("rod", 0.0)
+	if r > 0.0:
+		return r
+	return e.get("spring", 0.0)
+
+# How hard a spring pulls per px of stretch, and how fast its bounce dies. A
+# spring is integrated with the step, so the same numbers mean the same thing
+# here and in the native build.
+const SPRING_STIFFNESS := 240.0
+const SPRING_DAMPING := 28.0
+
+func _spring_pair(a, b, length: float, h: float) -> void:
+	var inv_a: float = _invmass(a)
+	var inv_b: float = _invmass(b)
+	if inv_a + inv_b <= 0.0:
+		return
+	var ac := Vector2(a["x"] + a.get("w", 0.0) / 2.0, a["y"] + a.get("h", 0.0) / 2.0)
+	var bc := Vector2(b["x"] + b.get("w", 0.0) / 2.0, b["y"] + b.get("h", 0.0) / 2.0)
+	var d := bc - ac
+	var dist: float = d.length()
+	if dist <= 0.0001:
+		return
+	var n := d / dist
+	var rel: float = (b.get("vx", 0.0) - a.get("vx", 0.0)) * n.x \
+		+ (b.get("vy", 0.0) - a.get("vy", 0.0)) * n.y
+	var pull: float = SPRING_STIFFNESS * (dist - length) + SPRING_DAMPING * rel
+	a["vx"] = a.get("vx", 0.0) + n.x * pull * h * inv_a
+	a["vy"] = a.get("vy", 0.0) + n.y * pull * h * inv_a
+	b["vx"] = b.get("vx", 0.0) - n.x * pull * h * inv_b
+	b["vy"] = b.get("vy", 0.0) - n.y * pull * h * inv_b
+
+# Springs are forces, not corrections: they run once per step, before the
+# contact passes, which want to see the speed they produced.
+func _spring_all(h: float) -> void:
 	for e in ents:
-		if not e["alive"]:
+		if not e["alive"] or _tie_kind(e) != 2:
 			continue
 		var other = _tied(e)
 		if other != null and other["alive"]:
-			_tie_pair(other, e, e.get("tie", 0.0), brakes)
+			_spring_pair(other, e, _tie_len(e), h)
+
+func _tie_all(brakes: bool) -> void:
+	for e in ents:
+		if not e["alive"] or _tie_kind(e) == 2:
+			continue
+		var other = _tied(e)
+		if other != null and other["alive"]:
+			_tie_pair(other, e, _tie_len(e), brakes)
 
 func _step(dt: float) -> void:
 	for e in ents:
@@ -1177,6 +1230,7 @@ __Z_CLAMP__
 		# the volume of a landing is that speed. Remember it before it is spent.
 		e["_impact"] = abs(e.get("vy", 0.0))
 		e["on_ground"] = false
+	_spring_all(dt)
 	for i in range(ITERATIONS):
 		for m in ents:
 			if m["alive"]:

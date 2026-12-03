@@ -213,10 +213,23 @@ end
 
 -- The body this one is tied to, resolved once: a chain in a level is a row of
 -- crates, and "the one above" is simply "the one spawned first".
+-- One field, three words: 0 is a rope, 1 a rod, 2 a spring.
+local function tie_kind(e)
+    if (e.spring or 0) > 0 then return 2 end
+    if (e.rod or 0) > 0 then return 1 end
+    return 0
+end
+
+local function tie_len(e)
+    if (e.tie or 0) > 0 then return e.tie end
+    if (e.rod or 0) > 0 then return e.rod end
+    return e.spring or 0
+end
+
 local function tied_to(e)
     if e._tie ~= nil then return e._tie end
     e._tie = false
-    if (e.tie or 0) > 0 then
+    if tie_len(e) > 0 then
         local i = e._i or 0
         if i > 1 then e._tie = ents[i - 1] end
     end
@@ -251,12 +264,46 @@ local function tie_pair(a, b, length, brakes)
     end
 end
 
-local function tie_all(brakes)
+-- How hard a spring pulls per px of stretch, and how fast its bounce dies. A
+-- spring is integrated with the step, so the same numbers mean the same thing
+-- here and in the native build.
+local SPRING_STIFFNESS, SPRING_DAMPING = 240, 28
+
+local function spring_pair(a, b, length, h)
+    local inv_a, inv_b = invmass(a), invmass(b)
+    if inv_a + inv_b <= 0 then return end
+    local ax, ay = a.x + (a.w or 0) / 2, a.y + (a.h or 0) / 2
+    local bx, by = b.x + (b.w or 0) / 2, b.y + (b.h or 0) / 2
+    local dx, dy = bx - ax, by - ay
+    local dist = math.sqrt(dx * dx + dy * dy)
+    if dist <= 0.0001 then return end
+    local nx, ny = dx / dist, dy / dist
+    local rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny
+    local pull = SPRING_STIFFNESS * (dist - length) + SPRING_DAMPING * rel
+    a.vx = a.vx + nx * pull * h * inv_a
+    a.vy = a.vy + ny * pull * h * inv_a
+    b.vx = b.vx - nx * pull * h * inv_b
+    b.vy = b.vy - ny * pull * h * inv_b
+end
+
+-- Springs are forces, not corrections: once per step, before the contacts.
+local function spring_all(h)
     for _, e in ipairs(ents) do
-        if e.alive then
+        if e.alive and tie_kind(e) == 2 then
             local other = tied_to(e)
             if other and other.alive then
-                tie_pair(other, e, e.tie or 0, brakes)
+                spring_pair(other, e, tie_len(e), h)
+            end
+        end
+    end
+end
+
+local function tie_all(brakes)
+    for _, e in ipairs(ents) do
+        if e.alive and tie_kind(e) ~= 2 then
+            local other = tied_to(e)
+            if other and other.alive then
+                tie_pair(other, e, tie_len(e), brakes)
             end
         end
     end
@@ -426,6 +473,7 @@ end"##
         end
     end
 
+    spring_all(dt)
     tie_all(false)
 
     for _, m in ipairs(ents) do

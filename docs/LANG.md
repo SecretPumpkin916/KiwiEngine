@@ -428,9 +428,41 @@ boxes dropped on top of each other with 55 px of rope between them fall as two
 boxes until the rope goes taut. The tie is resolved once per frame by entity, so
 the order the solver happens to gather bodies in does not matter.
 
-Two things are still not simulated: anything that **bends or dents** (a rope is
-a distance, not a hinge — there is no angle to limit), and any joint that is
-*not* a rope: a weld, a spring with a rest length it pulls toward, a motor.
+#### A rod, and a spring
+
+The same line takes two other words:
+
+| | pulls | pushes | stretches under load |
+|---|---|---|---|
+| `tie: 40` | yes | no | no |
+| `rod: 40` | yes | yes | no |
+| `spring: 40` | yes | yes | yes |
+
+A **rod** is the rope with the "only stretch" test removed, so a row of rods is
+a structure rather than a chain — two bodies 30 px apart with 40 px of rod are
+pushed apart to 40, while a rope has nothing to say about them at all.
+
+A **spring** cannot be built that way. The rope and the rod are *positional*:
+they move a body onto a circle and take away the speed that was stretching it,
+so they are inextensible by construction and do not care how many passes they
+get. How far a spring gives, on the other hand, depends on how long the force
+has had to act — so it is integrated with the step, like gravity:
+
+```text
+pull = k · (length − rest) + c · (relative speed along the join)
+```
+
+with `k = 240` and `c = 28`, which makes a crate of mass 3 sag about 11 px under
+the engine's own gravity and bob two or three times before it settles. Doing it
+this way is also what makes the same numbers mean the same thing in all four
+targets: they run different numbers of passes per frame, and a stiffness
+expressed as "a fraction of the error per pass" would have meant four different
+springs.
+
+One thing is still not simulated, and it is not a distance: an **angle**. A
+joint here can hold two bodies at arm's length but cannot stop them swinging
+around each other, so there is no hinge to limit and no weld that fixes a
+rotation.
 
 #### Light
 

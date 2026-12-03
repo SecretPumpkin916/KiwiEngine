@@ -107,8 +107,9 @@ local link_a = { part = "Link", _i = 8, alive = true, x = 600, y = 150, w = 34, 
   fall = 900, mass = 3, hangs = 100, sway = -60, vx = 0, vy = 0, on_ground = false, angle = 0 }
 local link_b = { part = "Link", _i = 9, alive = true, x = 600, y = 190, w = 34, h = 34,
   fall = 900, mass = 3, tie = 40, vx = 0, vy = 0, on_ground = false, angle = 0 }
+-- The last joint is a spring: it carries the link below it, so it sags.
 local link_c = { part = "Link", _i = 10, alive = true, x = 600, y = 230, w = 34, h = 34,
-  fall = 900, mass = 3, tie = 40, vx = 0, vy = 0, on_ground = false, angle = 0 }
+  fall = 900, mass = 3, spring = 40, vx = 0, vy = 0, on_ground = false, angle = 0 }
 
 -- Every hand-built thing is in the same world, and a 3D world reads `z` on
 -- every body: a missing one is a crash in the middle of the first step.
@@ -179,13 +180,19 @@ end
 -- The chain held: three links, two ropes, no rigid body. A joint that opens
 -- by more than a few px is a visible gap in a 34 px link.
 local worst = 0
-for _, pair in ipairs({ { link_a, link_b }, { link_b, link_c } }) do
+for _, pair in ipairs({ { link_a, link_b } }) do
   local ax, ay = pair[1].x + 17, pair[1].y + 17
   local bx, by = pair[2].x + 17, pair[2].y + 17
   worst = math.max(worst, math.abs(math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) - 40))
 end
 if worst > 6 then
-  fails[#fails + 1] = string.format("a chain joint opened by %.1f px", worst)
+  fails[#fails + 1] = string.format("a rope joint opened by %.1f px", worst)
+end
+-- And the spring is longer than its rest length, because it is holding the
+-- link below it up.
+local spring_gap = math.sqrt((link_c.x - link_b.x) ^ 2 + (link_c.y - link_b.y) ^ 2)
+if not (spring_gap > 43 and spring_gap < 70) then
+  fails[#fails + 1] = string.format("the spring did not sag: %.1f px", spring_gap)
 end
 if math.abs(link_c.x - 600) < 15 then
   fails[#fails + 1] = string.format("the chain never swung: bottom link x %.1f", link_c.x)
