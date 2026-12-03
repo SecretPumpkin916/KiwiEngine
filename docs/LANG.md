@@ -486,6 +486,20 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   knock into a ring. The numbers live in `Material::impact` and are repeated in
   the browser, Godot and LÖVE, so a steel plate answers with the same note in
   every target.
+- **Footsteps, which are a distance and not an event.** The player used to move
+  in silence: nothing landed, nothing was pressed, so nothing was heard. A step
+  is now owed by *distance walked* (110 px, about two body widths) on a surface
+  that is under the feet — so walking into a wall takes no steps, walking off a
+  ledge takes none, and standing still is silent even though a timer would keep
+  ticking. The surface decides the note: `Material::step` is four more waveforms,
+  higher and shorter than `impact` because the thing that lands is a foot, and
+  the two feet alternate a 5 % pitch so a run is not a metronome. The count is a
+  counter rather than a random number, so all four targets step in the same
+  order. A step gets **no early reflections**: at four a second the whole early
+  field would be footsteps, and a reflection off the wall behind you is not what
+  a footstep is for. The surface is found differently in each target — the native
+  build probes downwards with `acoustics::standing_on`, the generated ones read
+  the body they are already standing on — and both answer the same question.
 - **A budget, not a queue.** A collapsing shelf is eight boxes at once, and
   eight thuds is a click. Each frame keeps the four loudest landings and drops
   anything below 0.01 gain — "loudest" measured the way the mixer will hear it,

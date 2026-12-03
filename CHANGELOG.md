@@ -6,6 +6,20 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **The player walks.** Movement used to be silent: a step is not an event the
+  solver discovers and not a key press, so nothing played. A footstep is now
+  owed by *distance walked* — 110 px, about two body widths — on whatever surface
+  is under the feet, so walking into a wall takes no steps, walking off a ledge
+  takes none, and standing still is silent. `Material::step` adds four more
+  waveforms, higher and shorter than the landing of the same material because a
+  foot is lighter than a crate, and the two feet alternate a 5 % pitch so a run
+  is not a metronome (a counter, not a random number, so all four targets step in
+  the same order). Steps get no early reflections on purpose: at four a second
+  the early field would be footsteps. The native build probes downwards with
+  `acoustics::standing_on`; the generated ones read the body they are already
+  standing on. Covered by `tools/test-walk.mjs` (steps while walking, none while
+  standing, at the floor's own frequency) and by the Godot and LÖVE probes.
+
 - **A surface can give way.** `breaks: true` on a box makes it permanent only
   until something lands on it hard enough for its material: glass at 320 px/s (a
   crate dropped from waist height), wood at 760, stone at 1300, metal at 1900.

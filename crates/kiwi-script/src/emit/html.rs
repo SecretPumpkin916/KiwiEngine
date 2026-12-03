@@ -162,6 +162,9 @@ const RUNTIME: &str = r##"
   window.addEventListener('blur', function () { held = Object.create(null); });
 
   var ents = [], score = 0, clock = 0, toasts = [];
+  // Steps taken: the probes ask this instead of listening, and it is the only
+  // state a footstep has.
+  var stepsTaken = 0;
 
   var keys = {
     held: function (k) { return !!held[k]; },
@@ -191,7 +194,7 @@ const RUNTIME: &str = r##"
       };
       return e;
     });
-    score = 0; clock = 0; toasts = []; camX = 0; camZ = 0;
+    score = 0; clock = 0; toasts = []; camX = 0; camZ = 0; stepsTaken = 0;
   }
 
   function alive() { return ents.filter(function (e) { return e.alive; }); }
@@ -582,6 +585,27 @@ const RUNTIME: &str = r##"
       if (b.inertia > 0) e.angle = b.a;
       e.on_ground = b.grounded;
 
+      // Footsteps: a *distance*, not a timer, and made by whatever is under the
+      // feet. Walking into a wall takes no steps, because the body does not
+      // move; walking off a ledge takes none either, because there is no
+      // surface. One step every `STEP_LENGTH` px, alternating pitch, and no
+      // reflection — at four steps a second the early field would be footsteps.
+      if (e.player) {
+        var walk = Math.abs(b.v[0]) + Math.abs(b.v[2]);
+        if (b.grounded && b.surface && walk > 40) {
+          e.walked = (e.walked || 0) + walk * dt;
+          while (e.walked >= STEP_LENGTH) {
+            e.walked -= STEP_LENGTH;
+            stepsTaken++;
+            hear('step', e.x + e.w / 2, e.y + e.h, e.z || 0,
+                 Math.min(1, Math.max(0.35, walk / 220)) * 0.55,
+                 stepsTaken % 2 ? 1.05 : 1.0, materialName(b.surface));
+          }
+        } else if (!b.grounded) {
+          e.walked = 0;
+        }
+      }
+
       if (G.depthWorld > 0) {
         var lim = G.depthWorld / 2;
         if (e.z > lim) { e.z = lim; e.zspeed = 0; }
@@ -732,6 +756,8 @@ const RUNTIME: &str = r##"
   // Same numbers as `kiwi_core::audio`, because a frame with eight boxes landing
   // in it should be a pile falling in both builds, not a click in one.
   var MAX_THUDS = 4;
+  // How far a player walks between steps, in px — about two body widths.
+  var STEP_LENGTH = 110;
   var AUDIBLE = 0.01;
 
   // ---- acoustics ----
@@ -785,6 +811,15 @@ const RUNTIME: &str = r##"
     stone: { from: 180,  to: 70,   ms: 280, level: 0.38, type: "square" },
     glass: { from: 2600, to: 1500, ms: 340, level: 0.28, type: "sine" },
     metal: { from: 380,  to: 260,  ms: 460, level: 0.32, type: "sawtooth" }
+  };
+
+  // A step is the same event as a landing, smaller: higher and shorter. The
+  // table is `Material::step` in kiwi-core.
+  var STEPS = {
+    wood:  { from: 210,  to: 120,  ms: 70,  level: 0.30, type: "triangle" },
+    stone: { from: 160,  to: 90,   ms: 60,  level: 0.28, type: "triangle" },
+    glass: { from: 1800, to: 1400, ms: 45,  level: 0.16, type: "sine" },
+    metal: { from: 900,  to: 800,  ms: 130, level: 0.22, type: "sine" }
   };
 
   function materialOf(e) {
@@ -1217,6 +1252,9 @@ const RUNTIME: &str = r##"
     } else if (kind === 'crack') {
       var cr = CRACKS[material] || CRACKS.wood;
       voice(cr.from, cr.to, cr.ms, cr.type, gain * cr.level, 0);
+    } else if (kind === 'step') {
+      var st = STEPS[material] || STEPS.wood;
+      voice(st.from, st.to, st.ms, st.type, gain * st.level, 0);
     } else {
       voice(880, 880, 60, 'square', gain * 0.09, 0);
       voice(1320, 1320, 90, 'square', gain * 0.09, 0.06);
@@ -1447,6 +1485,7 @@ const RUNTIME: &str = r##"
     tail: function (x, y, z) { return tailAt(x, y, z); },
     echo: function (x, y, z) { return echoesAt(x, y, z)[0] || null; },
     echoes: function (x, y, z) { return echoesAt(x, y, z); },
+    steps: function () { return stepsTaken; },
     hear: function (kind, x, y, z, force, pitch, material) {
       hear(kind, x, y, z, force, pitch, material);
     }

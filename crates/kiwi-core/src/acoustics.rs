@@ -616,6 +616,35 @@ pub fn tail(ear: [f32; 3], walls: &[Wall]) -> Tail {
     }
 }
 
+/// What is under your feet.
+///
+/// A step is made by the surface it lands on, so the engine has to know which
+/// surface that is. The probe is deliberately shallow — a box whose top is
+/// within ten pixels below the feet, and that spans the feet in x and z — because
+/// anything deeper is a floor you are falling toward, not one you are standing
+/// on. `None` means there is nothing to stand on here, and a step in mid-air
+/// does not exist.
+pub fn standing_on(feet: [f32; 3], walls: &[Wall]) -> Option<Material> {
+    let mut best: Option<(f32, Material)> = None;
+    for wall in walls {
+        let top = wall.at.c[1] - wall.at.h[1];
+        if top < feet[1] - 2.0 || top > feet[1] + 10.0 {
+            continue;
+        }
+        if (feet[0] - wall.at.c[0]).abs() > wall.at.h[0] + 1.0
+            || (feet[2] - wall.at.c[2]).abs() > wall.at.h[2] + 1.0
+        {
+            continue;
+        }
+        // The highest top wins: standing on a crate that is on a floor is
+        // standing on the crate.
+        if best.is_none_or(|(t, _)| top < t) {
+            best = Some((top, wall.material));
+        }
+    }
+    best.map(|(_, m)| m)
+}
+
 /// The room shape from the two distances.
 ///
 /// Corridor is tested first, and has to be: a corridor's *nearest* wall is very
@@ -1061,6 +1090,32 @@ mod tests {
             &[wall((0.0, 0.0, -500.0), (400.0, 200.0, 10.0))],
         );
         assert!(close.send > far.send, "{close:?} vs {far:?}");
+    }
+
+    #[test]
+    fn a_step_is_made_by_what_is_under_the_feet() {
+        let floor = made_of((0.0, 470.0, 0.0), (480.0, 30.0, 300.0), Material::Stone);
+        let crate_ = wall((0.0, 430.0, 0.0), (40.0, 20.0, 40.0));
+        // The floor's top is at 440 and the crate's at 410: feet rest on those.
+        assert_eq!(
+            standing_on([0.0, 440.0, 0.0], &[floor, crate_]),
+            Some(Material::Stone)
+        );
+        // Standing on the crate that is on the floor: the crate, because it is
+        // the higher top and the one you are actually touching.
+        assert_eq!(
+            standing_on([0.0, 410.0, 0.0], &[floor, crate_]),
+            Some(Material::Wood)
+        );
+        // Beside the crate: the floor again.
+        assert_eq!(
+            standing_on([120.0, 440.0, 0.0], &[floor, crate_]),
+            Some(Material::Stone)
+        );
+        // Nothing under you at all: no step, rather than a wood step from
+        // nowhere.
+        assert_eq!(standing_on([0.0, 200.0, 0.0], &[floor, crate_]), None);
+        assert_eq!(standing_on([0.0, 440.0, 0.0], &[]), None);
     }
 
     #[test]

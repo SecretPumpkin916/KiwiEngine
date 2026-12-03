@@ -598,6 +598,15 @@ const IMPACTS := {
 	"metal": [620.0, 540.0, 300, 0.9, 0.26],
 }
 
+# A step is the same event as a landing, smaller: higher and shorter.
+# `Material::step` in kiwi-core.
+const STEPS := {
+	"wood": [210.0, 120.0, 70, 3.0, 0.30],
+	"stone": [160.0, 90.0, 60, 3.4, 0.28],
+	"glass": [1800.0, 1400.0, 45, 2.8, 0.16],
+	"metal": [900.0, 800.0, 130, 1.8, 0.22],
+}
+
 # And what it sounds like when it *fails*: longer and dirtier than being hit,
 # because a wall coming apart is not a knock. `Material::crack` in kiwi-core.
 const CRACKS := {
@@ -629,10 +638,18 @@ func build_sounds() -> void:
 		var p: Array = CRACKS[name]
 		cracks[name] = _bake(_synth(p[0], p[1], p[2], p[3], p[4]))
 	sounds["crack"] = cracks
+	var steps := {}
+	for name in STEPS:
+		var p: Array = STEPS[name]
+		steps[name] = _bake(_synth(p[0], p[1], p[2], p[3], p[4]))
+	sounds["step"] = steps
 
 # Reflections waiting to be played, and the one that produced them.
 var echoes: Array = []
 var echoes_played := 0
+var steps_played := 0
+# How far the player has walked since their last step, in px.
+const STEP_LENGTH := 110.0
 const ECHO_SPEED := 2400.0
 
 func _ear() -> Vector3:
@@ -1076,6 +1093,33 @@ __Z_REACH__
 					# What it landed on, so the thud is made by that material.
 					m["_surface"] = s
 	_hear_landings()
+	_hear_steps(dt)
+
+# Footsteps: a distance, not a timer, and made by whatever is under the feet.
+# Walking into a wall takes no steps because the body does not move; walking off
+# a ledge takes none because there is no surface. No reflection: at four steps a
+# second the early field would be footsteps.
+func _hear_steps(dt: float) -> void:
+	if player == null or player.is_empty():
+		return
+	if not player.get("on_ground", false):
+		player["_walked"] = 0.0
+		return
+	var walk: float = abs(player.get("vx", 0.0)) + abs(player.get("zspeed", 0.0))
+	var under = player.get("_surface", null)
+	if walk <= 40.0 or under == null:
+		return
+	player["_walked"] = player.get("_walked", 0.0) + walk * dt
+	while player["_walked"] >= STEP_LENGTH:
+		player["_walked"] -= STEP_LENGTH
+		steps_played += 1
+		_play("step",
+			player["x"] + player.get("w", 0.0) / 2.0,
+			player["y"] + player.get("h", 0.0),
+			player.get("z", 0.0),
+			clamp(walk / 220.0, 0.35, 1.0) * 0.55, 0.0,
+			1.05 if steps_played % 2 == 1 else 1.0,
+			int(_room_at(_ear())), _mat_name(under), false)
 
 # Every box that found a floor this step makes a noise, and how much of it
 # reaches you depends on where you are standing. Collected first and played

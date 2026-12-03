@@ -352,6 +352,7 @@ end"##
         end
     end
     hear_landings()
+    hear_steps(dt)
 end
 
 -- ---- sound ----
@@ -463,6 +464,15 @@ local IMPACTS = {{
     metal = {{ 620, 540, 300, 0.9, 0.26 }},
 }}
 
+-- A step is the same event as a landing, smaller: higher and shorter.
+-- `Material::step` in kiwi-core.
+local STEPS = {{
+    wood = {{ 210, 120, 70, 3.0, 0.30 }},
+    stone = {{ 160, 90, 60, 3.4, 0.28 }},
+    glass = {{ 1800, 1400, 45, 2.8, 0.16 }},
+    metal = {{ 900, 800, 130, 1.8, 0.22 }},
+}}
+
 -- What it sounds like when it *fails*: longer and dirtier than being hit,
 -- because a wall coming apart is not a knock. Same as `Material::crack`.
 local CRACKS = {{
@@ -485,6 +495,11 @@ function build_sounds()
         cracks[name] = bake(synth(p[1], p[2], p[3], p[4], p[5]))
     end
     SOUND.crack = cracks
+    local steps = {{}}
+    for name, p in pairs(STEPS) do
+        steps[name] = bake(synth(p[1], p[2], p[3], p[4], p[5]))
+    end
+    SOUND.step = steps
 end
 
 -- `dullness` is how much of the sound arrives through a wall: the two dry
@@ -1002,6 +1017,32 @@ hear_landings = function()
     end
 end
 
+-- Footsteps: a distance, not a timer, and made by whatever is under the feet.
+-- Walking into a wall takes no steps because the body does not move; walking off
+-- a ledge takes none because there is no surface. No reflection: at four steps a
+-- second the early field would be footsteps.
+local STEP_LENGTH = 110
+steps_played = 0
+
+hear_steps = function(dt)
+    if not player then return end
+    if not player.on_ground then player._walked = 0 return end
+    local walk = math.abs(player.vx or 0) + math.abs(player.zspeed or 0)
+    local under = player._surface
+    if walk <= 40 or not under then return end
+    player._walked = (player._walked or 0) + walk * dt
+    while player._walked >= STEP_LENGTH do
+        player._walked = player._walked - STEP_LENGTH
+        steps_played = steps_played + 1
+        local cx = (player.x or 0) + (player.w or 0) / 2
+        local cy = (player.y or 0) + (player.h or 0) / 2
+        play("step", math.min(1, math.max(0.35, walk / 220)) * 0.55, 0,
+            (steps_played % 2 == 1) and 1.05 or 1.0, cx,
+            room_of({{ cx, cy, player.z or 0 }}), mat_name(under), false,
+            (player.y or 0) + (player.h or 0), player.z or 0)
+    end
+end
+
 local function step_rules()
     -- `player` is what a graph means by "the player"; looked up each frame so a
     -- restart cannot leave it pointing at a thing that is gone.
@@ -1155,6 +1196,7 @@ _G.kiwi = {{
     ents = function() return ents end,
     echo = function(ear, src) return echoes_at(ear, src)[1] end,
     echoes = function(ear, src) return echoes_at(ear, src) end,
+    steps = function() return steps_played end,
 }}
 
 -- `#17A34A` -> three numbers

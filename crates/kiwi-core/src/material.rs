@@ -176,6 +176,45 @@ impl Material {
         impact >= self.toughness()
     }
 
+    /// What a footstep on it sounds like.
+    ///
+    /// A step is a small landing, not a different event: same material, same
+    /// body, less of both. Shorter and higher than `impact` because the thing
+    /// that lands is a foot and not a crate, so the note moves up while the
+    /// length moves down.
+    pub fn step(self) -> Impact {
+        match self {
+            Material::Wood => Impact {
+                from: 210.0,
+                to: 120.0,
+                ms: 70,
+                decay: 3.0,
+                level: 0.30,
+            },
+            Material::Stone => Impact {
+                from: 160.0,
+                to: 90.0,
+                ms: 60,
+                decay: 3.4,
+                level: 0.28,
+            },
+            Material::Glass => Impact {
+                from: 1800.0,
+                to: 1400.0,
+                ms: 45,
+                decay: 2.8,
+                level: 0.16,
+            },
+            Material::Metal => Impact {
+                from: 900.0,
+                to: 800.0,
+                ms: 130,
+                decay: 1.8,
+                level: 0.22,
+            },
+        }
+    }
+
     /// What it sounds like when it *fails* — not when it is hit.
     ///
     /// Every one of these is longer and dirtier than the landing of the same
@@ -296,6 +335,20 @@ mod tests {
         assert!(!Material::Stone.gives_way(900.0));
         assert!(Material::Stone.gives_way(1400.0));
         assert!(!Material::Wood.gives_way(700.0));
+
+        // A step is the same event smaller: higher and shorter than a landing
+        // on the same material, and never the same numbers.
+        for m in Material::ALL {
+            assert!(
+                m.step().from > m.impact().from,
+                "{m:?} stepped lower than it landed"
+            );
+            assert!(
+                m.step().ms < m.impact().ms,
+                "{m:?} took as long to step as to land"
+            );
+            assert!(m.step().level < m.impact().level);
+        }
 
         // Breaking sounds unlike being hit: longer, and a different note.
         for m in Material::ALL {

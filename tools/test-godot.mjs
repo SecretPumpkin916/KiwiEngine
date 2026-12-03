@@ -110,6 +110,7 @@ func _debug_frame(delta: float) -> void:
 			"pane_alive": pane_alive,
 			"weight_y": weight_y,
 			"echoes": echoes_played,
+			"steps": steps_played,
 			"ref": __probe_ref
 		}
 		print("PROBE " + JSON.stringify(out))
@@ -159,6 +160,10 @@ if (Math.abs(got.wall_x - 520) > 0.01) {
 // 3. The crate is resting on the floor, not inside it, and not falling.
 if (!got.crate_ground || Math.abs(got.crate_y + 40 - 470) > 2) {
   fails.push(`the crate is not resting on the floor: y ${got.crate_y.toFixed(1)} ground=${got.crate_ground}`);
+}
+// 3a. Walking made footsteps, and they were made by the floor.
+if (!(got.steps >= 2)) {
+  fails.push(`the player walked without a step (steps = ${got.steps})`);
 }
 // 3b. The wall answered: at least one landing reflected off it.
 if (!(got.echoes >= 1)) {

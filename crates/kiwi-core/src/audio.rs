@@ -38,7 +38,7 @@ use bevy::prelude::*;
 use std::collections::HashMap;
 
 use crate::acoustics::{self, Bounce, Material, Room, Tail, Wall};
-use crate::parts::{BoxDepth, BoxShape, Extra, Player, Velocity};
+use crate::parts::{BoxDepth, BoxShape, DepthVelocity, Extra, Player, Standing, Velocity};
 use crate::physics::{Aabb, Thud, Thuds};
 use crate::Score;
 
@@ -300,6 +300,18 @@ pub struct Sound {
     /// dirtier sound than being hit: wood splinters, stone crumbles, glass
     /// scatters its top end, metal buckles.
     pub breaks: [Voice; 4],
+    /// And one per material for a footstep: the same event as a landing, smaller.
+    pub steps: [Voice; 4],
+    /// How far each player has walked since their last step. A step is a
+    /// *distance*, not a timer: walking into a wall must not make footsteps.
+    walked: HashMap<Entity, f32>,
+    /// Which foot. Alternating the pitch is what stops a run sounding like a
+    /// metronome, and it is a counter rather than a random number so all four
+    /// targets step in the same order.
+    foot: bool,
+    /// How many steps have been taken. Read by the probes, so a test can ask
+    /// "did walking make a sound" instead of listening.
+    pub steps_taken: u32,
     pub bite: Voice,
     /// What each player was doing last frame. A jump is a *change* in vertical
     /// speed, and `Velocity` is rewritten every frame, so a change has to be
@@ -314,6 +326,10 @@ impl Default for Sound {
             jump: Voice::default(),
             lands: std::array::from_fn(|_| Voice::default()),
             breaks: std::array::from_fn(|_| Voice::default()),
+            steps: std::array::from_fn(|_| Voice::default()),
+            walked: HashMap::new(),
+            foot: false,
+            steps_taken: 0,
             bite: Voice::default(),
             last: HashMap::new(),
             last_score: 0,
@@ -342,9 +358,18 @@ pub fn setup_sounds(mut sound: ResMut<Sound>, mut assets: ResMut<Assets<AudioSou
         sound.breaks[material as usize] =
             Voice::bake(&mut assets, &sweep(c.from, c.to, c.ms, c.decay, c.level));
     }
+    // A step is a smaller landing on the same material, so it is a fourth
+    // waveform per material rather than a quieter copy of the third.
+    for material in Material::ALL {
+        let st = material.step();
+        sound.steps[material as usize] = Voice::bake(
+            &mut assets,
+            &sweep(st.from, st.to, st.ms, st.decay, st.level),
+        );
+    }
     sound.bite = Voice::bake(&mut assets, &bite);
     info!(
-        "sounds: jump, 4 landings, 4 breaks (wood/stone/glass/metal), bite — in a room, no assets"
+        "sounds: jump, 4 landings, 4 breaks, 4 steps (wood/stone/glass/metal), bite — in a room, no assets"
     );
 }
 
@@ -373,6 +398,10 @@ pub const MAX_THUDS: usize = 4;
 /// Below this a landing is not worth a voice: it is under the noise floor of
 /// the quietest thing in the level, or too far away to place.
 pub const AUDIBLE: f32 = 0.01;
+
+/// How far a player walks between footsteps, in px. About two body widths: far
+/// enough apart to be a rhythm, close enough that stopping is a step away.
+pub const STEP_LENGTH: f32 = 110.0;
 
 /// How many first reflections one sound may have. A corridor answers from both
 /// walls and a corner answers twice; a room with twelve surfaces must not.
@@ -534,9 +563,20 @@ pub fn hear_events(
     mut commands: Commands,
     mut sound: ResMut<Sound>,
     score: Res<Score>,
+    time: Res<Time>,
     mut thuds: ResMut<Thuds>,
     ears: Query<&Transform, With<Ears>>,
-    player: Query<(Entity, &Transform, &Velocity), With<Player>>,
+    player: Query<
+        (
+            Entity,
+            &Transform,
+            &Velocity,
+            &BoxShape,
+            Option<&Standing>,
+            Option<&DepthVelocity>,
+        ),
+        With<Player>,
+    >,
     obstacles: Query<
         (
             Entity,
@@ -548,7 +588,7 @@ pub fn hear_events(
         Without<Player>,
     >,
 ) {
-    let Ok((entity, at, velocity)) = player.single() else {
+    let Ok((entity, at, velocity, shape, standing, depth)) = player.single() else {
         // With no player there is nothing to listen from; keep the score in
         // step so a coin eaten on the frame the player vanished is not
         // replayed later, and drop the thuds so they do not pile up waiting for
@@ -687,6 +727,51 @@ pub fn hear_events(
             ),
             tail,
         );
+    }
+
+    // Footsteps. A step is a *distance*, not a timer: walking into a wall does
+    // not take steps, and neither does being in the air. The surface decides the
+    // note, the same way it decides the note of a crate landing on it.
+    let speed = velocity.0.x.abs() + depth.map_or(0.0, |d| d.0.abs());
+    if standing.is_some_and(|s| s.0) && speed > 40.0 {
+        let feet = Vec3::new(
+            at.translation.x,
+            at.translation.y + shape.size.y * 0.5,
+            at.translation.z,
+        );
+        match acoustics::standing_on(feet.to_array(), &walls) {
+            Some(surface) => {
+                let mut walked =
+                    sound.walked.get(&entity).copied().unwrap_or(0.0) + speed * time.delta_secs();
+                while walked >= STEP_LENGTH {
+                    walked -= STEP_LENGTH;
+                    sound.foot = !sound.foot;
+                    sound.steps_taken += 1;
+                    // Quiet, and quieter the slower you go — a step you can
+                    // hear is a step you are taking at a walk.
+                    let loud = 0.55 * (speed / 220.0).clamp(0.35, 1.0);
+                    let pitch = if sound.foot { 1.05 } else { 1.0 };
+                    // One reflection, not three: at four steps a second the
+                    // whole early field would be footsteps.
+                    let bounces = acoustics::echoes(ear.to_array(), feet.to_array(), &walls, 1);
+                    sound.steps[surface as usize].play(
+                        &mut commands,
+                        feet,
+                        loud,
+                        0.0,
+                        pitch,
+                        room,
+                        &bounces,
+                        tail,
+                    );
+                }
+                sound.walked.insert(entity, walked);
+            }
+            // Nothing under the feet: there is no step to take.
+            None => {
+                sound.walked.insert(entity, 0.0);
+            }
+        }
     }
 
     // A coin: the score moved. It is a world event, not a player one, so it

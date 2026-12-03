@@ -150,6 +150,12 @@ else
   end
 end
 
+-- Walking made footsteps: a distance, not a timer.
+local steps = kiwi.steps()
+if not (steps >= 1) then
+  fails[#fails + 1] = string.format("walking took %d steps: the floor said nothing", steps)
+end
+
 -- A surface that can break, breaks: the pane is gone and the weight is on the
 -- floor rather than standing on glass.
 if pane.alive then
