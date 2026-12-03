@@ -6,12 +6,25 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A corner answers a third time.** The image-source method now runs twice:
+  after the first reflections have taken the voices they need, whatever is left
+  of the three-voice budget goes to paths that bounced off one wall and then
+  another. Mirror the source across the first wall, mirror that across the
+  second, and the line from the ear to the twice-mirrored point crosses both
+  boxes where the sound actually bounced — the two crossings validate each
+  other, which is what "one bounce, then another" needs and why it was left out
+  before. Only the five surfaces nearest the sound are paired (pairs are
+  quadratic), and a path that would have to pass through a third wall is dropped
+  rather than bent round it. A second bounce arrives later and duller because it
+  was absorbed twice; it fills empty slots rather than displacing a first
+  reflection, and it never adds a fourth voice. Ported term for term to the
+  browser, Godot and LÖVE, with new Rust tests for the third answer, for the
+  drop-a-wall case, and for the third wall that must not be crossed.
+
 - **A corridor answers twice.** Reflections were one per sound; they are now one
   per surface, up to three, loudest first. A corridor answers from both walls, a
   corner from two, and a room with twelve surfaces still answers three times
-  because `MAX_ECHOES` says so in all four targets. A second-order bounce (off
-  one wall, then another) is still not modelled and the docs now say that
-  specifically instead of hand-waving at "more than one".
+  because `MAX_ECHOES` says so in all four targets.
 
 - **A wall answers.** Sound now has one early reflection, computed by the
   image-source method: mirror the source across the nearest wall's face, and the

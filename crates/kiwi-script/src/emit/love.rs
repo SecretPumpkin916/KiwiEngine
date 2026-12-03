@@ -705,57 +705,184 @@ local ECHO_SPEED = 2400
 -- from both walls.
 local MAX_ECHOES = 3
 
-echoes_at = function(ear, src)
-    local direct = dist3(ear, src)
-    if direct < 1 then return {{}} end
-    local found = {{}}
+-- Second bounces are built from the nearest few surfaces only: pairs are
+-- quadratic, and the far walls only ever put their double bounce into the tail.
+local NEAR_WALLS = 5
+
+-- Every box a sound can bounce off, minus the one it is inside: a thing does
+-- not reflect off itself.
+local function echo_surfaces(src)
+    local list = {{}}
     for _, e in ipairs(ents) do
         if e.alive and solid(e) and (e.w or 0) > 0 then
             local c = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
             local h = {{ (e.w or 0) / 2, (e.h or 0) / 2, (e.d or 0) / 2 }}
-            local mat = material_of(e)
-            -- Not the box the sound came from: the source is inside it, and a
-            -- thing does not reflect off itself.
             local inside = math.abs(src[1] - c[1]) <= h[1] + 1
                 and math.abs(src[2] - c[2]) <= h[2] + 1
                 and math.abs(src[3] - c[3]) <= h[3] + 1
-            local best = nil
-            for _, k in ipairs(inside and {{}} or {{ 1, 3 }}) do
-                for _, side in ipairs({{ -1, 1 }}) do
-                    local face = c[k] + side * h[k]
-                    local mirror = {{ src[1], src[2], src[3] }}
-                    mirror[k] = 2 * face - src[k]
-                    local t0 = crossing(ear, mirror, c, h)
-                    if t0 then
-                        local path = dist3(ear, mirror)
-                        if path > direct + 1 then
-                            local delay = (path - direct) / ECHO_SPEED
-                            if delay >= 0.004 and delay <= 0.28 then
-                                local absorb = 0.18 * mat[2]
-                                local loud = 0.5 * (direct / path) * math.max(0, 1 - absorb)
-                                if loud >= 0.02 and (not best or loud > best.gain) then
-                                    best = {{
-                                        at = {{
-                                            ear[1] + (mirror[1] - ear[1]) * t0,
-                                            ear[2] + (mirror[2] - ear[2]) * t0,
-                                            ear[3] + (mirror[3] - ear[3]) * t0,
-                                        }},
-                                        delay = delay,
-                                        gain = loud,
-                                        dull = math.min(0.6, absorb * 2),
-                                    }}
+            if not inside then
+                list[#list + 1] = {{ c = c, h = h, mat = material_of(e) }}
+            end
+        end
+    end
+    return list
+end
+
+-- Distance from a point to a box, zero inside: how close a wall is to the
+-- sound, for picking which ones are worth pairing up.
+local function box_gap(w, p)
+    local d = 0
+    for k = 1, 3 do
+        local lo, hi = w.c[k] - w.h[k], w.c[k] + w.h[k]
+        local out = math.max(0, lo - p[k], p[k] - hi)
+        d = d + out * out
+    end
+    return math.sqrt(d)
+end
+
+local function lerp3(a, b, t)
+    return {{
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    }}
+end
+
+-- One bounce per surface, loudest first: a corridor answers from both walls,
+-- and twelve surfaces must not answer twelve times.
+local function first_echoes(ear, src, walls)
+    local direct = dist3(ear, src)
+    local found = {{}}
+    for _, w in ipairs(walls) do
+        local best = nil
+        for _, k in ipairs({{ 1, 3 }}) do
+            for _, side in ipairs({{ -1, 1 }}) do
+                local face = w.c[k] + side * w.h[k]
+                local mirror = {{ src[1], src[2], src[3] }}
+                mirror[k] = 2 * face - src[k]
+                local t0 = crossing(ear, mirror, w.c, w.h)
+                if t0 then
+                    local path = dist3(ear, mirror)
+                    local delay = (path - direct) / ECHO_SPEED
+                    if path > direct + 1 and delay >= 0.004 and delay <= 0.28 then
+                        local absorb = 0.18 * w.mat[2]
+                        local loud = 0.5 * (direct / path) * math.max(0, 1 - absorb)
+                        if loud >= 0.02 and (not best or loud > best.gain) then
+                            best = {{
+                                at = lerp3(ear, mirror, t0),
+                                delay = delay,
+                                gain = loud,
+                                dull = math.min(0.6, absorb * 2),
+                            }}
+                        end
+                    end
+                end
+            end
+        end
+        if best then found[#found + 1] = best end
+    end
+    table.sort(found, function(a, b) return a.gain > b.gain end)
+    return found
+end
+
+-- Does any wall other than the two that did the bouncing stand across one of
+-- these segments? The box the source is inside is never in the way.
+local function in_the_way(walls, ia, ib, src, segments)
+    for i, w in ipairs(walls) do
+        if i ~= ia and i ~= ib and box_gap(w, src) > 1 then
+            for _, seg in ipairs(segments) do
+                if crossing(seg[1], seg[2], w.c, w.h) then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- Off one wall, then off another: mirror the source across the first wall it
+-- hits, mirror that across the second, and the line from the ear to the
+-- twice-mirrored point crosses both boxes where the sound actually bounced.
+-- A path that would have to go through a third wall is dropped, not bent.
+local function late_echoes(ear, src, walls, budget)
+    local direct = dist3(ear, src)
+    local order = {{}}
+    for i = 1, #walls do order[i] = i end
+    table.sort(order, function(a, b)
+        return box_gap(walls[a], src) < box_gap(walls[b], src)
+    end)
+    while #order > NEAR_WALLS do table.remove(order) end
+    local found = {{}}
+    for _, ia in ipairs(order) do
+        for _, ib in ipairs(order) do
+            if ia ~= ib then
+                local wa, wb = walls[ia], walls[ib]
+                for _, kb in ipairs({{ 1, 3 }}) do
+                    for _, sb in ipairs({{ -1, 1 }}) do
+                        local face_b = wb.c[kb] + sb * wb.h[kb]
+                        local first = {{ src[1], src[2], src[3] }}
+                        first[kb] = 2 * face_b - src[kb]
+                        for _, ka in ipairs({{ 1, 3 }}) do
+                            for _, sa in ipairs({{ -1, 1 }}) do
+                                local face_a = wa.c[ka] + sa * wa.h[ka]
+                                local second = {{ first[1], first[2], first[3] }}
+                                second[ka] = 2 * face_a - first[ka]
+                                local ta = crossing(ear, second, wa.c, wa.h)
+                                if ta then
+                                    local pa = lerp3(ear, second, ta)
+                                    -- The mirrored face must be the one the
+                                    -- sound actually meets.
+                                    if math.abs(pa[ka] - face_a) <= 1.5 then
+                                        local tb = crossing(pa, first, wb.c, wb.h)
+                                        if tb then
+                                            local pb = lerp3(pa, first, tb)
+                                            local path = dist3(ear, pa) + dist3(pa, pb) + dist3(pb, src)
+                                            local delay = (path - direct) / ECHO_SPEED
+                                            local segments = {{ {{ ear, pa }}, {{ pa, pb }}, {{ pb, src }} }}
+                                            if delay >= 0.004 and delay <= 0.5
+                                                and math.abs(pb[kb] - face_b) <= 1.5
+                                                and not in_the_way(walls, ia, ib, src, segments) then
+                                                local ra = math.max(0, 1 - 0.18 * wa.mat[2])
+                                                local rb = math.max(0, 1 - 0.18 * wb.mat[2])
+                                                local loud = 0.25 * (direct / path) * ra * rb
+                                                if loud >= 0.012 then
+                                                    found[#found + 1] = {{
+                                                        at = pb,
+                                                        delay = delay,
+                                                        gain = loud,
+                                                        dull = math.min(0.75, 0.72 * (wa.mat[2] + wb.mat[2])),
+                                                    }}
+                                                end
+                                            end
+                                        end
+                                    end
                                 end
                             end
                         end
                     end
                 end
             end
-            if best then found[#found + 1] = best end
         end
     end
     table.sort(found, function(a, b) return a.gain > b.gain end)
     local capped = {{}}
+    for i = 1, math.min(#found, budget) do capped[i] = found[i] end
+    return capped
+end
+
+echoes_at = function(ear, src)
+    local direct = dist3(ear, src)
+    if direct < 1 then return {{}} end
+    local walls = echo_surfaces(src)
+    local found = first_echoes(ear, src, walls)
+    local capped = {{}}
     for i = 1, math.min(#found, MAX_ECHOES) do capped[i] = found[i] end
+    -- Whatever the first reflections left of the budget goes to the paths that
+    -- bounced twice: in a corridor that is the third answer, in a corner the
+    -- flutter. A fourth voice is not added for it.
+    if #capped < MAX_ECHOES then
+        for _, b in ipairs(late_echoes(ear, src, walls, MAX_ECHOES - #capped)) do
+            capped[#capped + 1] = b
+        end
+    end
     return capped
 end
 

@@ -419,6 +419,20 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   walls and a corner answers twice, which is a different room from one echo. A
   box never reflects off itself, and glass reflects less than stone and takes
   less of the top, because those are the material's numbers.
+- **A corner answers again.** The first reflections take the first three voices;
+  whatever the budget has left goes to paths that bounced *twice* — off one wall,
+  then off another. Same image-source method, applied twice: mirror the source
+  across the first wall it will hit, mirror that across the second, and the line
+  from the ear to the twice-mirrored point crosses both boxes where the sound
+  actually bounced. Validating those two crossings against each other is the
+  whole difficulty; picking each bounce independently gives paths that miss.
+  A path that would have to pass through a *third* wall is dropped rather than
+  bent, only the five surfaces nearest the sound are paired up (pairs are
+  quadratic, and the far walls only ever land in the tail), and a second bounce
+  is quieter and duller than a first by construction — it was absorbed twice and
+  it travelled further. It is a detail of the early field, not a second sound.
+  Reflecting surfaces are drawn from the same geometry: take a wall away and the
+  answer it was half of goes with it.
 - The whole model lives in one place — `crates/kiwi-core/src/acoustics.rs` — and
   is reimplemented term for term in the other three targets, because a browser
   build that hears a different room is a different game.

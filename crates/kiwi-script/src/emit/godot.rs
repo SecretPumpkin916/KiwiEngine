@@ -633,22 +633,46 @@ func _ear() -> Vector3:
 # face, and the straight line from the ear to the mirror is the path the bounce
 # took. One per surface, so a corridor answers from both walls.
 const MAX_ECHOES := 3
+# Second bounces are built from the nearest few surfaces only: pairs are
+# quadratic, and the far walls only ever put their double bounce into the tail.
+const NEAR_WALLS := 5
 
-func _echoes(ear: Vector3, src: Vector3) -> Array:
-	var direct := ear.distance_to(src)
-	if direct < 1.0:
-		return []
-	var found: Array = []
+# Every box a sound can bounce off, minus the one it is inside: a thing does
+# not reflect off itself.
+func _echo_surfaces(src: Vector3) -> Array:
+	var list: Array = []
 	for e in ents:
 		if not e["alive"] or not _solid(e) or not (e.get("w", 0.0) > 0.0):
 			continue
 		var c := Vector3(e["x"] + e.get("w", 0.0) / 2.0, e["y"] + e.get("h", 0.0) / 2.0, e.get("z", 0.0))
 		var h := Vector3(e.get("w", 0.0) / 2.0, e.get("h", 0.0) / 2.0, e.get("d", 0.0) / 2.0)
-		var mat := _material(e)
-		# Not the box the sound came from: the source is inside it, and a thing
-		# does not reflect off itself.
 		if abs(src.x - c.x) <= h.x + 1.0 and abs(src.y - c.y) <= h.y + 1.0 and abs(src.z - c.z) <= h.z + 1.0:
 			continue
+		list.append({"c": c, "h": h, "mat": _material(e)})
+	return list
+
+# Distance from a point to a box, zero inside: how close a wall is to the
+# sound, for picking which ones are worth pairing up.
+func _box_gap(w: Dictionary, p: Vector3) -> float:
+	var c: Vector3 = w["c"]
+	var h: Vector3 = w["h"]
+	var d := 0.0
+	for k in 3:
+		var lo: float = c[k] - h[k]
+		var hi: float = c[k] + h[k]
+		var out: float = max(0.0, max(lo - p[k], p[k] - hi))
+		d += out * out
+	return sqrt(d)
+
+# One bounce per surface, loudest first: a corridor answers from both walls,
+# and twelve surfaces must not answer twelve times.
+func _first_echoes(ear: Vector3, src: Vector3, walls: Array) -> Array:
+	var direct := ear.distance_to(src)
+	var found: Array = []
+	for w in walls:
+		var c: Vector3 = w["c"]
+		var h: Vector3 = w["h"]
+		var mat: Array = w["mat"]
 		var best := {}
 		for k in [0, 2]:
 			for side in [-1.0, 1.0]:
@@ -680,7 +704,106 @@ func _echoes(ear: Vector3, src: Vector3) -> Array:
 		if not best.is_empty():
 			found.append(best)
 	found.sort_custom(func(a, b): return a["gain"] > b["gain"])
-	return found.slice(0, MAX_ECHOES)
+	return found
+
+# Off one wall, then off another: mirror the source across the first wall it
+# hits, mirror that across the second, and the line from the ear to the
+# twice-mirrored point crosses both boxes where the sound actually bounced.
+# A path that would have to go through a third wall is dropped, not bent.
+func _late_echoes(ear: Vector3, src: Vector3, walls: Array, budget: int) -> Array:
+	var direct := ear.distance_to(src)
+	var order: Array = []
+	for i in walls.size():
+		order.append(i)
+	order.sort_custom(func(a, b): return _box_gap(walls[a], src) < _box_gap(walls[b], src))
+	if order.size() > NEAR_WALLS:
+		order = order.slice(0, NEAR_WALLS)
+	var found: Array = []
+	for ia in order:
+		for ib in order:
+			if ia == ib:
+				continue
+			var wall_a: Dictionary = walls[ia]
+			var wall_b: Dictionary = walls[ib]
+			var ca: Vector3 = wall_a["c"]
+			var ha: Vector3 = wall_a["h"]
+			var mat_a: Array = wall_a["mat"]
+			var cb: Vector3 = wall_b["c"]
+			var hb: Vector3 = wall_b["h"]
+			var mat_b: Array = wall_b["mat"]
+			for kb in [0, 2]:
+				for sb in [-1.0, 1.0]:
+					var face_b: float = cb[kb] + sb * hb[kb]
+					var first := src
+					first[kb] = 2.0 * face_b - src[kb]
+					for ka in [0, 2]:
+						for sa in [-1.0, 1.0]:
+							var face_a: float = ca[ka] + sa * ha[ka]
+							var second := first
+							second[ka] = 2.0 * face_a - first[ka]
+							var span_a := _crossing(ear, second, ca, ha)
+							if span_a.size() == 0:
+								continue
+							var pa: Vector3 = ear + (second - ear) * span_a[0]
+							# The mirrored face must be the one the sound meets.
+							if abs(pa[ka] - face_a) > 1.5:
+								continue
+							var span_b := _crossing(pa, first, cb, hb)
+							if span_b.size() == 0:
+								continue
+							var pb: Vector3 = pa + (first - pa) * span_b[0]
+							if abs(pb[kb] - face_b) > 1.5:
+								continue
+							var path := ear.distance_to(pa) + pa.distance_to(pb) + pb.distance_to(src)
+							var delay: float = (path - direct) / ECHO_SPEED
+							if delay < 0.004 or delay > 0.5:
+								continue
+							if _in_the_way(walls, ia, ib, src, [[ear, pa], [pa, pb], [pb, src]]):
+								continue
+							var ra: float = max(0.0, 1.0 - 0.18 * mat_a[1])
+							var rb: float = max(0.0, 1.0 - 0.18 * mat_b[1])
+							var loud: float = 0.25 * (direct / path) * ra * rb
+							if loud < 0.012:
+								continue
+							found.append({
+								"at": pb,
+								"delay": delay,
+								"gain": loud,
+								"dull": min(0.75, 0.72 * (mat_a[1] + mat_b[1])),
+							})
+	found.sort_custom(func(a, b): return a["gain"] > b["gain"])
+	if found.size() > budget:
+		found = found.slice(0, budget)
+	return found
+
+# Does any wall other than the two that did the bouncing stand across one of
+# these segments? The box the source is inside is never in the way.
+func _in_the_way(walls: Array, ia: int, ib: int, src: Vector3, segments: Array) -> bool:
+	for i in walls.size():
+		if i == ia or i == ib:
+			continue
+		var w: Dictionary = walls[i]
+		if _box_gap(w, src) <= 1.0:
+			continue
+		for seg in segments:
+			if _crossing(seg[0], seg[1], w["c"], w["h"]).size() > 0:
+				return true
+	return false
+
+func _echoes(ear: Vector3, src: Vector3) -> Array:
+	var direct := ear.distance_to(src)
+	if direct < 1.0:
+		return []
+	var walls := _echo_surfaces(src)
+	var found: Array = _first_echoes(ear, src, walls)
+	if found.size() > MAX_ECHOES:
+		found = found.slice(0, MAX_ECHOES)
+	# Whatever the first reflections left of the budget goes to the paths that
+	# bounced twice: in a corridor that is the third answer, in a corner the
+	# flutter. A fourth voice is not added for it.
+	if found.size() < MAX_ECHOES:
+		found.append_array(_late_echoes(ear, src, walls, MAX_ECHOES - found.size()))
+	return found
 
 func _play_due_echoes(_delta: float) -> void:
 	for i in range(echoes.size() - 1, -1, -1):

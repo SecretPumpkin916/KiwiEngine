@@ -366,10 +366,26 @@ const sideB = box(W / 2 - 400, H / 2 - 150, 60, 1100, 300, 20);
 if (kiwi.room(W / 2, H / 2, 0) !== 1) {
   fails.push(`a corridor was read as room ${kiwi.room(W / 2, H / 2, 0)}`);
 }
-// And it answers from both walls: two bounces, not one.
+// And it answers from both walls: two first reflections, and — if the budget
+// has room left — a third that went off one wall and then the other.
 const corridorEchoes = kiwi.echoes(W / 2 + 20, H / 2, 0);
-if (corridorEchoes.length !== 2) {
+if (corridorEchoes.length < 2) {
   fails.push(`a corridor built ${corridorEchoes.length} reflection(s), expected 2`);
+} else {
+  const sides = corridorEchoes.slice(0, 2).map((e) => Math.sign(e.at[2]));
+  if (sides[0] === sides[1]) {
+    fails.push(`both corridor reflections came off the same wall: ${JSON.stringify(sides)}`);
+  }
+  for (const late of corridorEchoes.slice(2)) {
+    // A second bounce is a lap of the corridor: later than the first answer and
+    // duller, because it was absorbed twice.
+    if (!(late.delay > corridorEchoes[0].delay)) {
+      fails.push(`a twice-bounced reflection arrived too early: ${late.delay}`);
+    }
+    if (!(late.dull > corridorEchoes[0].dull)) {
+      fails.push(`a twice-bounced reflection was not duller: ${late.dull} vs ${corridorEchoes[0].dull}`);
+    }
+  }
 }
 // Close the ends and it is a cupboard again.
 const endA = box(W / 2 - 110, H / 2 - 150, -200, 20, 300, 400);

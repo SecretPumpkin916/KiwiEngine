@@ -908,44 +908,71 @@ const RUNTIME: &str = r##"
   // because that is the one you hear as a separate event.
   var ECHO_SPEED = 2400;
   var MAX_ECHOES = 3;
+  // Second bounces are built from the nearest few surfaces only: pairs are
+  // quadratic and the far walls only ever land in the tail.
+  var NEAR_WALLS = 5;
 
-  function echoesAt(x, y, z) {
-    var ear = [W / 2, H / 2, camZ];
-    var src = [x, y, z || 0];
-    var direct = dist3(ear, src);
-    var found = [];
-    if (direct < 1) return found;
+  // Every box a sound can bounce off, minus the one it is inside: a thing does
+  // not reflect off itself.
+  function echoSurfaces(src) {
+    var list = [];
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
       if (!e.alive || !e.still || !(e.w > 0)) continue;
       var c = [e.x + e.w / 2, e.y + e.h / 2, e.z || 0];
       var h = [e.w / 2, e.h / 2, (e.d || 0) / 2];
-      // Not the box the sound came from: the source is inside it.
       if (Math.abs(src[0] - c[0]) <= h[0] + 1 &&
           Math.abs(src[1] - c[1]) <= h[1] + 1 &&
           Math.abs(src[2] - c[2]) <= h[2] + 1) continue;
-      var mat = materialOf(e);
+      list.push({ c: c, h: h, mat: materialOf(e) });
+    }
+    return list;
+  }
+
+  // Distance from a point to a box, zero inside: how close a wall is to the
+  // sound, for picking which ones are worth pairing up.
+  function boxGap(w, p) {
+    var d = 0;
+    for (var k = 0; k < 3; k++) {
+      var lo = w.c[k] - w.h[k], hi = w.c[k] + w.h[k];
+      var out = Math.max(0, lo - p[k], p[k] - hi);
+      d += out * out;
+    }
+    return Math.sqrt(d);
+  }
+
+  function lerp3(a, b, t) {
+    return [a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t];
+  }
+
+  // One bounce per surface, loudest first: a corridor answers from both walls,
+  // and twelve surfaces must not answer twelve times.
+  function firstEchoes(ear, src, walls) {
+    var direct = dist3(ear, src);
+    var found = [];
+    for (var i = 0; i < walls.length; i++) {
+      var w = walls[i];
       var best = null;
       for (var k = 0; k < 3; k += 2) {
         for (var side = -1; side <= 1; side += 2) {
-          var face = c[k] + side * h[k];
+          var face = w.c[k] + side * w.h[k];
           var mirror = [src[0], src[1], src[2]];
           mirror[k] = 2 * face - src[k];
-          var span = crossing(ear, mirror, c, h);
+          var span = crossing(ear, mirror, w.c, w.h);
           if (!span) continue;
           var path = dist3(ear, mirror);
           if (path <= direct + 1) continue;
           var delay = (path - direct) / ECHO_SPEED;
           if (delay < 0.004 || delay > 0.28) continue;
-          var absorb = 0.18 * mat.absorption;
+          var absorb = 0.18 * w.mat.absorption;
           var loud = 0.5 * (direct / path) * Math.max(0, 1 - absorb);
           if (loud < 0.02) continue;
           if (best && best.gain >= loud) continue;
           var t0 = span[0];
           best = {
-            at: [ear[0] + (mirror[0] - ear[0]) * t0,
-                 ear[1] + (mirror[1] - ear[1]) * t0,
-                 ear[2] + (mirror[2] - ear[2]) * t0],
+            at: lerp3(ear, mirror, t0),
             delay: delay,
             gain: loud,
             dull: Math.min(0.6, absorb * 2)
@@ -954,10 +981,96 @@ const RUNTIME: &str = r##"
       }
       if (best) found.push(best);
     }
-    // One bounce per surface, loudest first: a corridor answers from both walls,
-    // and twelve surfaces must not answer twelve times.
     found.sort(function (a, b) { return b.gain - a.gain; });
-    return found.slice(0, MAX_ECHOES);
+    return found;
+  }
+
+  // Off one wall, then off another: mirror the source across the first wall it
+  // hits, mirror that across the second, and the line from the ear to the
+  // twice-mirrored point crosses both boxes where the sound actually bounced.
+  // A path that would have to go through a third wall is dropped, not bent.
+  function lateEchoes(ear, src, walls, budget) {
+    var direct = dist3(ear, src);
+    var near = walls.slice().sort(function (a, b) {
+      return boxGap(a, src) - boxGap(b, src);
+    }).slice(0, NEAR_WALLS);
+    var found = [];
+    for (var ia = 0; ia < near.length; ia++) {
+      for (var ib = 0; ib < near.length; ib++) {
+        if (ia === ib) continue;
+        var a = near[ia], b = near[ib];
+        for (var kb = 0; kb < 3; kb += 2) {
+          for (var sb = -1; sb <= 1; sb += 2) {
+            var faceB = b.c[kb] + sb * b.h[kb];
+            var first = [src[0], src[1], src[2]];
+            first[kb] = 2 * faceB - src[kb];
+            for (var ka = 0; ka < 3; ka += 2) {
+              for (var sa = -1; sa <= 1; sa += 2) {
+                var faceA = a.c[ka] + sa * a.h[ka];
+                var second = [first[0], first[1], first[2]];
+                second[ka] = 2 * faceA - first[ka];
+                var spanA = crossing(ear, second, a.c, a.h);
+                if (!spanA) continue;
+                var pa = lerp3(ear, second, spanA[0]);
+                // The mirrored face must be the one the sound meets.
+                if (Math.abs(pa[ka] - faceA) > 1.5) continue;
+                var spanB = crossing(pa, first, b.c, b.h);
+                if (!spanB) continue;
+                var pb = lerp3(pa, first, spanB[0]);
+                if (Math.abs(pb[kb] - faceB) > 1.5) continue;
+                var path = dist3(ear, pa) + dist3(pa, pb) + dist3(pb, src);
+                var delay = (path - direct) / ECHO_SPEED;
+                if (delay < 0.004 || delay > 0.5) continue;
+                if (inTheWay(walls, near[ia], near[ib], src,
+                             [[ear, pa], [pa, pb], [pb, src]])) continue;
+                var ra = Math.max(0, 1 - 0.18 * a.mat.absorption);
+                var rb = Math.max(0, 1 - 0.18 * b.mat.absorption);
+                var loud = 0.25 * (direct / path) * ra * rb;
+                if (loud < 0.012) continue;
+                found.push({
+                  at: pb,
+                  delay: delay,
+                  gain: loud,
+                  dull: Math.min(0.75, 0.72 * (a.mat.absorption + b.mat.absorption))
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+    found.sort(function (a, b) { return b.gain - a.gain; });
+    return found.slice(0, budget);
+  }
+
+  // Does any wall other than the two that did the bouncing stand across one of
+  // these segments? The box the source is inside is never in the way.
+  function inTheWay(walls, a, b, src, segments) {
+    for (var i = 0; i < walls.length; i++) {
+      var w = walls[i];
+      if (w === a || w === b) continue;
+      if (boxGap(w, src) <= 1) continue;
+      for (var s = 0; s < segments.length; s++) {
+        if (crossing(segments[s][0], segments[s][1], w.c, w.h)) return true;
+      }
+    }
+    return false;
+  }
+
+  function echoesAt(x, y, z) {
+    var ear = [W / 2, H / 2, camZ];
+    var src = [x, y, z || 0];
+    var direct = dist3(ear, src);
+    if (direct < 1) return [];
+    var walls = echoSurfaces(src);
+    var found = firstEchoes(ear, src, walls).slice(0, MAX_ECHOES);
+    // Whatever the first reflections left of the budget goes to the paths that
+    // bounced twice: in a corridor that is the third answer, in a corner it is
+    // the flutter. A fourth voice is not added for it.
+    if (found.length < MAX_ECHOES) {
+      found = found.concat(lateEchoes(ear, src, walls, MAX_ECHOES - found.length));
+    }
+    return found;
   }
 
 

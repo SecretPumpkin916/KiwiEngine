@@ -205,27 +205,79 @@ pub fn echo(ear: [f32; 3], src: [f32; 3], walls: &[Wall]) -> Option<Bounce> {
     echoes(ear, src, walls, 1).pop()
 }
 
+/// How many surfaces a second bounce may be built from: the nearest to the
+/// source. Pairs are quadratic — five walls are twenty pairs and sixteen faces
+/// each, which is cheap; a level's worth of walls is not, and the far ones only
+/// ever put their double bounce into the tail anyway.
+const NEAR_WALLS: usize = 5;
+
+/// The latest a second reflection can arrive and still be heard as an early
+/// reflection rather than as reverb. Longer than the first-order window because
+/// the path is longer by construction: a bounce off two walls is a lap of the
+/// room, not a step to the side.
+const LATE: f32 = 0.5;
+
+/// The surfaces a sound can bounce off: every box except the one it is inside.
+///
+/// A thing does not reflect off itself. The source sits inside its own box, so
+/// that box is not a wall — otherwise every landing would bounce off the crate
+/// that made it, at a delay of nothing.
+fn surfaces(src: [f32; 3], walls: &[Wall]) -> Vec<Wall> {
+    walls
+        .iter()
+        .copied()
+        .filter(|w| gap_at(w.at, src) > 1.0)
+        .collect()
+}
+
+/// Distance from a point to a box, zero inside. Used to pick which walls are
+/// close enough to be worth pairing up.
+fn gap_at(at: Aabb, p: [f32; 3]) -> f32 {
+    let mut d = 0.0f32;
+    for i in 0..3 {
+        let lo = at.c[i] - at.h[i];
+        let hi = at.c[i] + at.h[i];
+        let out = (lo - p[i]).max(p[i] - hi).max(0.0);
+        d += out * out;
+    }
+    d.sqrt()
+}
+
 /// Up to `max` first reflections, loudest first.
 ///
 /// One bounce per surface, which is not the same as one bounce in the room: a
-/// corridor answers from both walls, and a corner answers twice. That is a
-/// different sound from a single echo, and it costs one more voice rather than a
-/// ray tracer. A *second* bounce (wall, then another wall) is still not modelled;
-/// it needs the two crossing points to be validated against each other, and it
-/// is the point where the budget stops being obvious.
+/// corridor answers from both walls, and a corner answers twice. A second
+/// reflection — wall, then another wall — is what turns a corner into a flutter
+/// and a crate into a box that rings; it fills whatever slots the first
+/// reflections leave, and never displaces one. It is still not a ray tracer:
+/// only the nearest few walls are paired up, and a path that would have to go
+/// through a third wall is dropped rather than bent round it.
 pub fn echoes(ear: [f32; 3], src: [f32; 3], walls: &[Wall], max: usize) -> Vec<Bounce> {
     let direct = distance(ear, src);
     if direct < 1.0 || max == 0 {
         return Vec::new();
     }
+    let walls = surfaces(src, walls);
+    if walls.is_empty() {
+        return Vec::new();
+    }
+    let mut found = first_order(ear, src, &walls);
+    found.sort_by(|a, b| b.gain.total_cmp(&a.gain));
+    found.truncate(max);
+    // The tail of the early field: two walls, and the slots nobody took. In a
+    // corridor that is the third voice; in a room with three walls answering
+    // there is no room left, which is right — three first reflections already
+    // carry more energy than a fourth arriving late.
+    if found.len() < max {
+        found.extend(second_order(ear, src, &walls, max - found.len()));
+    }
+    found
+}
+
+fn first_order(ear: [f32; 3], src: [f32; 3], walls: &[Wall]) -> Vec<Bounce> {
+    let direct = distance(ear, src);
     let mut found: Vec<Bounce> = Vec::new();
     for wall in walls {
-        // A thing does not reflect off itself. The source sits inside its own
-        // box, so that box is not a wall — otherwise every landing bounces off
-        // the crate that made it, at a delay of nothing.
-        if (0..3).all(|i| (src[i] - wall.at.c[i]).abs() <= wall.at.h[i] + 1.0) {
-            continue;
-        }
         // One candidate per wall: its two faces, whichever answers louder. Two
         // bounces off opposite faces of the same 20 px slab is not a corner.
         let mut best: Option<Bounce> = None;
@@ -277,9 +329,133 @@ pub fn echoes(ear: [f32; 3], src: [f32; 3], walls: &[Wall], max: usize) -> Vec<B
             found.push(b);
         }
     }
+    found
+}
+
+/// Second-order reflections: off one wall, then off another.
+///
+/// The image-source method, twice. Mirror the source across the first wall it
+/// hits, then mirror *that* across the second, and the straight line from the
+/// ear to the twice-mirrored point is the path; the two crossings of that line
+/// with the two boxes are where it bounced. Doing it in this order — the second
+/// wall first, then the first — is what makes the two points obey each other;
+/// picking each bounce independently gives paths that miss.
+///
+/// Only the nearest `NEAR_WALLS` surfaces are paired, and a path that would
+/// have to pass through some *third* wall is dropped: sound does not take a
+/// detour through a wall to make an echo, and the tail already covers the
+/// energy that would have gone that way.
+fn second_order(ear: [f32; 3], src: [f32; 3], walls: &[Wall], max: usize) -> Vec<Bounce> {
+    if max == 0 || walls.len() < 2 {
+        return Vec::new();
+    }
+    let direct = distance(ear, src);
+    let mut near: Vec<(usize, Wall)> = walls.iter().copied().enumerate().collect();
+    near.sort_by(|(_, a), (_, b)| gap_at(a.at, src).total_cmp(&gap_at(b.at, src)));
+    near.truncate(NEAR_WALLS);
+
+    let mut found: Vec<Bounce> = Vec::new();
+    for (ia, (wa, a)) in near.iter().enumerate() {
+        for (ib, (wb, b)) in near.iter().enumerate() {
+            if ia == ib {
+                continue;
+            }
+            for axis_b in [0, 2] {
+                for side_b in [-1.0f32, 1.0] {
+                    let face_b = b.at.c[axis_b] + side_b * b.at.h[axis_b];
+                    let mut first = src;
+                    first[axis_b] = 2.0 * face_b - src[axis_b];
+                    for axis_a in [0, 2] {
+                        for side_a in [-1.0f32, 1.0] {
+                            let face_a = a.at.c[axis_a] + side_a * a.at.h[axis_a];
+                            let mut second = first;
+                            second[axis_a] = 2.0 * face_a - first[axis_a];
+                            let Some((ta, _)) = a.at.crossing(ear, second) else {
+                                continue;
+                            };
+                            let pa = lerp(ear, second, ta);
+                            // The mirrored face has to be the one the sound
+                            // actually meets; mirroring across the far face
+                            // puts the bounce on the wrong side of the slab.
+                            if (pa[axis_a] - face_a).abs() > 1.5 {
+                                continue;
+                            }
+                            let Some((tb, _)) = b.at.crossing(pa, first) else {
+                                continue;
+                            };
+                            let pb = lerp(pa, first, tb);
+                            if (pb[axis_b] - face_b).abs() > 1.5 {
+                                continue;
+                            }
+                            let path = distance(ear, pa) + distance(pa, pb) + distance(pb, src);
+                            let delay = (path - direct) / ECHO_SPEED;
+                            if !(0.004..=LATE).contains(&delay) {
+                                continue;
+                            }
+                            if blocked(walls, &[(ear, pa), (pa, pb), (pb, src)], &[*wa, *wb], src) {
+                                continue;
+                            }
+                            let ra = reflect(a.material);
+                            let rb = reflect(b.material);
+                            // Two hops, each costing what a single hop costs,
+                            // plus the extra spreading of a longer way round.
+                            let gain = 0.25 * (direct / path) * ra * rb;
+                            // Softer than the first-order floor on purpose: a
+                            // second bounce is a detail of the early field, not
+                            // a second sound. Below this it would be masked by
+                            // the tail it arrives in.
+                            if gain < 0.012 {
+                                continue;
+                            }
+                            found.push(Bounce {
+                                at: pb,
+                                delay,
+                                gain,
+                                dull: (absorb(a.material) * 4.0 + absorb(b.material) * 4.0)
+                                    .clamp(0.0, 0.75),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
     found.sort_by(|a, b| b.gain.total_cmp(&a.gain));
     found.truncate(max);
     found
+}
+
+fn lerp(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+fn absorb(m: Material) -> f32 {
+    0.18 * m.absorption()
+}
+
+fn reflect(m: Material) -> f32 {
+    (1.0 - absorb(m)).clamp(0.0, 1.0)
+}
+
+/// Does any wall other than the two that did the bouncing stand across one of
+/// these segments? The box the source is inside is never in the way: the last
+/// segment ends inside it.
+fn blocked(
+    walls: &[Wall],
+    segments: &[([f32; 3], [f32; 3])],
+    used: &[usize],
+    src: [f32; 3],
+) -> bool {
+    walls.iter().enumerate().any(|(i, w)| {
+        if used.contains(&i) || gap_at(w.at, src) <= 1.0 {
+            return false;
+        }
+        segments.iter().any(|&(a, b)| w.at.blocks(a, b))
+    })
 }
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -685,6 +861,54 @@ mod tests {
         let third = wall((100.0, 0.0, 0.0), (10.0, 200.0, 200.0));
         assert_eq!(echoes(ear, src, &[left, right, third], 1).len(), 1);
         assert_eq!(echoes(ear, src, &[left, right, third], 0).len(), 0);
+    }
+
+    #[test]
+    fn a_corner_answers_a_third_time() {
+        // Down a corridor rather than standing at its mouth: two answers come
+        // off the near walls, and the third is the sound that went *across* —
+        // off one wall, then off the other. That is a bounce the first-order
+        // field cannot produce, and it is what a corner sounds like.
+        let ear = [0.0, 0.0, 0.0];
+        let src = [0.0, 0.0, -100.0];
+        let left = wall((0.0, 0.0, -120.0), (200.0, 200.0, 10.0));
+        let right = wall((0.0, 0.0, 120.0), (200.0, 200.0, 10.0));
+        let b = echoes(ear, src, &[left, right], 3);
+        assert_eq!(
+            b.len(),
+            3,
+            "the corridor did not answer a third time: {b:?}"
+        );
+
+        // It comes after the first answer, it is quieter, and it is duller:
+        // it was absorbed twice, not once.
+        assert!(b[2].delay > b[0].delay, "{b:?}");
+        assert!(b[2].gain < b[1].gain, "a late reflection was louder: {b:?}");
+        assert!(b[2].dull > b[0].dull, "{b:?}");
+        // And it bounced on a wall, not in the middle of the room.
+        assert!((b[2].at[2].abs() - 110.0).abs() < 2.0, "{:?}", b[2].at);
+
+        // Take the far wall away and the third answer goes with it: it was
+        // always a bounce off *two* surfaces, not a longer look at one.
+        let alone = echoes(ear, src, &[left], 3);
+        assert_eq!(alone.len(), 1, "one wall answered twice: {alone:?}");
+    }
+
+    #[test]
+    fn a_second_bounce_does_not_go_through_a_third_wall() {
+        // Two walls close enough to pair up, and a slab between them that any
+        // path between the two bouncing points would have to cross. A sound
+        // does not make an echo by going through a wall, so nothing is made.
+        let ear = [0.0, 0.0, 0.0];
+        let src = [0.0, 0.0, -100.0];
+        let left = wall((0.0, 0.0, -120.0), (200.0, 200.0, 10.0));
+        let right = wall((0.0, 0.0, 120.0), (200.0, 200.0, 10.0));
+        let screen = wall((0.0, 0.0, 0.0), (200.0, 200.0, 10.0));
+        let b = echoes(ear, src, &[left, right, screen], 3);
+        assert!(
+            b.iter().all(|e| e.delay < 0.1),
+            "an echo got through the screen: {b:?}"
+        );
     }
 
     #[test]
