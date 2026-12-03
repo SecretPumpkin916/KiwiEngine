@@ -458,6 +458,54 @@ const glassCut = tailCutoff("glass");
 if (!(glassCut > stoneCut * 1.5)) {
   fails.push(`the tail was not coloured by the room: glass ${glassCut} Hz vs stone ${stoneCut} Hz`);
 }
+// 10. Six surfaces, not four. The same four walls and the same stone floor; the
+//     only thing that changes is what the ceiling is made of. A glass ceiling
+//     keeps the tail's top, a stone one takes it, and until this existed the two
+//     rooms baked the same buffer because the room was measured with four
+//     horizontal rays and nothing else.
+const roomWith = (ceiling) => {
+  for (const e of ents) e.alive = false;
+  const walls = squareRoom("wood");
+  const floor = box(W / 2 - 200, H / 2 + 60, 0, 400, 20, 400);
+  floor.fields = { stone: true };
+  const top = box(W / 2 - 200, H / 2 - 180, 0, 400, 20, 400);
+  top.fields = { [ceiling]: true };
+  return walls;
+};
+const ceilingCutoff = (ceiling) => {
+  roomWith(ceiling);
+  voices.length = 0;
+  kiwi.hear("land", W / 2 + 20, H / 2 - 20, 0, 1, 1, "wood");
+  const v = voices.find((v) => v.tail);
+  return v ? v.tail.frequency.value : 0;
+};
+const glassCeiling = ceilingCutoff("glass");
+const stoneCeiling = ceilingCutoff("stone");
+if (!(glassCeiling > stoneCeiling * 1.2)) {
+  fails.push(
+    `the ceiling did not colour the tail: glass ${glassCeiling.toFixed(0)} Hz ` +
+      `vs stone ${stoneCeiling.toFixed(0)} Hz`,
+  );
+}
+// And the floor counts too: swap only the floor's material.
+const floorCutoff = (material) => {
+  for (const e of ents) e.alive = false;
+  squareRoom("wood");
+  const floor = box(W / 2 - 200, H / 2 + 60, 0, 400, 20, 400);
+  floor.fields = { [material]: true };
+  voices.length = 0;
+  kiwi.hear("land", W / 2 + 20, H / 2 - 20, 0, 1, 1, "wood");
+  const v = voices.find((v) => v.tail);
+  return v ? v.tail.frequency.value : 0;
+};
+const glassFloor = floorCutoff("glass");
+const stoneFloor = floorCutoff("stone");
+if (!(glassFloor > stoneFloor * 1.2)) {
+  fails.push(
+    `the floor did not colour the tail: glass ${glassFloor.toFixed(0)} Hz ` +
+      `vs stone ${stoneFloor.toFixed(0)} Hz`,
+  );
+}
 for (const e of ents) e.alive = false;
 
 if (fails.length) {
@@ -480,5 +528,7 @@ console.log(
     `metal ${fMetal.toFixed(0)}, glass ${fGlass.toFixed(0)}\n` +
     `  reflection: ${echo ? `${(echo.delay * 1000).toFixed(0)} ms late, gain ${echo.gain.toFixed(2)}` : "none"}\n` +
     `  tail: stone ${stoneCut.toFixed(0)} Hz / send ${stoneTail.send.toFixed(2)}, ` +
-    `glass ${glassCut.toFixed(0)} Hz / send ${glassTail.send.toFixed(2)}`,
+    `glass ${glassCut.toFixed(0)} Hz / send ${glassTail.send.toFixed(2)}\n` +
+    `  ceiling: glass ${glassCeiling.toFixed(0)} Hz vs stone ${stoneCeiling.toFixed(0)} Hz; ` +
+    `floor: glass ${glassFloor.toFixed(0)} Hz vs stone ${stoneFloor.toFixed(0)} Hz`,
 );

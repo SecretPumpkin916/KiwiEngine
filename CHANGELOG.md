@@ -6,6 +6,17 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **The tail is made of six surfaces, not four.** The room's colour was measured
+  with four horizontal rays, so a glass ceiling over a stone floor baked exactly
+  the same tail as a stone ceiling over the same floor — in every target. The
+  vertical rays are new (`facing_in` / `ray_hit` take a "same height" flag: a
+  horizontal ray must only see walls at the ear's height, or the floor ends every
+  one of them 20 px away, while a vertical ray exists *for* the floor and the
+  ceiling). Measured in the browser probe: in one unchanged four-wall room, a
+  glass ceiling reads 4 052 Hz against stone's 3 015, and a glass floor 5 077
+  against stone's 3 057. A/B on the same scene: 0.972 ms/frame before, 0.943
+  after — two more ray casts per sound is not measurable.
+
 - **A rope between two bodies, which is what a chain is.** `tie: 40` ties a box
   to the thing spawned before it, with 40 px of rope between their centres, so a
   chain is a row of boxes where the first hangs and the rest hold it — a joint

@@ -983,23 +983,31 @@ const RUNTIME: &str = r##"
     return nearest;
   }
 
-  // The nearest wall along a horizontal ray, and what it is made of. A distance
-  // sizes a room; it cannot colour one.
-  function facingAt(from, dx, dz) {
-    var far = [from[0] + dx * OPEN_ROOM, from[1], from[2] + dz * OPEN_ROOM];
+  // The nearest surface along a ray, and what it is made of. A distance sizes a
+  // room; it cannot colour one.
+  //
+  // `any_height` is what a ceiling and a floor need: a horizontal ray must only
+  // see walls at the ear's height, or the floor — which runs the length of the
+  // level — ends every one of them 20 px away, while a vertical ray is *for* the
+  // floor and the ceiling and must be allowed to leave the ear's own band.
+  function rayHit(from, to, anyHeight) {
     var best = null;
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
       if (!e.alive || !e.still || !(e.w > 0)) continue;
       var c = [e.x + e.w / 2, e.y + e.h / 2, e.z || 0];
       var h = [e.w / 2, e.h / 2, (e.d || 0) / 2];
-      if (from[1] < c[1] - h[1] || from[1] > c[1] + h[1]) continue;
-      var span = crossing(from, far, c, h);
+      if (!anyHeight && (from[1] < c[1] - h[1] || from[1] > c[1] + h[1])) continue;
+      var span = crossing(from, to, c, h);
       if (!span) continue;
       var d = Math.min(OPEN_ROOM, span[0] * OPEN_ROOM);
       if (!best || d < best.d) best = { d: d, mat: materialOf(e) };
     }
     return best;
+  }
+
+  function facingAt(from, dx, dz) {
+    return rayHit(from, [from[0] + dx * OPEN_ROOM, from[1], from[2] + dz * OPEN_ROOM], false);
   }
 
   // How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
@@ -1017,14 +1025,22 @@ const RUNTIME: &str = r##"
 
   function tailAt(x, y, z) {
     var ear = [x, y, z];
-    var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     var weight = 0, dark = 0;
+    var hits = [];
+    var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     for (var i = 0; i < dirs.length; i++) {
-      var hit = facingAt(ear, dirs[i][0], dirs[i][1]);
-      if (!hit) continue;
-      var w = 1 / (1 + Math.pow(hit.d / 220, 2));
+      var h = facingAt(ear, dirs[i][0], dirs[i][1]);
+      if (h) hits.push(h);
+    }
+    // Six surfaces, not four: the floor you stand on and the ceiling above are
+    // part of the room, and a glass one of either sounds different from stone.
+    hits.push(rayHit(ear, [x, y - OPEN_ROOM, z], true));
+    hits.push(rayHit(ear, [x, y + OPEN_ROOM, z], true));
+    for (var i = 0; i < hits.length; i++) {
+      if (!hits[i]) continue;
+      var w = 1 / (1 + Math.pow(hits[i].d / 220, 2));
       weight += w;
-      dark += w * Math.min(1, Math.max(0, (hit.mat.absorption - 0.2) / 1.6));
+      dark += w * Math.min(1, Math.max(0, (hits[i].mat.absorption - 0.2) / 1.6));
     }
     if (weight < 1e-3) return { send: 0.45, dull: 0.3 };
     dark /= weight;

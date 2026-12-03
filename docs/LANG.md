@@ -518,14 +518,19 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 - The whole model lives in one place — `crates/kiwi-core/src/acoustics.rs` — and
   is reimplemented term for term in the other three targets, because a browser
   build that hears a different room is a different game.
-- **The tail is made of the walls, not of the room's size.** `Room` says how
-  long the tail is; it cannot say what it is *made of* — a stone room and a glass
-  room of the same dimensions have their walls in the same places. So the tail
-  gets two more numbers from the same four rays: `send` (how much comes back) and
-  `dull` (how dark), both from the *materials* of the nearest surface in each
-  direction, weighted by how near it is. Glass gives the tail back and keeps its
-  top; stone swallows most of it and returns what is left low; a field has
-  almost nothing to give it back. The two low-passes compose rather than add —
+- **The tail is made of the six surfaces, not of the room's size.** `Room` says
+  how long the tail is; it cannot say what it is *made of* — a stone room and a
+  glass room of the same dimensions have their walls in the same places. So the
+  tail gets two more numbers from one ray in each direction: `send` (how much
+  comes back) and `dull` (how dark), both from the *materials* of the nearest
+  surface, weighted by how near it is. Six, not four: the floor you are standing
+  on and the ceiling above are part of the room, so a glass ceiling over a stone
+  floor is a different room from a stone ceiling over the same floor. The
+  horizontal rays keep the height test (the floor runs the length of the level
+  and would end every one of them 20 px away); the vertical ones are *for* the
+  floor and the ceiling and so must be allowed to leave the ear's own band.
+  Glass gives the tail back and keeps its top; stone swallows most of it and
+  returns what is left low; a field has almost nothing to give it back. The two low-passes compose rather than add —
   `1 − (1 − path)·(1 − room)` — because a sound behind a wall in a stone room is
   duller than either alone. In the native, Godot and LÖVE builds this picks the
   existing bright/dull wet pair; in the browser the wet path gets its own

@@ -529,6 +529,19 @@ pub fn free_path(ear: [f32; 3], dir: [f32; 3], walls: &[Wall]) -> f32 {
 /// the same places, and the only thing that tells your ears which one you are
 /// standing in is what those walls give back.
 fn facing(ear: [f32; 3], dir: [f32; 3], walls: &[Wall]) -> Option<(f32, Material)> {
+    facing_in(ear, dir, walls, true)
+}
+
+/// The same ray, but free to meet a surface *above or below* the ear as well as
+/// beside it. That is what a ceiling and a floor need: the height test below is
+/// there for horizontal rays, where the floor runs the length of the level and
+/// would otherwise end every one of them 20 px away.
+fn facing_in(
+    ear: [f32; 3],
+    dir: [f32; 3],
+    walls: &[Wall],
+    same_height: bool,
+) -> Option<(f32, Material)> {
     let far = [
         ear[0] + dir[0] * OPEN,
         ear[1] + dir[1] * OPEN,
@@ -539,7 +552,7 @@ fn facing(ear: [f32; 3], dir: [f32; 3], walls: &[Wall]) -> Option<(f32, Material
         // Only walls at ear height: the floor runs the length of the level and
         // would otherwise turn every ray into a 20 px dead end.
         let (floor, ceiling) = (wall.at.c[1] - wall.at.h[1], wall.at.c[1] + wall.at.h[1]);
-        if ear[1] < floor || ear[1] > ceiling {
+        if same_height && (ear[1] < floor || ear[1] > ceiling) {
             continue;
         }
         if let Some((t0, _)) = wall.at.crossing(ear, far) {
@@ -582,13 +595,19 @@ fn colour(m: Material) -> f32 {
 pub fn tail(ear: [f32; 3], walls: &[Wall]) -> Tail {
     let mut weight = 0.0f32;
     let mut dark = 0.0f32;
-    for dir in [
-        [1.0, 0.0, 0.0],
-        [-1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 0.0, -1.0],
+    // Six surfaces, not four: a room has a floor and a ceiling, and a glass one
+    // of either sounds different from a stone one. The horizontal rays keep the
+    // height test (the floor would end every one of them); the vertical rays
+    // exist for the floor and the ceiling, so they must not.
+    for (dir, same_height) in [
+        ([1.0, 0.0, 0.0], true),
+        ([-1.0, 0.0, 0.0], true),
+        ([0.0, 0.0, 1.0], true),
+        ([0.0, 0.0, -1.0], true),
+        ([0.0, 1.0, 0.0], false),
+        ([0.0, -1.0, 0.0], false),
     ] {
-        let Some((d, m)) = facing(ear, dir, walls) else {
+        let Some((d, m)) = facing_in(ear, dir, walls, same_height) else {
             continue;
         };
         // Near surfaces shape the room you are in; a wall across the field is
@@ -1044,6 +1063,50 @@ mod tests {
         // The ordinary room is the reference, the one the tail was tuned for.
         assert_eq!(Room::Room.scale(), 1.0);
         assert_eq!(Room::ALL.len(), 4);
+    }
+
+    #[test]
+    fn a_ceiling_and_a_floor_are_part_of_the_room() {
+        // Four wood walls in the same places, a stone floor 60 px below the ear,
+        // and one thing changed between the two rooms: what the ceiling is made
+        // of. A room with a glass ceiling over it keeps more of the tail's top
+        // than the same room with a stone one, and until this existed the two
+        // baked the same buffer.
+        let room = |ceiling: Material| {
+            [
+                made_of((200.0, 0.0, 0.0), (10.0, 200.0, 300.0), Material::Wood),
+                made_of((-200.0, 0.0, 0.0), (10.0, 200.0, 300.0), Material::Wood),
+                made_of((0.0, 0.0, 200.0), (300.0, 200.0, 10.0), Material::Wood),
+                made_of((0.0, 0.0, -200.0), (300.0, 200.0, 10.0), Material::Wood),
+                made_of((0.0, -60.0, 0.0), (400.0, 20.0, 400.0), Material::Stone),
+                made_of((0.0, 160.0, 0.0), (400.0, 20.0, 400.0), ceiling),
+            ]
+        };
+        let glass = tail([0.0, 0.0, 0.0], &room(Material::Glass));
+        let stone = tail([0.0, 0.0, 0.0], &room(Material::Stone));
+        assert!(
+            glass.send > stone.send,
+            "a glass ceiling did not give the tail back: {glass:?} {stone:?}"
+        );
+        assert!(
+            glass.dull < stone.dull,
+            "a stone ceiling did not colour the tail: {glass:?} {stone:?}"
+        );
+
+        // And a floor you are standing on counts as well: the same room with a
+        // glass floor under it is brighter than one with a stone floor.
+        let floor_of = |m: Material| {
+            [
+                made_of((0.0, -60.0, 0.0), (400.0, 20.0, 400.0), m),
+                made_of((0.0, 160.0, 0.0), (400.0, 20.0, 400.0), Material::Wood),
+            ]
+        };
+        let under_glass = tail([0.0, 0.0, 0.0], &floor_of(Material::Glass));
+        let under_stone = tail([0.0, 0.0, 0.0], &floor_of(Material::Stone));
+        assert!(
+            under_glass.send > under_stone.send && under_glass.dull < under_stone.dull,
+            "the floor did not colour the tail: {under_glass:?} {under_stone:?}"
+        );
     }
 
     #[test]

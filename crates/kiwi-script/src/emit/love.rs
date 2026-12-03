@@ -814,17 +814,21 @@ enclosure = function(at)
     return nearest
 end
 
--- The nearest wall along a horizontal ray, and what it is made of. A distance
--- sizes a room; it cannot colour one.
-local function facing(at, dx, dz)
-    local far = {{ at[1] + dx * OPEN_ROOM, at[2], at[3] + dz * OPEN_ROOM }}
+-- The nearest surface along a ray, and what it is made of. A distance sizes a
+-- room; it cannot colour one.
+--
+-- `any_height` is what a ceiling and a floor need: a horizontal ray must only
+-- see walls at the ear's height, or the floor — which runs the length of the
+-- level — ends every one of them 20 px away, while a vertical ray is *for* the
+-- floor and the ceiling and must be allowed to leave the ear's own band.
+local function ray_hit(from, to, any_height)
     local best = nil
     for _, e in ipairs(ents) do
         if e.alive and solid(e) and (e.w or 0) > 0 then
             local c = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
             local h = {{ (e.w or 0) / 2, (e.h or 0) / 2, (e.d or 0) / 2 }}
-            if at[2] >= c[2] - h[2] and at[2] <= c[2] + h[2] then
-                local t0 = crossing(at, far, c, h)
+            if any_height or (from[2] >= c[2] - h[2] and from[2] <= c[2] + h[2]) then
+                local t0 = crossing(from, to, c, h)
                 if t0 then
                     local d = math.min(OPEN_ROOM, t0 * OPEN_ROOM)
                     if not best or d < best.d then
@@ -835,6 +839,10 @@ local function facing(at, dx, dz)
         end
     end
     return best
+end
+
+local function facing(at, dx, dz)
+    return ray_hit(at, {{ at[1] + dx * OPEN_ROOM, at[2], at[3] + dz * OPEN_ROOM }}, false)
 end
 
 -- How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
@@ -864,8 +872,16 @@ end
 -- glass room keeps the tail bright, a stone room returns what is left low.
 tail_at = function(at)
     local weight, dark = 0, 0
+    local hits = {{}}
     for _, dir in ipairs({{ {{ 1, 0 }}, {{ -1, 0 }}, {{ 0, 1 }}, {{ 0, -1 }} }}) do
-        local hit = facing(at, dir[1], dir[2])
+        local side = facing(at, dir[1], dir[2])
+        if side then hits[#hits + 1] = side end
+    end
+    -- Six surfaces, not four: the floor you stand on and the ceiling above are
+    -- part of the room, and a glass one of either sounds different from stone.
+    hits[#hits + 1] = ray_hit(at, {{ at[1], at[2] - OPEN_ROOM, at[3] }}, true)
+    hits[#hits + 1] = ray_hit(at, {{ at[1], at[2] + OPEN_ROOM, at[3] }}, true)
+    for _, hit in ipairs(hits) do
         if hit then
             local w = 1 / (1 + (hit.d / 220) ^ 2)
             weight = weight + w

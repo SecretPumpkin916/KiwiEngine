@@ -1359,24 +1359,31 @@ func _enclosure(at: Vector3) -> float:
 		nearest = min(nearest, sqrt(d2))
 	return nearest
 
-# The nearest wall along a horizontal ray, and what it is made of. A distance
-# sizes a room; it cannot colour one.
-func _facing(at: Vector3, dir: Vector3) -> Dictionary:
-	var far: Vector3 = at + dir * OPEN_ROOM
+# The nearest surface along a ray, and what it is made of. A distance sizes a
+# room; it cannot colour one.
+#
+# `any_height` is what a ceiling and a floor need: a horizontal ray must only see
+# walls at the ear's height, or the floor — which runs the length of the level —
+# ends every one of them 20 px away, while a vertical ray is *for* the floor and
+# the ceiling and must be allowed to leave the ear's own band.
+func _ray_hit(from: Vector3, to: Vector3, any_height: bool) -> Dictionary:
 	var best := {}
 	for e in ents:
 		if not e["alive"] or not _solid(e) or not (e.get("w", 0.0) > 0.0):
 			continue
 		var c := Vector3(e["x"] + e.get("w", 0.0) / 2.0, e["y"] + e.get("h", 0.0) / 2.0, e.get("z", 0.0))
 		var h := Vector3(e.get("w", 0.0) / 2.0, e.get("h", 0.0) / 2.0, e.get("d", 0.0) / 2.0)
-		if at.y < c.y - h.y or at.y > c.y + h.y:
+		if not any_height and (from.y < c.y - h.y or from.y > c.y + h.y):
 			continue
-		var span := _crossing(at, far, c, h)
+		var span := _crossing(from, to, c, h)
 		if span.size() > 0:
 			var d: float = min(OPEN_ROOM, span[0] * OPEN_ROOM)
 			if best.is_empty() or d < best["d"]:
 				best = {"d": d, "mat": _material(e)}
 	return best
+
+func _facing(at: Vector3, dir: Vector3) -> Dictionary:
+	return _ray_hit(at, at + dir * OPEN_ROOM, false)
 
 # How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
 func _free_path(at: Vector3, dir: Vector3) -> float:
@@ -1389,8 +1396,16 @@ func _free_path(at: Vector3, dir: Vector3) -> float:
 func _tail(at: Vector3) -> Dictionary:
 	var weight := 0.0
 	var dark := 0.0
+	# Six surfaces, not four: the floor you stand on and the ceiling above are
+	# part of the room, and a glass one of either sounds different from stone.
+	var hits: Array = []
 	for dir in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
-		var hit := _facing(at, dir)
+		var side := _facing(at, dir)
+		if not side.is_empty():
+			hits.append(side)
+	hits.append(_ray_hit(at, at + Vector3.UP * OPEN_ROOM, true))
+	hits.append(_ray_hit(at, at + Vector3.DOWN * OPEN_ROOM, true))
+	for hit in hits:
 		if hit.is_empty():
 			continue
 		var w: float = 1.0 / (1.0 + pow(hit["d"] / 220.0, 2.0))
