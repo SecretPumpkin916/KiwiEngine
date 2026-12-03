@@ -85,7 +85,7 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         r##"-- Forward declarations: `add_score`, `jump` and `physics` make noises, and the
 -- things that make them are defined further down, once there is a mixer to
 -- build them for.
-local play, hear_landings
+local play, hear_landings, material_of, restitution_of, room_of, enclosure
 
 function key_held(k) return held[k] == true end
 function key_pressed(k) return just[k] == true end
@@ -276,7 +276,9 @@ end"##
                 -- A crate that was pushed slides, and stops. Without this it
                 -- would either slide forever or stop the instant it was let go.
                 local v = e.vx or 0
-                local drop = 1400 * dt
+                -- What it is sliding on decides how quickly it stops: stone
+                -- scrubs a crate to a halt, glass lets it run.
+                local drop = 1400 * material_of(e)[3] * dt
                 if v > drop then e.vx = v - drop
                 elseif v < -drop then e.vx = v + drop
                 else e.vx = 0 end
@@ -318,7 +320,12 @@ end"##
                         local bottom = m.y + mh
                         if m.vy >= 0 and bottom <= s.y + 0.5 and bottom > s.y - math.max(30, mh) then
                             m.y = s.y - mh
-                            m.vy = 0
+                            -- What it landed on decides how much comes back.
+                            -- Small impacts never bounce, or a settled pile
+                            -- would shiver forever.
+                            local back = math.max(restitution_of(m), restitution_of(s))
+                            local hit = m._impact or 0
+                            m.vy = (hit > 200) and -hit * back or 0
                             m.on_ground = true
                         end
                     end
@@ -424,7 +431,9 @@ function build_sounds()
         land = synth(150, 90, 140, 2.4, 0.34),
         bite = synth(880, 880, 60, 2.0, 0.22),
     }}
-    local scales = {{ 0.5, 1.0, 2.0 }}
+    -- Closet, corridor, room, open. A corridor's tail runs longer than a room's
+    -- even though its wall is nearer: it has somewhere to go.
+    local scales = {{ 0.5, 1.6, 1.0, 2.0 }}
     for kind, dry in pairs(raw) do
         local dull = dull_of(dry, 700)
         local wet = {{}}
@@ -489,18 +498,27 @@ local BEND = 220
 -- much of the top it takes, and it is a *different* number: glass blocks some
 -- sound and almost none of the treble, which is why you can hear through a
 -- window and not through a door.
+-- opacity, absorption, friction, restitution — the same four numbers as
+-- `kiwi_core::material::Material`, so a wall that sounds like stone also stops a
+-- crate like stone.
 local MATERIALS = {{
-    wood = {{ 1.0, 1.0 }},
-    stone = {{ 1.6, 1.05 }},
-    glass = {{ 0.35, 0.3 }},
-    metal = {{ 2.2, 1.2 }},
+    wood = {{ 1.0, 1.0, 1.0, 0.12 }},
+    stone = {{ 1.6, 1.05, 1.7, 0.03 }},
+    glass = {{ 0.35, 0.3, 0.3, 0.25 }},
+    metal = {{ 2.2, 1.2, 0.6, 0.55 }},
 }}
 
-local function material_of(e)
+material_of = function(e)
     if e.metal then return MATERIALS.metal end
     if e.stone then return MATERIALS.stone end
     if e.glass then return MATERIALS.glass end
     return MATERIALS.wood
+end
+
+-- A player is not made of anything: it lands, it does not bounce.
+restitution_of = function(e)
+    if (e.part or "") == "Player" then return 0 end
+    return material_of(e)[4]
 end
 
 local function dist3(a, b)
@@ -568,7 +586,7 @@ end
 -- would be a closet. 600 px is a field, not a mathematical accident.
 local OPEN_ROOM = 600
 
-local function enclosure(at)
+enclosure = function(at)
     local nearest = OPEN_ROOM
     for _, e in ipairs(ents) do
         if e.alive and solid(e) and (e.w or 0) > 0 then
@@ -592,8 +610,37 @@ local function enclosure(at)
     return nearest
 end
 
-local function room_of(distance)
-    if distance < 120 then return 0 elseif distance < 280 then return 1 else return 2 end
+-- How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
+local function free_path(at, dx, dz)
+    local far = {{ at[1] + dx * OPEN_ROOM, at[2], at[3] + dz * OPEN_ROOM }}
+    local best = OPEN_ROOM
+    for _, e in ipairs(ents) do
+        if e.alive and solid(e) and (e.w or 0) > 0 then
+            local c = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
+            local h = {{ (e.w or 0) / 2, (e.h or 0) / 2, (e.d or 0) / 2 }}
+            if at[2] >= c[2] - h[2] and at[2] <= c[2] + h[2] then
+                local t0 = crossing(at, far, c, h)
+                if t0 and t0 * OPEN_ROOM < best then best = t0 * OPEN_ROOM end
+            end
+        end
+    end
+    return best
+end
+
+-- Which of the four rooms. One number cannot tell a cupboard from a corridor: a
+-- cupboard is walled in every direction, a corridor is walled in across one axis
+-- and open along the other. Both ways down both axes, and the pair decides.
+room_of = function(at)
+    local px, nx = free_path(at, 1, 0), free_path(at, -1, 0)
+    local pz, nz = free_path(at, 0, 1), free_path(at, 0, -1)
+    local near = math.min(px, nx, pz, nz)
+    local far = math.max(px, nx, pz, nz)
+    local x_open, z_open = math.min(px, nx), math.min(pz, nz)
+    local x_near, z_near = math.max(px, nx), math.max(pz, nz)
+    if far < 120 then return 0 end
+    if (x_open > 300 and z_near < 150) or (z_open > 300 and x_near < 150) then return 1 end
+    if near < 280 then return 2 end
+    return 3
 end
 
 -- What the ear hears of another thing's noise. The ear is on the player,

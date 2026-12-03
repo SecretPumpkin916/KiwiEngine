@@ -36,6 +36,7 @@
 use bevy::math::EulerRot;
 use bevy::prelude::*;
 
+use crate::material::Material;
 use crate::parts::{
     AngularVelocity, BoxDepth, BoxShape, DepthVelocity, Edible, Extra, Falling, Ground, Player,
     Standing, Velocity,
@@ -147,6 +148,17 @@ impl Aabb {
         }
         out
     }
+}
+
+/// The material a thing is made of, read from the plain fields a script sets:
+/// `stone: true`, `glass: true`, `metal: true`, and wood if it says nothing.
+pub fn material_of(extra: Option<&Extra>) -> Material {
+    let flag = |name: &str| {
+        extra
+            .and_then(|e| e.0.get(name).copied())
+            .is_some_and(|v| v > 0.5)
+    };
+    Material::of(flag("stone"), flag("glass"), flag("metal"))
 }
 
 /// Something hit something hard enough to be heard.
@@ -477,6 +489,12 @@ pub fn integrate(
             0.0
         };
 
+        // What it is made of changes how it moves as well as how it sounds: a
+        // crate on stone scrubs to a halt, the same crate on glass keeps going,
+        // and a steel plate throws it back. Both numbers are defaults — a
+        // script that says `bounce:` or `drag:` still wins.
+        let material = material_of(extra);
+
         bodies.push(Body {
             p: [t.translation.x, t.translation.y, t.translation.z],
             half: [
@@ -487,12 +505,26 @@ pub fn integrate(
             v: [0.0, 0.0, zvel.as_ref().map(|z| z.0).unwrap_or(0.0)],
             inv_mass,
             gravity: falling.map(|f| f.gravity).unwrap_or(0.0),
+            // A player is not made of anything: it lands, it does not bounce.
             bounce: extra
                 .and_then(|e| e.0.get("bounce").copied())
-                .unwrap_or(0.0) as f32,
+                .map(|b| b as f32)
+                .unwrap_or(if player.is_some() {
+                    0.0
+                } else {
+                    material.restitution()
+                }),
             // A rule writes the player's speed every frame; friction there
-            // would be a losing argument. A crate nobody drives keeps it.
-            drag: if player.is_some() { 0.0 } else { FRICTION },
+            // would be a losing argument. A crate nobody drives keeps it, and
+            // keeps more of it on glass than on stone.
+            drag: if player.is_some() {
+                0.0
+            } else {
+                extra
+                    .and_then(|e| e.0.get("drag").copied())
+                    .map(|d| d as f32)
+                    .unwrap_or(FRICTION * material.friction())
+            },
             angle: yaw_of(t.rotation),
             cos: 1.0,
             sin: 0.0,
@@ -679,6 +711,93 @@ mod tests {
         solve_world(&mut w, 0.5);
         assert!(w[1].p[0] > 40.0, "walking was blocked: {:?}", w[1].p);
         assert!((w[1].p[1] - 24.0).abs() < 0.3, "{:?}", w[1].p);
+    }
+
+    #[test]
+    fn a_crate_on_stone_stops_sooner_than_on_glass() {
+        // The same shove, the same mass, different ground. This is the one
+        // thing the material table has to get right for physics: friction is a
+        // level-design tool, not a texture.
+        let travel = |material: Material| {
+            // A very wide floor, so the crate scrubs to a stop on it rather
+            // than sliding off the end — this test is about friction, not edges.
+            let mut wide = floor();
+            wide.half[0] = 4_000.0;
+            // The box starts resting on it: centre at 24 for a 16 px slab and
+            // an 8 px half-height (y is up in the solver). Gravity off, so only
+            // drag slows it.
+            let mut b = cube_at(0.0, 24.0, 20.0);
+            b.gravity = 0.0;
+            b.drag = FRICTION * material.friction();
+            b.v[0] = 400.0;
+            let mut w = vec![wide, b];
+            for _ in 0..120 {
+                solve_world(&mut w, 1.0 / 60.0);
+            }
+            w[1].p[0]
+        };
+        let stone = travel(Material::Stone);
+        let wood = travel(Material::Wood);
+        let glass = travel(Material::Glass);
+        assert!(stone < wood, "stone {stone} vs wood {wood}");
+        assert!(wood < glass, "wood {wood} vs glass {glass}");
+        // And not by a rounding error: glass lets a crate run most of the level.
+        assert!(glass > wood * 1.5, "glass {glass} vs wood {wood}");
+    }
+
+    #[test]
+    fn a_metal_plate_throws_a_crate_back_higher_than_a_wooden_one() {
+        let drop = |bounce: f32| {
+            let mut b = cube_at(0.0, 200.0, 20.0);
+            b.bounce = bounce;
+            let mut w = vec![floor(), b];
+            // How high it gets *after* the first contact. y is up in the solver,
+            // so the highest point is the largest y.
+            let mut touched = false;
+            let mut peak = f32::MIN;
+            for _ in 0..120 {
+                let thuds = solve_world(&mut w, 1.0 / 60.0);
+                if !thuds.is_empty() {
+                    touched = true;
+                }
+                if touched {
+                    peak = peak.max(w[1].p[1]);
+                }
+            }
+            peak
+        };
+        let wood = drop(Material::Wood.restitution());
+        let metal = drop(Material::Metal.restitution());
+        assert!(metal > wood, "metal bounced {metal}, wood {wood}");
+        // Stone barely moves: it is the ground, not a trampoline.
+        assert!(drop(Material::Stone.restitution()) < wood);
+    }
+
+    #[test]
+    fn a_material_comes_from_the_fields_a_script_wrote() {
+        let extra = |pairs: &[(&str, f64)]| {
+            Some(Extra(
+                pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            ))
+        };
+        assert_eq!(material_of(None), Material::Wood);
+        assert_eq!(
+            material_of(extra(&[("stone", 1.0)]).as_ref()),
+            Material::Stone
+        );
+        assert_eq!(
+            material_of(extra(&[("glass", 1.0)]).as_ref()),
+            Material::Glass
+        );
+        assert_eq!(
+            material_of(extra(&[("metal", 1.0)]).as_ref()),
+            Material::Metal
+        );
+        // `stone: false` is not stone.
+        assert_eq!(
+            material_of(extra(&[("stone", 0.0)]).as_ref()),
+            Material::Wood
+        );
     }
 
     #[test]

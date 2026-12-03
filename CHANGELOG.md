@@ -6,6 +6,28 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A corridor is not a cupboard.** The room used to be one number: how far the
+  nearest wall is. That cannot tell the two apart, because a corridor's wall is
+  as near as a cupboard's — it just has somewhere to run. `room_of` now casts
+  four horizontal rays and looks at both ways down both axes: walled in on every
+  side is a closet, walled in across one axis and open along the other is a
+  corridor (longer tail than a room, because the tail runs away down it), and one
+  long sightline is the open. Four rooms are baked per sound in all four targets
+  — 30 buffers in Godot and LÖVE instead of 24 — and `tools/test-hear.mjs` checks
+  the measurement: 40 px walls either side read as a corridor, close the ends and
+  it is a cupboard again.
+- **Materials move, not just sound.** `stone:`, `glass:` and `metal:` now carry
+  friction and restitution as well as two acoustic numbers, so a crate shoved
+  across stone scrubs to a halt in a third of the distance it needs on glass, and
+  a crate dropped on a steel plate comes back up. `bounce:` and `drag:` still win
+  if a script says them; a player is not made of anything, so it lands rather
+  than bouncing. The table is in `crates/kiwi-core/src/material.rs` and repeated
+  number for number in the browser, Godot and LÖVE solvers.
+- **`Material` moved out of `acoustics`.** It is no longer only a sound concept,
+  so it lives in its own module with four numbers; `acoustics` re-exports it, and
+  `physics` reads it through `material_of(extra)` — a pure function with a test,
+  rather than a closure buried in the query.
+
 - **Every landing is audible, not just yours.** `solve_world` now returns the
   frame's thuds — where something hit and how fast — and the audio system plays
   them; the old path only ever heard the player, because only the player carries

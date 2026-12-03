@@ -214,7 +214,7 @@ pub struct Voice {
     bright: Option<Handle<AudioSource>>,
     dull: Option<Handle<AudioSource>>,
     /// One wet pair per `Room`, indexed by its discriminant.
-    wet: [(Option<Handle<AudioSource>>, Option<Handle<AudioSource>>); 3],
+    wet: [(Option<Handle<AudioSource>>, Option<Handle<AudioSource>>); 4],
 }
 
 impl Voice {
@@ -225,9 +225,9 @@ impl Voice {
                 bytes: bytes.into(),
             }))
         };
-        let mut wet: [(Option<Handle<AudioSource>>, Option<Handle<AudioSource>>); 3] =
+        let mut wet: [(Option<Handle<AudioSource>>, Option<Handle<AudioSource>>); 4] =
             std::array::from_fn(|_| (None, None));
-        for size in [Room::Small, Room::Mid, Room::Large] {
+        for size in Room::ALL {
             let scale = size.scale();
             wet[size as usize] = (add(wav(&room(dry, scale))), add(wav(&room(&dull, scale))));
         }
@@ -468,7 +468,7 @@ pub fn hear_events(
     let audible = acoustics::between(ear.to_array(), at.translation.to_array(), &walls);
     // The room is measured at the ear, because a room is what you are standing
     // in: the same crate landing sounds tight in a closet and open in a field.
-    let room = Room::of(acoustics::enclosure(ear.to_array(), &walls));
+    let room = acoustics::room_of(ear.to_array(), &walls);
     let gain = attenuate(distance) * audible.through;
 
     // Landings come from the solver, not from a player query: every body that

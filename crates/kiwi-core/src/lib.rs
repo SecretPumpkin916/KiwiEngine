@@ -55,6 +55,7 @@ pub mod acoustics;
 pub mod audio;
 pub mod dsl;
 pub mod ir;
+pub mod material;
 pub mod parts;
 pub mod physics;
 pub mod rules;
@@ -65,9 +66,10 @@ pub use rules::*;
 
 /// `use kiwi_core::prelude::*;` is all you need. Nothing else to memorise.
 pub mod prelude {
-    pub use crate::acoustics::{between, Muffled};
+    pub use crate::acoustics::{between, Muffled, Room};
     pub use crate::audio::{attenuate, Sound};
     pub use crate::dsl::*;
+    pub use crate::material::Material;
     pub use crate::parts::*;
     pub use crate::physics::{Aabb, Body, Thud};
     pub use crate::rules::{EatCoins, FallOut, Jump, LeftRight, Rule};

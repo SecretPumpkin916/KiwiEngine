@@ -583,7 +583,9 @@ func _wav(samples: PackedFloat32Array) -> AudioStreamWAV:
 # Three rooms, because a level is not one room: a closet, an ordinary room and
 # the open. Which one a sound is played in is measured at the moment it happens,
 # from how far the nearest wall is (see `_enclosure`).
-const ROOM_SCALES := [0.5, 1.0, 2.0]
+# Closet, corridor, room, open. A corridor's tail runs longer than a room's even
+# though its wall is nearer: it has somewhere to go.
+const ROOM_SCALES := [0.5, 1.6, 1.0, 2.0]
 
 func build_sounds() -> void:
 	for pair in [
@@ -646,7 +648,7 @@ func _hear(e) -> Vector3:
 		e.get("z", 0.0))
 	var air := _acoustics(ear, src)
 	var gain: float = air.x / (1.0 + pow(ear.distance_to(src) / REF_DIST, 2.0))
-	return Vector3(gain, air.y, float(_room_of(_enclosure(ear))))
+	return Vector3(gain, air.y, float(_room_at(ear)))
 "##;
 
 /// Physics, as generated GDScript: the same solver as `kiwi-core`, in sub-steps,
@@ -787,7 +789,7 @@ func _step(dt: float) -> void:
 		else:
 			# A crate that was pushed slides, and stops. Without this it would
 			# either slide forever or stop the instant it was let go.
-			e["vx"] = move_toward(e.get("vx", 0.0), 0.0, SLIDE * dt)
+			e["vx"] = move_toward(e.get("vx", 0.0), 0.0, SLIDE * _material(e)[2] * dt)
 		var g = e.get("fall", 0.0)
 		if g > 0.0:
 			e["vy"] = min(e["vy"] + g * dt, MAX_FALL)
@@ -818,7 +820,12 @@ __Z_REACH__
 				var m_bottom = m["y"] + mh
 				if m["vy"] >= 0.0 and m_bottom <= s["y"] + 0.5 and m_bottom > s["y"] - max(30.0, mh):
 					m["y"] = s["y"] - mh
-					m["vy"] = 0.0
+					# What it landed on decides how much comes back: a steel plate
+					# throws a crate, a stone floor does not. Small impacts never
+					# bounce, or a settled pile would shiver forever.
+					var back: float = max(_restitution(m), _restitution(s))
+					var hit: float = m.get("_impact", 0.0)
+					m["vy"] = -hit * back if hit > 200.0 else 0.0
 					m["on_ground"] = true
 	_hear_landings()
 
@@ -872,14 +879,23 @@ func _flag(e, name: String) -> bool:
 		return v
 	return typeof(v) == TYPE_FLOAT and v > 0.5
 
+# opacity, absorption, friction, restitution — the same four numbers as
+# `kiwi_core::material::Material`, so a wall that sounds like stone also stops a
+# crate like stone.
 func _material(e) -> Array:
 	if _flag(e, "metal"):
-		return [2.2, 1.2]
+		return [2.2, 1.2, 0.6, 0.55]
 	if _flag(e, "stone"):
-		return [1.6, 1.05]
+		return [1.6, 1.05, 1.7, 0.03]
 	if _flag(e, "glass"):
-		return [0.35, 0.3]
-	return [1.0, 1.0]
+		return [0.35, 0.3, 0.3, 0.25]
+	return [1.0, 1.0, 1.0, 0.12]
+
+# A player is not made of anything: it lands, it does not bounce.
+func _restitution(e) -> float:
+	if e.get("part", "") == "Player":
+		return 0.0
+	return _material(e)[3]
 
 # How far the nearest wall is from a point, in px. Measured in x and z only, and
 # only against boxes at that height: the floor is not a wall, or every side-on
@@ -908,8 +924,43 @@ func _enclosure(at: Vector3) -> float:
 		nearest = min(nearest, sqrt(d2))
 	return nearest
 
-func _room_of(distance: float) -> int:
-	return 0 if distance < 120.0 else (1 if distance < 280.0 else 2)
+# How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
+func _free_path(at: Vector3, dir: Vector3) -> float:
+	var far: Vector3 = at + dir * OPEN_ROOM
+	var best := OPEN_ROOM
+	for e in ents:
+		if not e["alive"] or not _solid(e) or not (e.get("w", 0.0) > 0.0):
+			continue
+		var c := Vector3(e["x"] + e.get("w", 0.0) / 2.0, e["y"] + e.get("h", 0.0) / 2.0, e.get("z", 0.0))
+		var h := Vector3(e.get("w", 0.0) / 2.0, e.get("h", 0.0) / 2.0, e.get("d", 0.0) / 2.0)
+		if at.y < c.y - h.y or at.y > c.y + h.y:
+			continue
+		var span := _crossing(at, far, c, h)
+		if span.size() > 0:
+			best = min(best, span[0] * OPEN_ROOM)
+	return best
+
+# Which of the four rooms. One number cannot tell a cupboard from a corridor: a
+# cupboard is walled in every direction, a corridor is walled in across one axis
+# and open along the other. Both ways down both axes, and the pair decides.
+func _room_at(at: Vector3) -> int:
+	var px := _free_path(at, Vector3.RIGHT)
+	var nx := _free_path(at, Vector3.LEFT)
+	var pz := _free_path(at, Vector3.FORWARD)
+	var nz := _free_path(at, Vector3.BACK)
+	var near: float = min(min(px, nx), min(pz, nz))
+	var far: float = max(max(px, nx), max(pz, nz))
+	var x_open: float = min(px, nx)
+	var z_open: float = min(pz, nz)
+	var x_near: float = max(px, nx)
+	var z_near: float = max(pz, nz)
+	if far < 120.0:
+		return 0
+	if (x_open > 300.0 and z_near < 150.0) or (z_open > 300.0 and x_near < 150.0):
+		return 1
+	if near < 280.0:
+		return 2
+	return 3
 
 func _acoustics(from: Vector3, to: Vector3) -> Vector2:
 	var length := from.distance_to(to)

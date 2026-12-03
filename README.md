@@ -30,7 +30,9 @@ with a highlight and distance haze in the browser, cascaded shadows and MSAA
 natively, and three synthesised sounds placed by distance and stereo position,
 muffled by walls and bent round their edges, in a room — with every landing in
 the level audible, not just yours, so a crate falling behind a wall is the sound
-that tells you the wall is there. All with no new keywords and no asset files. The acoustics are one model in one file
+that tells you the wall is there. Walls are made of wood, stone, glass or metal,
+and the material changes both what you hear and how a crate slides on it, because
+a material that only changed the sound would be a texture with opinions. All with no new keywords and no asset files. The acoustics are one model in one file
 (`crates/kiwi-core/src/acoustics.rs`) and the same model in all four runnable
 targets, because a browser build that hears a different room is a different
 game.

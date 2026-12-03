@@ -77,60 +77,7 @@ impl Muffled {
     };
 }
 
-/// What a wall is made of.
-///
-/// A box has no material — it is a box. But a wall and a crate are not the same
-/// obstacle to a sound, and pretending they are is the difference between a
-/// level that reads as a place and a level that reads as geometry. Four is
-/// enough: wood (the default, because a crate is wood), stone, glass, metal.
-///
-/// `opacity` is how much of the path this material blocks, relative to wood:
-/// stone is denser and blocks more, glass is thin and blocks less. `absorption`
-/// is how much of the *top* it takes: glass takes hardly any, which is why you
-/// can hear through a window but not through a door.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Material {
-    #[default]
-    Wood,
-    Stone,
-    Glass,
-    Metal,
-}
-
-impl Material {
-    pub fn opacity(self) -> f32 {
-        match self {
-            Material::Wood => 1.0,
-            Material::Stone => 1.6,
-            Material::Glass => 0.35,
-            Material::Metal => 2.2,
-        }
-    }
-
-    pub fn absorption(self) -> f32 {
-        match self {
-            Material::Wood => 1.0,
-            Material::Stone => 1.05,
-            Material::Glass => 0.3,
-            Material::Metal => 1.2,
-        }
-    }
-
-    /// What a script said, in the order that wins when it says two things.
-    /// `stone: true` and `glass: true` on one box is a mistake, and metal beats
-    /// stone beats glass beats wood is as defensible as any rule for a mistake.
-    pub fn of(stone: bool, glass: bool, metal: bool) -> Material {
-        if metal {
-            Material::Metal
-        } else if stone {
-            Material::Stone
-        } else if glass {
-            Material::Glass
-        } else {
-            Material::Wood
-        }
-    }
-}
+pub use crate::material::Material;
 
 /// A box, and what it is made of. The geometry is an `Aabb` because that is what
 /// the solver uses; the material is here because only sound cares.
@@ -225,40 +172,123 @@ pub fn between(from: [f32; 3], to: [f32; 3], walls: &[Wall]) -> Muffled {
 
 /// Which room a sound happened in.
 ///
-/// Not where it is — *how enclosed* it is. A closet and a hall are not the same
-/// room even when the same three sounds are played in them, and a level that is
-/// one big open field should not sound like a corridor. Three sizes is enough to
-/// hear the difference and few enough that every target can bake all three.
+/// Not where it is — *what shape it is enclosed by*. A closet and a hall differ
+/// in size, but a corridor and a hall of the same width differ in *shape*, and a
+/// room that is 80 px wide and 600 px long does not sound like a cupboard: the
+/// tail has somewhere to go. So there are four, and the fourth is the one that
+/// needs looking in more than one direction to find.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Room {
-    /// Walls within ~120 px: a closet, a corridor, the inside of a crate.
-    Small = 0,
+    /// Walls under ~120 px away on every side: a closet, the inside of a crate.
+    Closet = 0,
+    /// One long sightline and walls near on the others: a corridor, a trench.
+    Corridor = 1,
     /// The usual case: a room about a screen across.
-    Mid = 1,
-    /// No wall nearer than ~280 px: a field, a hall, the middle of nothing.
-    Large = 2,
+    Room = 2,
+    /// Nothing within ~280 px in any direction: a field, the middle of nothing.
+    Open = 3,
 }
 
 impl Room {
-    /// The room a sound is in, from how far the nearest solid surface is.
-    pub fn of(enclosure: f32) -> Room {
-        if enclosure < 120.0 {
-            Room::Small
-        } else if enclosure < 280.0 {
-            Room::Mid
-        } else {
-            Room::Large
-        }
-    }
+    pub const ALL: [Room; 4] = [Room::Closet, Room::Corridor, Room::Room, Room::Open];
 
     /// The multiplier the reverb's delays and tail are baked at.
     pub fn scale(self) -> f32 {
         match self {
-            Room::Small => 0.5,
-            Room::Mid => 1.0,
-            Room::Large => 2.0,
+            Room::Closet => 0.5,
+            // A corridor is *longer* than a room but narrower: the tail runs
+            // away down it, so the delays stretch even though the near wall is
+            // close. That is the difference this variant exists to make.
+            Room::Corridor => 1.6,
+            Room::Room => 1.0,
+            Room::Open => 2.0,
         }
     }
+}
+
+/// How far the sound can get in four horizontal directions: `(nearest, farthest)`.
+///
+/// One number cannot tell a cupboard from a corridor. A cupboard has a near wall
+/// in *every* direction; a corridor has a near wall to the sides and a long way
+/// to go along its length. So the room is measured by looking both ways down
+/// each axis, and the pair of numbers is what decides the shape.
+pub fn aperture(ear: [f32; 3], walls: &[Wall]) -> (f32, f32) {
+    let mut near = OPEN;
+    let mut far = 0.0f32;
+    for dir in [
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+    ] {
+        let reach = free_path(ear, dir, walls);
+        near = near.min(reach);
+        far = far.max(reach);
+    }
+    (near, far)
+}
+
+/// How far a ray from `ear` in `dir` travels before it meets a wall, capped at
+/// `OPEN`. A wall with no depth in that direction is not in the way, which is
+/// why the segment test is used rather than a plane intersect: this is the same
+/// geometry the solver and the occlusion code use.
+pub fn free_path(ear: [f32; 3], dir: [f32; 3], walls: &[Wall]) -> f32 {
+    let far = [
+        ear[0] + dir[0] * OPEN,
+        ear[1] + dir[1] * OPEN,
+        ear[2] + dir[2] * OPEN,
+    ];
+    let mut best = OPEN;
+    for wall in walls {
+        // Only walls at ear height: the floor runs the length of the level and
+        // would otherwise turn every ray into a 20 px dead end.
+        let (floor, ceiling) = (wall.at.c[1] - wall.at.h[1], wall.at.c[1] + wall.at.h[1]);
+        if ear[1] < floor || ear[1] > ceiling {
+            continue;
+        }
+        if let Some((t0, _)) = wall.at.crossing(ear, far) {
+            best = best.min((t0.clamp(0.0, 1.0) * OPEN).min(OPEN));
+        }
+    }
+    best
+}
+
+/// The room shape from the two distances.
+///
+/// Corridor is tested first, and has to be: a corridor's *nearest* wall is very
+/// near, and testing that first would call every hallway a cupboard. The ratio
+/// is what matters — a long sightline at least three times the shortest one, and
+/// long enough to be worth hearing.
+pub fn room_of(ear: [f32; 3], walls: &[Wall]) -> Room {
+    let (near, far) = aperture(ear, walls);
+    // Both ways down each axis: how far it is *along* the axis, and how near the
+    // nearest wall is *across* it. A corridor is the case where one of those is
+    // open and the other is walled in on both sides — which a single number, or
+    // a single wall, cannot express.
+    let (x_open, x_near) = along(ear, 0, walls);
+    let (z_open, z_near) = along(ear, 2, walls);
+    let walled = |open: f32, near: f32| open > 300.0 && near < 150.0;
+
+    if far < 120.0 {
+        // Walled in on every side: a cupboard, the inside of a crate.
+        Room::Closet
+    } else if walled(x_open, z_near) || walled(z_open, x_near) {
+        Room::Corridor
+    } else if near < 280.0 {
+        Room::Room
+    } else {
+        Room::Open
+    }
+}
+
+/// `(how far you can go along the axis, how near the nearest wall across it)`.
+fn along(ear: [f32; 3], axis: usize, walls: &[Wall]) -> (f32, f32) {
+    let mut dir = [0.0f32; 3];
+    dir[axis] = 1.0;
+    let forward = free_path(ear, dir, walls);
+    dir[axis] = -1.0;
+    let back = free_path(ear, dir, walls);
+    (forward.min(back), forward.max(back))
 }
 
 /// How far the nearest wall is from the ear, in px.
@@ -273,29 +303,7 @@ impl Room {
 ///   room. An empty level is `OPEN`, which is a field and not a mathematical
 ///   accident.
 pub fn enclosure(ear: [f32; 3], walls: &[Wall]) -> f32 {
-    let mut nearest = OPEN;
-    for wall in walls {
-        let wall = &wall.at;
-        let (floor, ceiling) = (wall.c[1] - wall.h[1], wall.c[1] + wall.h[1]);
-        if ear[1] < floor || ear[1] > ceiling {
-            continue;
-        }
-        let mut d2 = 0.0f32;
-        for axis in [0, 2] {
-            let lo = wall.c[axis] - wall.h[axis];
-            let hi = wall.c[axis] + wall.h[axis];
-            let over = if ear[axis] < lo {
-                lo - ear[axis]
-            } else if ear[axis] > hi {
-                ear[axis] - hi
-            } else {
-                0.0
-            };
-            d2 += over * over;
-        }
-        nearest = nearest.min(d2.sqrt());
-    }
-    nearest
+    aperture(ear, walls).0
 }
 
 /// The distance at which a level counts as open. Beyond this, one more wall
@@ -473,36 +481,27 @@ mod tests {
     }
 
     #[test]
-    fn a_material_is_chosen_by_what_the_script_said() {
-        assert_eq!(Material::of(false, false, false), Material::Wood);
-        assert_eq!(Material::of(true, false, false), Material::Stone);
-        assert_eq!(Material::of(false, true, false), Material::Glass);
-        assert_eq!(Material::of(false, false, true), Material::Metal);
-        // Two claims on one box is a mistake; metal wins, then stone, then glass.
-        assert_eq!(Material::of(true, true, true), Material::Metal);
-        assert_eq!(Material::of(true, true, false), Material::Stone);
-    }
-
-    #[test]
     fn a_wall_beside_you_is_a_smaller_room_than_an_empty_field() {
         let ear = [0.0, 0.0, 0.0];
         // Nothing anywhere: open.
         assert_eq!(enclosure(ear, &[]), OPEN);
-        assert_eq!(Room::of(enclosure(ear, &[])), Room::Large);
+        assert_eq!(room_of(ear, &[]), Room::Open);
 
-        // A wall 60 px away: a closet, and the distance is to the *surface*.
+        // A lone wall 60 px away: the distance is to the *surface*, and it is
+        // not a closet — three of the four directions still go to the horizon,
+        // so the tail is a room's, measured to that wall.
         let close = wall((0.0, 0.0, 80.0), (100.0, 200.0, 20.0));
         assert!((enclosure(ear, &[close]) - 60.0).abs() < 1e-4);
-        assert_eq!(Room::of(enclosure(ear, &[close])), Room::Small);
+        assert_eq!(room_of(ear, &[close]), Room::Room);
 
-        // The same wall pushed out to 200 px: an ordinary room.
+        // The same wall pushed out to 220 px: an ordinary room.
         let mid = wall((0.0, 0.0, 220.0), (100.0, 200.0, 20.0));
-        assert_eq!(Room::of(enclosure(ear, &[mid])), Room::Mid);
+        assert_eq!(room_of(ear, &[mid]), Room::Room);
 
         // Inside a box, the distance is zero, not negative.
         let inside = wall((0.0, 0.0, 0.0), (50.0, 50.0, 50.0));
         assert_eq!(enclosure(ear, &[inside]), 0.0);
-        assert_eq!(Room::of(0.0), Room::Small);
+        assert_eq!(room_of(ear, &[inside]), Room::Closet);
 
         // And the nearest surface is what counts, not the last one examined.
         let far = wall((0.0, 0.0, 900.0), (100.0, 200.0, 20.0));
@@ -517,11 +516,39 @@ mod tests {
     }
 
     #[test]
-    fn the_three_rooms_are_actually_different_sizes() {
-        assert!(Room::Small.scale() < Room::Mid.scale());
-        assert!(Room::Mid.scale() < Room::Large.scale());
-        // The mid room is the reference, the one the tail length was tuned for.
-        assert_eq!(Room::Mid.scale(), 1.0);
+    fn a_corridor_is_not_a_cupboard() {
+        let ear = [0.0, 0.0, 0.0];
+        // Two long walls either side, 80 px apart, running off both ways: the
+        // near wall is 40 px away, but the sound can travel 600 px along it.
+        let left = wall((0.0, 0.0, -60.0), (1200.0, 200.0, 20.0));
+        let right = wall((0.0, 0.0, 60.0), (1200.0, 200.0, 20.0));
+        let (near, far) = aperture(ear, &[left, right]);
+        assert!((near - 40.0).abs() < 1.0, "near = {near}");
+        assert!((far - OPEN).abs() < 1.0, "far = {far}");
+        // The cupboard rule would call this a closet; the shape says corridor.
+        assert_eq!(room_of(ear, &[left, right]), Room::Corridor);
+
+        // The same near wall with a wall across the end: a cupboard, 80 px wide.
+        let end = wall((0.0, 0.0, -200.0), (20.0, 200.0, 400.0));
+        assert_eq!(room_of(ear, &[left, right, end]), Room::Closet);
+
+        // A square room about 480 px across: ordinary, not a corridor, because
+        // nothing is walled in across one axis while open along the other.
+        let a = wall((0.0, 0.0, -250.0), (480.0, 200.0, 20.0));
+        let b = wall((0.0, 0.0, 250.0), (480.0, 200.0, 20.0));
+        assert_eq!(room_of(ear, &[a, b]), Room::Room);
+    }
+
+    #[test]
+    fn the_four_rooms_are_actually_different_sizes() {
+        // Closet < Room < Corridor < Open: a corridor's tail is longer than a
+        // room's because it has somewhere to run, even though its wall is close.
+        assert!(Room::Closet.scale() < Room::Room.scale());
+        assert!(Room::Room.scale() < Room::Corridor.scale());
+        assert!(Room::Corridor.scale() < Room::Open.scale());
+        // The ordinary room is the reference, the one the tail was tuned for.
+        assert_eq!(Room::Room.scale(), 1.0);
+        assert_eq!(Room::ALL.len(), 4);
     }
 
     #[test]

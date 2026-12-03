@@ -531,8 +531,12 @@ const RUNTIME: &str = r##"
         v: [e.speed || 0, e.vy || 0, e.zspeed || 0],
         inv: inv,
         g: e.fall || 0,
-        bounce: e.fields.bounce || 0,
-        drag: e.player ? 0 : 6,
+        // What it is made of changes how it moves as well as how it sounds. A
+        // script that says `bounce:` still wins.
+        // A player is not made of anything: it lands, it does not bounce.
+        bounce: e.fields.bounce !== undefined ? e.fields.bounce
+          : (e.player ? 0 : materialOf(e).restitution),
+        drag: e.player ? 0 : 6 * materialOf(e).friction,
         a: e.angle || 0,
         c: Math.cos(e.angle || 0),
         s: Math.sin(e.angle || 0),
@@ -665,7 +669,9 @@ const RUNTIME: &str = r##"
   // the open. The right one is chosen per sound from how far the nearest wall is
   // (see `enclosure`), so the same crate landing sounds tight up close to a wall
   // and open in the middle of a field.
-  var ROOM_SCALES = [0.5, 1.0, 2.0];
+  // Closet, corridor, room, open. A corridor's tail is longer than a room's
+  // even though its wall is nearer: it has somewhere to run.
+  var ROOM_SCALES = [0.5, 1.6, 1.0, 2.0];
 
   function audioBus(a) {
     if (bus) return bus;
@@ -714,11 +720,14 @@ const RUNTIME: &str = r##"
   // much of the top it takes, and it is a *different* number: glass blocks some
   // sound and almost none of the treble, which is why you can hear through a
   // window and not through a door.
+  // The same four materials the native build has, with the same four numbers:
+  // how much sound they block, how much treble they take, how quickly something
+  // sliding on them stops, and how much of an impact comes back.
   var MATERIALS = {
-    wood:  { opacity: 1.0,  absorption: 1.0 },
-    stone: { opacity: 1.6,  absorption: 1.05 },
-    glass: { opacity: 0.35, absorption: 0.3 },
-    metal: { opacity: 2.2,  absorption: 1.2 }
+    wood:  { opacity: 1.0,  absorption: 1.0,  friction: 1.0,  restitution: 0.12 },
+    stone: { opacity: 1.6,  absorption: 1.05, friction: 1.7,  restitution: 0.03 },
+    glass: { opacity: 0.35, absorption: 0.3,  friction: 0.3,  restitution: 0.25 },
+    metal: { opacity: 2.2,  absorption: 1.2,  friction: 0.6,  restitution: 0.55 }
   };
 
   function materialOf(e) {
@@ -783,8 +792,39 @@ const RUNTIME: &str = r##"
     return nearest;
   }
 
-  function roomOf(d) {
-    return d < 120 ? 0 : (d < 280 ? 1 : 2);
+  // How far a horizontal ray gets before it meets a wall, capped at OPEN_ROOM.
+  // The same segment test the solver uses, against walls at the ear's height.
+  function freePath(from, dx, dz) {
+    var far = [from[0] + dx * OPEN_ROOM, from[1], from[2] + dz * OPEN_ROOM];
+    var best = OPEN_ROOM;
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i];
+      if (!e.alive || !e.still || !(e.w > 0)) continue;
+      var c = [e.x + e.w / 2, e.y + e.h / 2, e.z || 0];
+      var h = [e.w / 2, e.h / 2, (e.d || 0) / 2];
+      if (from[1] < c[1] - h[1] || from[1] > c[1] + h[1]) continue;
+      var span = crossing(from, far, c, h);
+      if (span) best = Math.min(best, span[0] * OPEN_ROOM);
+    }
+    return best;
+  }
+
+  // Which of the four rooms this is. One number cannot tell a cupboard from a
+  // corridor: a cupboard is walled in every direction, a corridor is walled in
+  // across one axis and open along the other. So it looks both ways down both
+  // axes, and the pair of numbers decides.
+  function roomAt(x, y, z) {
+    var ear = [x, y, z];
+    var px = freePath(ear, 1, 0), nx = freePath(ear, -1, 0);
+    var pz = freePath(ear, 0, 1), nz = freePath(ear, 0, -1);
+    var near = Math.min(px, nx, pz, nz);
+    var far = Math.max(px, nx, pz, nz);
+    var xOpen = Math.min(px, nx), zOpen = Math.min(pz, nz);
+    var xNear = Math.max(px, nx), zNear = Math.max(pz, nz);
+    if (far < 120) return 0;                       // walled in: a cupboard
+    if ((xOpen > 300 && zNear < 150) || (zOpen > 300 && xNear < 150)) return 1;
+    if (near < 280) return 2;                      // an ordinary room
+    return 3;                                      // a field
   }
 
   // What the level does to a sound on its way from (x, y, z) to the ear.
@@ -865,7 +905,7 @@ const RUNTIME: &str = r##"
     var t = a.currentTime;
     var out = audioBus(a);
     var p = pitch || 1;
-    var room = roomOf(enclosure(x, y, z));
+    var room = roomAt(W / 2, H / 2, camZ);
 
     function voice(f0, f1, ms, type, level, delay) {
       var o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
@@ -1103,6 +1143,7 @@ const RUNTIME: &str = r##"
     units: function () { return { w: W, h: H, is3d: !!G.is3d }; },
     acoustics: function (x, y, z) { return acoustics(x, y, z); },
     enclosure: function (x, y, z) { return enclosure(x, y, z); },
+    room: function (x, y, z) { return roomAt(x, y, z); },
     hear: function (kind, x, y, z, force, pitch) { hear(kind, x, y, z, force, pitch); }
   };
 

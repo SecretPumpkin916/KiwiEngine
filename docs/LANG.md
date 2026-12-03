@@ -409,18 +409,21 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 - The whole model lives in one place — `crates/kiwi-core/src/acoustics.rs` — and
   is reimplemented term for term in the other three targets, because a browser
   build that hears a different room is a different game.
-- **Reverb, in three rooms.** A room is baked into the buffer rather than added
+- **Reverb, in four rooms.** A room is baked into the buffer rather than added
   by the mixer, because `rodio` has no effect chain and the other targets have no
   mixer at all. All four runnable targets apply a Schroeder network — four comb
   filters and two all-passes, Freeverb's delays, scaled to the target's sample
-  rate — at three sizes, and the browser convolves with decaying noise at the
-  same three lengths.
-  Which one plays is decided when the sound happens: `enclosure` measures how far
-  the *nearest wall* is from the ear — in the plane you stand in, and only
-  counting boxes at your height, because a floor twenty pixels under your feet is
-  not a wall and would make every side-on level a closet. Under 120 px is a
-  closet, over 280 px is the open, and the room you are in is the room you hear.
-  Without any of this every sound happens inside your ear.
+  rate — at four sizes, and the browser convolves with decaying noise at the same
+  four lengths.
+  Which one plays is decided when the sound happens, from **shape** and not only
+  from distance: `room_of` casts four horizontal rays from the ear (in the plane
+  you stand in, against boxes at your height, because a floor twenty pixels under
+  your feet is not a wall) and looks at both ways down both axes. Walled in on
+  every side is a closet; walled in across one axis and open along the other is a
+  corridor, with a longer tail than a room even though its wall is nearer, because
+  it has somewhere to run; one long sightline and no enclosure is the open. A
+  single nearest-wall number cannot tell a cupboard from a corridor, which is why
+  it took four rays to get this right.
 - **Panning** puts a sound to the left in the left ear: Bevy's `SpatialListener`
   follows the player each frame (it used to sit at the world origin, which is
   only right for a level that fits one screen), the browser's `StereoPannerNode`
@@ -446,11 +449,11 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   ~89 000 px/s at this scale, where a 900 px/s fall shifts the pitch by one
   percent — inaudible. The engine uses 2 400, and says so.
 
-Still absent, and not claimed: material properties — wood, stone and glass all
-attenuate the same, because a thing is a box and a box has no material — and a
-room *shaped* rather than *sized*: three sizes measured from the nearest wall
-means a corridor and a hall of the same width sound the same, and nothing
-reflects off a specific surface. Diffraction is approximated by the corner
+Still absent, and not claimed: a room whose *geometry* shapes the tail — four
+rays can tell a corridor from a cupboard, but not where the reflections come
+from, so nothing bounces off a specific surface — and materials that behave
+differently beyond friction, restitution and two acoustic numbers: no
+deformation, no breaking, no material-specific impact sample. Diffraction is approximated by the corner
 detour, which is the right *shape* and not the right physics.
 
 #### Materials
@@ -476,18 +479,27 @@ spawn Wall at (520.0, 400.0) {
 };
 ```
 
-| field | what it is | blocks | takes the top |
-|---|---|---|---|
-| *(none)* | wood — the default, because a crate is wood | 1.0× | 1.0× |
-| `stone: true` | stone | 1.6× | 1.05× |
-| `glass: true` | glass | 0.35× | 0.3× |
-| `metal: true` | metal | 2.2× | 1.2× |
+| field | what it is | blocks | takes the top | friction | bounce |
+|---|---|---|---|---|---|
+| *(none)* | wood — the default, because a crate is wood | 1.0× | 1.0× | 1.0× | 0.12 |
+| `stone: true` | stone | 1.6× | 1.05× | 1.7× | 0.03 |
+| `glass: true` | glass | 0.35× | 0.3× | 0.3× | 0.25 |
+| `metal: true` | metal | 2.2× | 1.2× | 0.6× | 0.55 |
 
-The two columns are not the same number, and that is the point: glass blocks some
-sound and almost none of the treble, which is the difference between hearing
-something through a window and not hearing it through a door. Metal beats stone
-beats glass beats wood if a box claims two, because a box claiming two materials
-is a mistake and something has to win.
+The first two columns are not the same number, and that is the point: glass
+blocks some sound and almost none of the treble, which is the difference between
+hearing something through a window and not hearing it through a door. Metal beats
+stone beats glass beats wood if a box claims two, because a box claiming two
+materials is a mistake and something has to win.
+
+The last two columns are the same idea applied to the solver, because a material
+that only changed how a wall *sounds* would be a texture with opinions. A crate
+shoved across stone scrubs to a halt in about a third of the distance it needs on
+glass, and a crate dropped on a steel plate comes back up while the same crate on
+stone does not come back at all. Both are defaults: `bounce:` and `drag:` on the
+thing still win, and a player is not made of anything, so it lands instead of
+bouncing. The four numbers live in `crates/kiwi-core/src/material.rs` and are
+repeated, number for number, in all four runnable targets.
 
 **Where the five targets stand:**
 

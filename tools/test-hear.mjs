@@ -297,9 +297,30 @@ const openRoom = kiwi.enclosure(W / 2, H / 2, 0);
 if (!(openRoom >= 500)) {
   fails.push(`an empty level was not open: enclosure = ${openRoom}`);
 }
-if (rooms < 3) {
-  fails.push(`the page baked ${rooms} room(s): a closet, a room and the open were asked for`);
+if (rooms < 4) {
+  fails.push(`the page baked ${rooms} room(s): a closet, a corridor, a room and the open`);
 }
+
+// 8. And a corridor is not a cupboard, even though its near wall is 40 px away:
+//    walled in across z, open along x.
+for (const e of ents) e.alive = false;
+// Two side walls 60 px either side in depth, running the width of the level at
+// the player's height: a corridor, open along x.
+const sideA = box(W / 2 - 400, H / 2 - 150, -60, 1100, 300, 20);
+const sideB = box(W / 2 - 400, H / 2 - 150, 60, 1100, 300, 20);
+if (kiwi.room(W / 2, H / 2, 0) !== 1) {
+  fails.push(`a corridor was read as room ${kiwi.room(W / 2, H / 2, 0)}`);
+}
+// Close the ends and it is a cupboard again.
+const endA = box(W / 2 - 110, H / 2 - 150, -200, 20, 300, 400);
+const endB = box(W / 2 + 110, H / 2 - 150, -200, 20, 300, 400);
+if (kiwi.room(W / 2, H / 2, 0) !== 0) {
+  fails.push(`a cupboard was read as room ${kiwi.room(W / 2, H / 2, 0)}`);
+}
+sideA.alive = false;
+sideB.alive = false;
+endA.alive = false;
+endB.alive = false;
 
 if (fails.length) {
   console.error(`x ${fails.join("\n  ")}`);
