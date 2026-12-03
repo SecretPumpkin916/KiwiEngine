@@ -902,6 +902,59 @@ const RUNTIME: &str = r##"
     };
   }
 
+  // The first reflection off a wall: image-source at first order. Mirror the
+  // sound across a wall's near face; the straight line from the ear to the
+  // mirror is the path the bounce took. The earliest surviving reflection wins,
+  // because that is the one you hear as a separate event.
+  var ECHO_SPEED = 2400;
+
+  function firstEcho(x, y, z) {
+    var ear = [W / 2, H / 2, camZ];
+    var src = [x, y, z || 0];
+    var direct = dist3(ear, src);
+    if (direct < 1) return null;
+    var best = null;
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i];
+      if (!e.alive || !e.still || !(e.w > 0)) continue;
+      var c = [e.x + e.w / 2, e.y + e.h / 2, e.z || 0];
+      var h = [e.w / 2, e.h / 2, (e.d || 0) / 2];
+      var mat = materialOf(e);
+      // Not the box the sound came from: the source is inside it, and a thing
+      // does not reflect off itself.
+      if (Math.abs(src[0] - c[0]) <= h[0] + 1 &&
+          Math.abs(src[1] - c[1]) <= h[1] + 1 &&
+          Math.abs(src[2] - c[2]) <= h[2] + 1) continue;
+      for (var k = 0; k < 3; k += 2) {
+        for (var side = -1; side <= 1; side += 2) {
+          var face = c[k] + side * h[k];
+          var mirror = [src[0], src[1], src[2]];
+          mirror[k] = 2 * face - src[k];
+          var span = crossing(ear, mirror, c, h);
+          if (!span) continue;
+          var path = dist3(ear, mirror);
+          if (path <= direct + 1) continue;
+          var delay = (path - direct) / ECHO_SPEED;
+          if (delay < 0.004 || delay > 0.28) continue;
+          var absorb = 0.18 * mat.absorption;
+          var loud = 0.5 * (direct / path) * Math.max(0, 1 - absorb);
+          if (loud < 0.02) continue;
+          if (best && best.gain >= loud) continue;
+          var t0 = span[0];
+          best = {
+            at: [ear[0] + (mirror[0] - ear[0]) * t0,
+                 ear[1] + (mirror[1] - ear[1]) * t0,
+                 ear[2] + (mirror[2] - ear[2]) * t0],
+            delay: delay,
+            gain: loud,
+            dull: Math.min(0.6, absorb * 2)
+          };
+        }
+      }
+    }
+    return best;
+  }
+
   function hear(kind, x, y, z, force, pitch, material) {
     var a = ac();
     if (!a) return;
@@ -933,7 +986,7 @@ const RUNTIME: &str = r##"
     var p = pitch || 1;
     var room = roomAt(W / 2, H / 2, camZ);
 
-    function voice(f0, f1, ms, type, level, delay) {
+    function voice(f0, f1, ms, type, level, delay, panAt, cutoffAt) {
       var o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
       o.type = type;
       o.frequency.setValueAtTime(f0 * p, t + delay);
@@ -943,7 +996,7 @@ const RUNTIME: &str = r##"
       g.gain.exponentialRampToValueAtTime(level, t + delay + 0.008);
       g.gain.exponentialRampToValueAtTime(0.0001, t + delay + ms / 1000);
       f.type = 'lowpass';
-      f.frequency.value = cutoff;
+      f.frequency.value = cutoffAt === undefined ? cutoff : cutoffAt;
       o.connect(g); g.connect(f);
 
       var tail = f;
@@ -952,7 +1005,7 @@ const RUNTIME: &str = r##"
         // inside this function — every frequency would be NaN and the sound
         // would silently keep the oscillator's default.
         var panNode = a.createStereoPanner();
-        panNode.pan.value = pan;
+        panNode.pan.value = panAt === undefined ? pan : panAt;
         f.connect(panNode);
         tail = panNode;
       }
@@ -970,6 +1023,25 @@ const RUNTIME: &str = r##"
     } else {
       voice(880, 880, 60, 'square', gain * 0.09, 0);
       voice(1320, 1320, 90, 'square', gain * 0.09, 0.06);
+    }
+
+    // And the wall answers. A separate voice at the bounce point, panned from
+    // where it bounced, through the same room — because a reflection you hear
+    // in the middle of your head is a delay effect, not a room.
+    var echo = firstEcho(x, y, z);
+    if (echo) {
+      var ex = echo.at[0] - W / 2;
+      var epan = Math.max(-1, Math.min(1, ex / 400));
+      var ecut = cutoff * 0.7;
+      var egain = gain * echo.gain;
+      if (kind === 'land') {
+        var em = IMPACTS[material] || IMPACTS.wood;
+        voice(em.from, em.to, em.ms, em.type, egain * em.level, echo.delay, epan, ecut);
+      } else if (kind === 'jump') {
+        voice(420, 660, 130, 'sine', egain * 0.22, echo.delay, epan, ecut);
+      } else {
+        voice(880, 880, 60, 'square', egain * 0.09, echo.delay, epan, ecut);
+      }
     }
   }
 
@@ -1174,6 +1246,7 @@ const RUNTIME: &str = r##"
     acoustics: function (x, y, z) { return acoustics(x, y, z); },
     enclosure: function (x, y, z) { return enclosure(x, y, z); },
     room: function (x, y, z) { return roomAt(x, y, z); },
+    echo: function (x, y, z) { return firstEcho(x, y, z); },
     hear: function (kind, x, y, z, force, pitch, material) {
       hear(kind, x, y, z, force, pitch, material);
     }

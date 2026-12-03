@@ -6,6 +6,21 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A wall answers.** Sound now has one early reflection, computed by the
+  image-source method: mirror the source across the nearest wall's face, and the
+  line from the ear to the mirror is the path the bounce took. The bounce point
+  is played as a separate, later voice in all four targets — panned from where it
+  bounced, so a wall on the left answers on the left, which a delay effect can
+  never do. Delay is `(path − direct) / 2400` px/s, the same game-speed-of-sound
+  the Doppler uses; a physical 20 ms echo would be heard as a filter, not a wall.
+  Glass reflects less and dulls less than stone. A box never reflects off itself,
+  which is the bug that made every landing echo off the crate that made it.
+- **Godot and LÖVE schedule echoes** through a small queue in the frame loop
+  (`_play_due_echoes` / the `echoes` table), so `_play` stays a single function.
+  Both are checked: the Godot probe counts reflections played (2 off the test
+  wall), the LÖVE probe asks the engine for the reflection and checks it landed
+  on the wall at x = 520 rather than 40 px short of it.
+
 - **A landing is made by what it lands on.** `Thud` now carries the surface's
   material, and each material gets its own synthesised impact — stone knocks low
   and dead, metal rings for 300 ms, glass ticks at 1.4 kHz — instead of the same

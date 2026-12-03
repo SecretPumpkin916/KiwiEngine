@@ -406,6 +406,17 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   bakes each sound twice — bright, and through a 12 dB/oct low-pass at 700 Hz —
   and crossfades. The browser sets a `BiquadFilter` cutoff from 20 kHz down to
   500 Hz; Godot and LÖVE do the same two-buffer crossfade as the native build.
+- **One reflection, with a direction.** The reverb tail is diffuse; the *first*
+  echo is not, and it is most of what tells you a room is a room. It is computed
+  by the image-source method at first order: mirror the source across a wall's
+  near face, and the line from the ear to the mirror is the path the sound took.
+  The bounce point is where that line crosses the wall, and the delay is
+  `(path − direct) / 2400` — 2400 px/s, not the real speed of sound, because at
+  this scale a physical echo arrives 20 ms late and is heard as a filter rather
+  than as a wall. Each target plays it as a *separate later voice at the bounce
+  point*, panned from there, so a wall on the left answers on the left. A box
+  never reflects off itself, and glass reflects less than stone and takes less of
+  the top, because those are the material's numbers.
 - The whole model lives in one place — `crates/kiwi-core/src/acoustics.rs` — and
   is reimplemented term for term in the other three targets, because a browser
   build that hears a different room is a different game.
@@ -457,10 +468,10 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   ~89 000 px/s at this scale, where a 900 px/s fall shifts the pitch by one
   percent — inaudible. The engine uses 2 400, and says so.
 
-Still absent, and not claimed: a room whose *geometry* shapes the tail — four
-rays can tell a corridor from a cupboard, but not where the reflections come
-from, so nothing bounces off a specific surface — and materials that behave
-differently beyond friction, restitution and two acoustic numbers: no
+Still absent, and not claimed: more than **one** bounce — a corner that answers
+twice, a corridor that flaps, needs a ray tracer and a budget for it; the tail
+itself is still one room rather than a sum of surfaces. Materials behave
+differently in friction, restitution and two acoustic numbers, but there is no
 deformation and no breaking: a wall can be heard and felt, but not destroyed.
 Diffraction is approximated by the corner
 detour, which is the right *shape* and not the right physics.

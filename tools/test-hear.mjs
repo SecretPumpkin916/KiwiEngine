@@ -41,7 +41,15 @@ class FakeAudio {
   }
   resume() {}
   createOscillator() {
-    const o = { type: "", frequency: param(), connect() {}, start() {}, stop() {} };
+    const o = {
+      type: "",
+      frequency: param(),
+      connect() {},
+      start(at) {
+        this.startAt = at;
+      },
+      stop() {},
+    };
     this.pending = o;
     return o;
   }
@@ -324,6 +332,30 @@ if (!(fStone < fWood && fWood < fMetal && fMetal < fGlass)) {
   );
 }
 
+// 7c. A wall answers: the page places a second, later voice at the bounce point.
+for (const e of ents) e.alive = false;
+const reflect = box(W / 2 - 20, H / 2 - 150, 120, 40, 300, 20);
+const echo = kiwi.echo(W / 2 + 20, H / 2 - 20, 0);
+if (!echo) {
+  fails.push("a wall 130 px away produced no reflection");
+} else {
+  if (!(echo.delay > 0.004 && echo.delay < 0.28)) fails.push(`echo delay ${echo.delay}`);
+  if (!(echo.gain > 0.02 && echo.gain < 0.6)) fails.push(`echo gain ${echo.gain}`);
+  if (Math.abs(echo.at[2] - 110) > 2) fails.push(`echo bounced at z ${echo.at[2]}, not the near face`);
+}
+
+voices.length = 0;
+kiwi.hear("land", W / 2 + 20, H / 2 - 20, 0, 1, 1, "wood");
+if (voices.length < 2) {
+  fails.push(`a landing in front of a wall built ${voices.length} voice(s), expected direct + echo`);
+} else {
+  const starts = voices.map((v) => (v.osc && v.osc.startAt) || 0).sort((a, b) => a - b);
+  if (!(starts[1] > starts[0])) {
+    fails.push(`the reflection was not delayed: starts ${starts.join(", ")}`);
+  }
+}
+for (const e of ents) e.alive = false;
+
 // 8. And a corridor is not a cupboard, even though its near wall is 40 px away:
 //    walled in across z, open along x.
 for (const e of ents) e.alive = false;
@@ -362,5 +394,6 @@ console.log(
     `  same wall: wood ${wood.through.toFixed(2)}, stone ${stone.through.toFixed(2)}, ` +
     `glass ${glass.through.toFixed(2)} (dull ${glass.dull.toFixed(2)})\n` +
     `  landings: wood ${fWood.toFixed(0)} Hz, stone ${fStone.toFixed(0)}, ` +
-    `metal ${fMetal.toFixed(0)}, glass ${fGlass.toFixed(0)}`,
+    `metal ${fMetal.toFixed(0)}, glass ${fGlass.toFixed(0)}\n` +
+    `  reflection: ${echo ? `${(echo.delay * 1000).toFixed(0)} ms late, gain ${echo.gain.toFixed(2)}` : "none"}`,
 );

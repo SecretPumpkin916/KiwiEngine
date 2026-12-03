@@ -126,6 +126,23 @@ if played <= landed then
 end
 -- The stereo image: sounds are placed relative to the listener, and at least
 -- one of them (the crate, which is pushed to the right half) lands to the right.
+-- A wall answers: the engine finds a reflection off the wall to the right of
+-- where the crate came to rest.
+local reflect = kiwi.echo(
+  { hero.x + (hero.w or 0) / 2, hero.y + (hero.h or 0) / 2, 0 },
+  { crate.x + (crate.w or 0) / 2, crate.y + (crate.h or 0) / 2, 0 })
+if not reflect then
+  fails[#fails + 1] = "the LÖVE build found no reflection off a wall 40 px away"
+else
+  if not (reflect.delay > 0.004 and reflect.delay < 0.28) then
+    fails[#fails + 1] = string.format("echo delay %.4f is not audible", reflect.delay)
+  end
+  if reflect.at[1] < wall.x - 10 then
+    fails[#fails + 1] = string.format(
+      "the echo bounced at x %.1f, not on the wall at %.1f", reflect.at[1], wall.x)
+  end
+end
+
 if #panned.positions == 0 then
   fails[#fails + 1] = "the LÖVE build never placed a sound in space"
 else
@@ -160,5 +177,6 @@ if #fails > 0 then
 end
 
 print(string.format(
-  "+ love %s\n  crate %.0f -> %.0f px, resting at y %.0f\n  wall unmoved at %.0f, %d voices played, %d buffers baked, %d placed in space",
+  "+ love %s\n  crate %.0f -> %.0f px, resting at y %.0f\n  wall unmoved at %.0f, %d voices played, %d buffers baked, %d placed in space" ..
+  (reflect and string.format(", echo %.0f ms off the wall", reflect.delay * 1000) or ", no echo"),
   path, start_x, crate.x, crate.y, wall.x, played, sounds_built, #panned.positions))

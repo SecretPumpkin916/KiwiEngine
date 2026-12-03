@@ -170,6 +170,103 @@ pub fn between(from: [f32; 3], to: [f32; 3], walls: &[Wall]) -> Muffled {
     }
 }
 
+/// The first reflection off a wall: where it bounced, how late, how loud.
+///
+/// A single early reflection is most of what makes a room sound like a room
+/// rather than like a sound in your ear — the tail is diffuse, but the first
+/// echo has a direction, and your ears use it. This is the image-source method
+/// at first order: mirror the source across a wall, and the straight line from
+/// the ear to the mirror is the path the reflected sound actually took.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounce {
+    /// Where on the surface it bounced, in world space. Playing the echo from
+    /// here is what gives it a direction.
+    pub at: [f32; 3],
+    /// How much later than the direct sound, in seconds.
+    pub delay: f32,
+    /// How loud, relative to the direct sound at the same distance. Always
+    /// below 1: a reflection never adds energy.
+    pub gain: f32,
+    /// How much of the top the bounce took, 0..1.
+    pub dull: f32,
+}
+
+/// Sound travels at 2400 px/s here, the same number the Doppler uses. It is not
+/// the speed of sound (~89 000 px/s at this scale) because a game wants an echo
+/// you can *hear* as a separate event, and 20 ms of delay is not that.
+pub const ECHO_SPEED: f32 = 2400.0;
+
+/// The loudest first reflection, if there is a wall close enough to make one.
+///
+/// Every wall is mirrored across its four vertical faces, and the shortest
+/// surviving path wins — the earliest reflection is the one you hear as a
+/// distinct event; later ones belong to the tail.
+pub fn echo(ear: [f32; 3], src: [f32; 3], walls: &[Wall]) -> Option<Bounce> {
+    let direct = distance(ear, src);
+    if direct < 1.0 {
+        return None;
+    }
+    let mut best: Option<Bounce> = None;
+    for wall in walls {
+        // A thing does not reflect off itself. The source sits inside its own
+        // box, so that box is not a wall — otherwise every landing bounces off
+        // the crate that made it, at a delay of nothing.
+        if (0..3).all(|i| (src[i] - wall.at.c[i]).abs() <= wall.at.h[i] + 1.0) {
+            continue;
+        }
+        for axis in [0, 2] {
+            for side in [-1.0f32, 1.0] {
+                let face = wall.at.c[axis] + side * wall.at.h[axis];
+                let mut mirror = src;
+                mirror[axis] = 2.0 * face - src[axis];
+                let Some((t0, _)) = wall.at.crossing(ear, mirror) else {
+                    continue;
+                };
+                let path = distance(ear, mirror);
+                if path <= direct + 1.0 {
+                    continue;
+                }
+                let delay = (path - direct) / ECHO_SPEED;
+                // Too soon to be heard as separate, or too far behind to be an
+                // early reflection rather than part of the tail.
+                if !(0.004..=0.28).contains(&delay) {
+                    continue;
+                }
+                // The reflection crosses the wall once, so it loses whatever
+                // that material takes; and it spreads over the longer path.
+                let absorb = 0.18 * wall.material.absorption();
+                let gain = 0.5 * (direct / path) * (1.0 - absorb).clamp(0.0, 1.0);
+                if gain < 0.02 {
+                    continue;
+                }
+                // The *near* face, not the middle of the wall: a 10 px wall's
+                // two faces are 10 px apart, and a bounce that happened on the
+                // far side of it would be placed inside the wall.
+                let at = [
+                    ear[0] + (mirror[0] - ear[0]) * t0,
+                    ear[1] + (mirror[1] - ear[1]) * t0,
+                    ear[2] + (mirror[2] - ear[2]) * t0,
+                ];
+                let candidate = Bounce {
+                    at,
+                    delay,
+                    gain,
+                    dull: (absorb * 2.0).clamp(0.0, 0.6),
+                };
+                if best.is_none_or(|b| candidate.gain > b.gain) {
+                    best = Some(candidate);
+                }
+            }
+        }
+    }
+    best
+}
+
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let (dx, dy, dz) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
 /// Which room a sound happened in.
 ///
 /// Not where it is — *what shape it is enclosed by*. A closet and a hall differ
@@ -513,6 +610,39 @@ mod tests {
         assert_eq!(enclosure(ear, &[ground]), OPEN);
         let overhead = wall((0.0, -200.0, 0.0), (480.0, 20.0, 0.0));
         assert_eq!(enclosure(ear, &[overhead]), OPEN);
+    }
+
+    #[test]
+    fn a_reflection_comes_off_a_wall_and_never_from_nowhere() {
+        let ear = [0.0, 0.0, 0.0];
+        let src = [0.0, 0.0, -100.0];
+        // Nothing to bounce off: no echo, rather than a fake one.
+        assert!(echo(ear, src, &[]).is_none());
+
+        // A wall 100 px away, facing the source: one bounce, late by the extra
+        // path, quieter than the direct sound.
+        let wall_ = wall((0.0, 0.0, 100.0), (200.0, 200.0, 10.0));
+        let b = echo(ear, src, &[wall_]).expect("a wall 100 px away made no echo");
+        // The wall is centred at 100 with a half-thickness of 10, so its near
+        // face is at 90 — and that is where a sound bounces, not the middle.
+        assert!((b.at[2] - 90.0).abs() < 1.0, "bounced at {:?}", b.at);
+        assert!(b.delay > 0.0 && b.delay < 0.28);
+        assert!(b.gain > 0.02 && b.gain < 0.6, "gain = {}", b.gain);
+
+        // A nearer wall gives an earlier echo than a farther one.
+        let near = wall((0.0, 0.0, 60.0), (200.0, 200.0, 10.0));
+        let far = wall((0.0, 0.0, 200.0), (200.0, 200.0, 10.0));
+        let bn = echo(ear, src, &[near]).unwrap();
+        let bf = echo(ear, src, &[far]).unwrap();
+        assert!(bn.delay < bf.delay, "{} vs {}", bn.delay, bf.delay);
+
+        // Glass reflects less than stone, and takes less of the top.
+        let glass = made_of((0.0, 0.0, 100.0), (200.0, 200.0, 10.0), Material::Glass);
+        let stone = made_of((0.0, 0.0, 100.0), (200.0, 200.0, 10.0), Material::Stone);
+        let bg = echo(ear, src, &[glass]).unwrap();
+        let bs = echo(ear, src, &[stone]).unwrap();
+        assert!(bg.gain > bs.gain);
+        assert!(bg.dull < bs.dull);
     }
 
     #[test]

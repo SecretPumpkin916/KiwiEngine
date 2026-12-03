@@ -257,6 +257,7 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     }
     let _ = writeln!(main, "\tjust = {{}}");
     let _ = writeln!(main, "\t_debug_frame(delta)");
+    let _ = writeln!(main, "\t_play_due_echoes(delta)");
     if three_d {
         let _ = writeln!(main, "\tsync_meshes(delta)");
     } else {
@@ -615,6 +616,76 @@ func build_sounds() -> void:
 		lands[name] = _bake(_synth(p[0], p[1], p[2], p[3], p[4]))
 	sounds["land"] = lands
 
+# Reflections waiting to be played, and the one that produced them.
+var echoes: Array = []
+var echoes_played := 0
+const ECHO_SPEED := 2400.0
+
+func _ear() -> Vector3:
+	if player == null or player.is_empty():
+		return Vector3(W / 2.0, H / 2.0, 0.0)
+	return Vector3(
+		player["x"] + player.get("w", 0.0) / 2.0,
+		player["y"] + player.get("h", 0.0) / 2.0,
+		player.get("z", 0.0))
+
+# The first reflection: mirror the source across a wall's near face, and the
+# straight line from the ear to the mirror is the path the bounce took. The
+# loudest survivor wins. Returns {} when there is nothing to bounce off.
+func _echo(ear: Vector3, src: Vector3) -> Dictionary:
+	var direct := ear.distance_to(src)
+	if direct < 1.0:
+		return {}
+	var best := {}
+	for e in ents:
+		if not e["alive"] or not _solid(e) or not (e.get("w", 0.0) > 0.0):
+			continue
+		var c := Vector3(e["x"] + e.get("w", 0.0) / 2.0, e["y"] + e.get("h", 0.0) / 2.0, e.get("z", 0.0))
+		var h := Vector3(e.get("w", 0.0) / 2.0, e.get("h", 0.0) / 2.0, e.get("d", 0.0) / 2.0)
+		var mat := _material(e)
+		# Not the box the sound came from: the source is inside it, and a thing
+		# does not reflect off itself.
+		if abs(src.x - c.x) <= h.x + 1.0 and abs(src.y - c.y) <= h.y + 1.0 and abs(src.z - c.z) <= h.z + 1.0:
+			continue
+		for k in [0, 2]:
+			for side in [-1.0, 1.0]:
+				var face: float = c[k] + side * h[k]
+				var mirror := src
+				mirror[k] = 2.0 * face - src[k]
+				var span := _crossing(ear, mirror, c, h)
+				if span.size() == 0:
+					continue
+				var path := ear.distance_to(mirror)
+				if path <= direct + 1.0:
+					continue
+				var delay: float = (path - direct) / ECHO_SPEED
+				if delay < 0.004 or delay > 0.28:
+					continue
+				var absorb: float = 0.18 * mat[1]
+				var loud: float = 0.5 * (direct / path) * max(0.0, 1.0 - absorb)
+				if loud < 0.02:
+					continue
+				if not best.is_empty() and best["gain"] >= loud:
+					continue
+				var t0: float = span[0]
+				best = {
+					"at": ear + (mirror - ear) * t0,
+					"delay": delay,
+					"gain": loud,
+					"dull": min(0.6, absorb * 2.0),
+				}
+	return best
+
+func _play_due_echoes(_delta: float) -> void:
+	for i in range(echoes.size() - 1, -1, -1):
+		var q = echoes[i]
+		if clock < q["due"]:
+			continue
+		echoes.remove_at(i)
+		echoes_played += 1
+		_play(q["kind"], q["x"], q["y"], q["z"], q["gain"], q["dull"],
+			q["pitch"], q["room"], q["mat"], false)
+
 # `dull` is how much of the sound should arrive through a wall, 0..1: the two dry
 # buffers are played at (1 - dull) and dull, and the two wet ones at 22 % of
 # those, which sums back to one sound in a room.
@@ -632,7 +703,7 @@ func _spawn(stream, x: float, y: float, z: float, level: float, pitch: float) ->
 	p.play()
 
 func _play(kind: String, x: float, y: float, z: float, gain: float,
-		dull: float, pitch: float, room := 1, mat := "wood") -> void:
+		dull: float, pitch: float, room := 1, mat := "wood", bounce := true) -> void:
 	if gain <= 0.004 or not sounds.has(kind):
 		return
 	# Dry and wet, each split between bright and dull by how occluded it is. The
@@ -650,6 +721,17 @@ func _play(kind: String, x: float, y: float, z: float, gain: float,
 			continue
 		_spawn(dry[i], x, y, z, level, pitch)
 		_spawn(wet[i], x, y, z, level * WET, pitch)
+	# And the wall answers once. The echo is a separate, later voice placed at
+	# the bounce point, so it is panned from the wall rather than from the sound.
+	if bounce:
+		var ec := _echo(_ear(), Vector3(x, y, z))
+		if not ec.is_empty():
+			echoes.append({
+				"due": clock + ec["delay"],
+				"kind": kind, "x": ec["at"].x, "y": ec["at"].y, "z": ec["at"].z,
+				"gain": gain * ec["gain"], "dull": min(1.0, dull + ec["dull"]),
+				"pitch": pitch, "room": room, "mat": mat,
+			})
 
 # What the ear hears of another thing's noise. The ear is the camera, and the
 # camera is on the player, so walking behind a wall changes what you hear.

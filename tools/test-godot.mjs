@@ -92,6 +92,7 @@ func _debug_frame(delta: float) -> void:
 			"wall_x": w["x"],
 			"crate_ground": c.get("on_ground", false),
 			"crate_y": c["y"],
+			"echoes": echoes_played,
 			"ref": __probe_ref
 		}
 		print("PROBE " + JSON.stringify(out))
@@ -142,6 +143,11 @@ if (Math.abs(got.wall_x - 520) > 0.01) {
 if (!got.crate_ground || Math.abs(got.crate_y + 40 - 470) > 2) {
   fails.push(`the crate is not resting on the floor: y ${got.crate_y.toFixed(1)} ground=${got.crate_ground}`);
 }
+// 3b. The wall answered: at least one landing reflected off it.
+if (!(got.echoes >= 1)) {
+  fails.push(`no reflection was played (echoes = ${got.echoes})`);
+}
+
 // 4. The player is standing, not sunk: 44 px tall on a floor at 470.
 if (Math.abs(got.hero_y + 44 - 470) > 2) {
   fails.push(`the player is not on the floor: y ${got.hero_y.toFixed(1)}`);
@@ -162,5 +168,6 @@ console.log(
   `+ godot ${src}\n` +
     `  crate ${ref.crate.toFixed(0)} -> ${got.crate_x.toFixed(0)} px (vx ${got.crate_vx.toFixed(0)})` +
     `, resting at y ${got.crate_y.toFixed(0)}\n` +
-    `  wall unmoved at ${got.wall_x.toFixed(0)}, player walked to ${got.hero_x.toFixed(0)}`,
+    `  wall unmoved at ${got.wall_x.toFixed(0)}, player walked to ${got.hero_x.toFixed(0)}, ` +
+    `${got.echoes} reflection(s) played`,
 );

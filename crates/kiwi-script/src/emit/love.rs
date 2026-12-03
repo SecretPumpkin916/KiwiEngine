@@ -82,10 +82,23 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     // ---- runtime helpers ----
     let _ = writeln!(
         main,
-        r##"-- Forward declarations: `add_score`, `jump` and `physics` make noises, and the
+        r##"-- Where the ear is: on the player, because that is where the camera is.
+local function ear_at()
+    if not player then return {{ W / 2, H / 2, 0 }} end
+    return {{
+        player.x + (player.w or 0) / 2,
+        player.y + (player.h or 0) / 2,
+        player.z or 0,
+    }}
+end
+
+-- Reflections waiting to be played.
+local echoes = {{}}
+
+-- Forward declarations: `add_score`, `jump` and `physics` make noises, and the
 -- things that make them are defined further down, once there is a mixer to
 -- build them for.
-local play, hear_landings, material_of, restitution_of, room_of, enclosure
+local play, hear_landings, material_of, restitution_of, room_of, enclosure, echo_at
 
 function key_held(k) return held[k] == true end
 function key_pressed(k) return just[k] == true end
@@ -208,7 +221,9 @@ local function add_score(n)
     local p = find("Player")
     if p then
         local cx = p.x + (p.w or 0) / 2
-        play("bite", 1, 0, 1, cx, room_of(enclosure({{ cx, p.y + (p.h or 0) / 2, p.z or 0 }})))
+        play("bite", 1, 0, 1, cx,
+            room_of(enclosure({{ cx, p.y + (p.h or 0) / 2, p.z or 0 }})),
+            nil, true, p.y + (p.h or 0) / 2, p.z or 0)
     end
 end
 
@@ -222,7 +237,8 @@ local function jump(who, v)
         if who.part == "Player" then
             local cx = who.x + (who.w or 0) / 2
             play("jump", 1, 0, 1 - math.min(math.abs(v or 0) / 2400, 0.12), cx,
-                room_of(enclosure({{ cx, who.y + (who.h or 0) / 2, who.z or 0 }})))
+                room_of(enclosure({{ cx, who.y + (who.h or 0) / 2, who.z or 0 }})),
+                nil, true, who.y + (who.h or 0) / 2, who.z or 0)
         end
     end
 end
@@ -484,7 +500,7 @@ end
 -- `room` is 0, 1 or 2: a closet, a room, the open. `dullness` is how much of the
 -- sound arrives through a wall. The two dry buffers play at (1 - dullness) and
 -- dullness, and the two wet ones at 22 % of those.
-play = function(kind, gain, dullness, pitch, x, room, mat)
+play = function(kind, gain, dullness, pitch, x, room, mat, bounce, y, z)
     local pair = SOUND[kind]
     if pair and pair.wood then pair = pair[mat] or pair.wood end
     if not pair or gain <= 0.004 then return end
@@ -495,6 +511,21 @@ play = function(kind, gain, dullness, pitch, x, room, mat)
         if level > 0.004 then
             play_one(pair.dry[i], level, pitch, x)
             play_one(wet[i], level * WET, pitch, x)
+        end
+    end
+    -- And the wall answers once: a later voice at the bounce point, so LÖVE pans
+    -- it from the wall instead of from the sound.
+    if bounce ~= false then
+        local ec = echo_at(ear_at(), {{ x, y or 0, z or 0 }})
+        if ec then
+            echoes[#echoes + 1] = {{
+                due = clock + ec.delay,
+                kind = kind,
+                x = ec.at[1], y = ec.at[2], z = ec.at[3],
+                gain = gain * ec.gain,
+                dull = math.min(1, dullness + ec.dull),
+                pitch = pitch, room = room, mat = mat,
+            }}
         end
     end
 end
@@ -666,6 +697,60 @@ room_of = function(at)
     return 3
 end
 
+-- The first reflection: mirror the source across a wall's near face, and the
+-- straight line from the ear to the mirror is the path the bounce took. The
+-- loudest survivor wins; nil when there is nothing to bounce off.
+local ECHO_SPEED = 2400
+
+echo_at = function(ear, src)
+    local direct = dist3(ear, src)
+    if direct < 1 then return nil end
+    local best = nil
+    for _, e in ipairs(ents) do
+        if e.alive and solid(e) and (e.w or 0) > 0 then
+            local c = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
+            local h = {{ (e.w or 0) / 2, (e.h or 0) / 2, (e.d or 0) / 2 }}
+            local mat = material_of(e)
+            -- Not the box the sound came from: the source is inside it, and a
+            -- thing does not reflect off itself.
+            local inside = math.abs(src[1] - c[1]) <= h[1] + 1
+                and math.abs(src[2] - c[2]) <= h[2] + 1
+                and math.abs(src[3] - c[3]) <= h[3] + 1
+            for _, k in ipairs(inside and {{}} or {{ 1, 3 }}) do
+                for _, side in ipairs({{ -1, 1 }}) do
+                    local face = c[k] + side * h[k]
+                    local mirror = {{ src[1], src[2], src[3] }}
+                    mirror[k] = 2 * face - src[k]
+                    local t0 = crossing(ear, mirror, c, h)
+                    if t0 then
+                        local path = dist3(ear, mirror)
+                        if path > direct + 1 then
+                            local delay = (path - direct) / ECHO_SPEED
+                            if delay >= 0.004 and delay <= 0.28 then
+                                local absorb = 0.18 * mat[2]
+                                local loud = 0.5 * (direct / path) * math.max(0, 1 - absorb)
+                                if loud >= 0.02 and (not best or loud > best.gain) then
+                                    best = {{
+                                        at = {{
+                                            ear[1] + (mirror[1] - ear[1]) * t0,
+                                            ear[2] + (mirror[2] - ear[2]) * t0,
+                                            ear[3] + (mirror[3] - ear[3]) * t0,
+                                        }},
+                                        delay = delay,
+                                        gain = loud,
+                                        dull = math.min(0.6, absorb * 2),
+                                    }}
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
 -- What the ear hears of another thing's noise. The ear is on the player,
 -- because that is where the camera is.
 local function hear_at(e)
@@ -695,6 +780,8 @@ hear_landings = function()
             if loud > AUDIBLE then
                 hits[#hits + 1] = {{
                     x = e.x + (e.w or 0) / 2,
+                    y = e.y + (e.h or 0) / 2,
+                    z = e.z or 0,
                     gain = loud,
                     dull = dullness,
                     pitch = 1 + (e._impact or 0) / 2400,
@@ -707,7 +794,7 @@ hear_landings = function()
     table.sort(hits, function(a, b) return a.gain > b.gain end)
     for i = 1, math.min(#hits, MAX_THUDS) do
         local h = hits[i]
-        play("land", h.gain, h.dull, h.pitch, h.x, h.room, h.mat)
+        play("land", h.gain, h.dull, h.pitch, h.x, h.room, h.mat, true, h.y, h.z)
     end
 end
 
@@ -781,6 +868,13 @@ function love.update(dt)
         toasts[i].life = toasts[i].life - dt
         if toasts[i].life <= 0 then table.remove(toasts, i) end
     end
+    for i = #echoes, 1, -1 do
+        local q = echoes[i]
+        if clock >= q.due then
+            table.remove(echoes, i)
+            play(q.kind, q.gain, q.dull, q.pitch, q.x, q.room, q.mat, false)
+        end
+    end
 end
 
 local function proj(x, y, z)
@@ -853,7 +947,10 @@ end
 -- A seam for tooling: `ents` is a local, and a headless test has no other way
 -- in. Nothing here mutates the world; it hands out the table and lets the
 -- caller look at it after a second of play.
-_G.kiwi = {{ ents = function() return ents end }}
+_G.kiwi = {{
+    ents = function() return ents end,
+    echo = function(ear, src) return echo_at(ear, src) end,
+}}
 
 -- `#17A34A` -> three numbers
 function hex(s)

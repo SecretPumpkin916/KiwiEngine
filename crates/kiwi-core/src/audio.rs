@@ -37,7 +37,7 @@ use bevy::audio::{AudioPlayer, AudioSource, PlaybackMode, PlaybackSettings, Spat
 use bevy::prelude::*;
 use std::collections::HashMap;
 
-use crate::acoustics::{self, Material, Room, Wall};
+use crate::acoustics::{self, Bounce, Material, Room, Wall};
 use crate::parts::{BoxDepth, BoxShape, Extra, Player, Velocity};
 use crate::physics::{Aabb, Thud, Thuds};
 use crate::Score;
@@ -248,6 +248,7 @@ impl Voice {
         dull: f32,
         pitch: f32,
         room: Room,
+        bounce: Option<Bounce>,
     ) {
         let dull = dull.clamp(0.0, 1.0);
         let (wet_bright, wet_dull) = &self.wet[room as usize];
@@ -259,6 +260,18 @@ impl Voice {
         ] {
             if let Some(h) = handle {
                 play_one(commands, h, at, level, pitch);
+            }
+        }
+        // The first reflection, as a separate voice placed where it bounced.
+        // Bevy pans it from there, so a wall on the left answers on the left —
+        // which is the entire reason to have an early reflection at all.
+        if let Some(b) = bounce {
+            let heard = (dull + b.dull).clamp(0.0, 1.0);
+            let level = gain * b.gain;
+            for (handle, share) in [(&self.bright, 1.0 - heard), (&self.dull, heard)] {
+                if let Some(h) = handle {
+                    schedule_echo(commands, h, Vec3::from(b.at), level * share, pitch, b.delay);
+                }
             }
         }
     }
@@ -413,7 +426,8 @@ fn play_one(
     ));
 }
 
-/// Play a sound through a wall, in the room it happened in.
+/// Play a sound through a wall, in the room it happened in, with its first
+/// reflection if there is one.
 fn play(
     commands: &mut Commands,
     voice: &Voice,
@@ -422,8 +436,72 @@ fn play(
     dullness: f32,
     pitch: f32,
     room: Room,
+    bounce: Option<Bounce>,
 ) {
-    voice.play(commands, at, gain, dullness, pitch, room);
+    voice.play(commands, at, gain, dullness, pitch, room, bounce);
+}
+
+/// A sound that has not happened yet.
+///
+/// Bevy has no start-delay on a sink, so a reflection waits as an entity with a
+/// countdown and is turned into an `AudioPlayer` when the time comes. It is also
+/// why the echo is a real second voice rather than a delay effect: a delay
+/// effect sits in the centre of your head, and this one comes off a wall.
+#[derive(Component)]
+pub struct Echo {
+    remaining: f32,
+    handle: Handle<AudioSource>,
+    gain: f32,
+    pitch: f32,
+}
+
+fn schedule_echo(
+    commands: &mut Commands,
+    handle: &Handle<AudioSource>,
+    at: Vec3,
+    gain: f32,
+    pitch: f32,
+    delay: f32,
+) {
+    if gain <= 0.002 {
+        return;
+    }
+    commands.spawn((
+        Echo {
+            remaining: delay,
+            handle: handle.clone(),
+            gain,
+            pitch,
+        },
+        Transform::from_translation(at),
+    ));
+}
+
+/// Turn due echoes into sounds.
+pub fn play_echoes(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut echoes: Query<(Entity, &mut Echo, &Transform)>,
+) {
+    for (entity, mut echo, at) in &mut echoes {
+        echo.remaining -= time.delta_secs();
+        if echo.remaining > 0.0 {
+            continue;
+        }
+        commands.entity(entity).remove::<Echo>();
+        commands.entity(entity).insert((
+            AudioPlayer(echo.handle.clone()),
+            PlaybackSettings {
+                mode: PlaybackMode::Despawn,
+                volume: Volume::Linear(echo.gain),
+                speed: echo.pitch,
+                spatial: true,
+                spatial_scale: Some(SpatialScale(Vec3::splat(1.0 / PX_PER_METRE))),
+                ..default()
+            },
+            Transform::from_translation(at.translation),
+        ));
+    }
 }
 
 /// Listen for the three things worth hearing.
@@ -492,6 +570,9 @@ pub fn hear_events(
         // Falling toward the floor shortens the sound: the listener is closing
         // on where it happened.
         let pitch = 1.0 + thud.impact / GAME_SOUND_SPEED;
+        // A crate landing behind a wall bounces off that wall too — computed
+        // from the listener, because the echo is heard, not emitted.
+        let bounce = acoustics::echo(ear.to_array(), thud.at, &walls);
         play(
             &mut commands,
             &sound.lands[thud.material as usize],
@@ -500,6 +581,7 @@ pub fn hear_events(
             dull,
             pitch,
             room,
+            bounce,
         );
     }
     thuds.0.clear();
@@ -517,6 +599,7 @@ pub fn hear_events(
             audible.dull,
             pitch,
             room,
+            acoustics::echo(ear.to_array(), at.translation.to_array(), &walls),
         );
     }
 
@@ -531,6 +614,7 @@ pub fn hear_events(
             audible.dull,
             1.0,
             room,
+            acoustics::echo(ear.to_array(), at.translation.to_array(), &walls),
         );
         sound.last_score = score.0;
     }

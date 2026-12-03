@@ -345,6 +345,7 @@ impl Kiwi {
                 parts::rescue,
                 audio::move_ears,
                 audio::hear_events,
+                audio::play_echoes,
                 follow,
                 parts::spin,
             )
