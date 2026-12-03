@@ -907,24 +907,25 @@ const RUNTIME: &str = r##"
   // mirror is the path the bounce took. The earliest surviving reflection wins,
   // because that is the one you hear as a separate event.
   var ECHO_SPEED = 2400;
+  var MAX_ECHOES = 3;
 
-  function firstEcho(x, y, z) {
+  function echoesAt(x, y, z) {
     var ear = [W / 2, H / 2, camZ];
     var src = [x, y, z || 0];
     var direct = dist3(ear, src);
-    if (direct < 1) return null;
-    var best = null;
+    var found = [];
+    if (direct < 1) return found;
     for (var i = 0; i < ents.length; i++) {
       var e = ents[i];
       if (!e.alive || !e.still || !(e.w > 0)) continue;
       var c = [e.x + e.w / 2, e.y + e.h / 2, e.z || 0];
       var h = [e.w / 2, e.h / 2, (e.d || 0) / 2];
-      var mat = materialOf(e);
-      // Not the box the sound came from: the source is inside it, and a thing
-      // does not reflect off itself.
+      // Not the box the sound came from: the source is inside it.
       if (Math.abs(src[0] - c[0]) <= h[0] + 1 &&
           Math.abs(src[1] - c[1]) <= h[1] + 1 &&
           Math.abs(src[2] - c[2]) <= h[2] + 1) continue;
+      var mat = materialOf(e);
+      var best = null;
       for (var k = 0; k < 3; k += 2) {
         for (var side = -1; side <= 1; side += 2) {
           var face = c[k] + side * h[k];
@@ -951,9 +952,14 @@ const RUNTIME: &str = r##"
           };
         }
       }
+      if (best) found.push(best);
     }
-    return best;
+    // One bounce per surface, loudest first: a corridor answers from both walls,
+    // and twelve surfaces must not answer twelve times.
+    found.sort(function (a, b) { return b.gain - a.gain; });
+    return found.slice(0, MAX_ECHOES);
   }
+
 
   function hear(kind, x, y, z, force, pitch, material) {
     var a = ac();
@@ -1028,8 +1034,9 @@ const RUNTIME: &str = r##"
     // And the wall answers. A separate voice at the bounce point, panned from
     // where it bounced, through the same room — because a reflection you hear
     // in the middle of your head is a delay effect, not a room.
-    var echo = firstEcho(x, y, z);
-    if (echo) {
+    var echoes = echoesAt(x, y, z);
+    for (var n = 0; n < echoes.length; n++) {
+      var echo = echoes[n];
       var ex = echo.at[0] - W / 2;
       var epan = Math.max(-1, Math.min(1, ex / 400));
       var ecut = cutoff * 0.7;
@@ -1246,7 +1253,8 @@ const RUNTIME: &str = r##"
     acoustics: function (x, y, z) { return acoustics(x, y, z); },
     enclosure: function (x, y, z) { return enclosure(x, y, z); },
     room: function (x, y, z) { return roomAt(x, y, z); },
-    echo: function (x, y, z) { return firstEcho(x, y, z); },
+    echo: function (x, y, z) { return echoesAt(x, y, z)[0] || null; },
+    echoes: function (x, y, z) { return echoesAt(x, y, z); },
     hear: function (kind, x, y, z, force, pitch, material) {
       hear(kind, x, y, z, force, pitch, material);
     }

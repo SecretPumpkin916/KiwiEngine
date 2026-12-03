@@ -629,14 +629,16 @@ func _ear() -> Vector3:
 		player["y"] + player.get("h", 0.0) / 2.0,
 		player.get("z", 0.0))
 
-# The first reflection: mirror the source across a wall's near face, and the
-# straight line from the ear to the mirror is the path the bounce took. The
-# loudest survivor wins. Returns {} when there is nothing to bounce off.
-func _echo(ear: Vector3, src: Vector3) -> Dictionary:
+# First reflections, loudest first: mirror the source across each wall's near
+# face, and the straight line from the ear to the mirror is the path the bounce
+# took. One per surface, so a corridor answers from both walls.
+const MAX_ECHOES := 3
+
+func _echoes(ear: Vector3, src: Vector3) -> Array:
 	var direct := ear.distance_to(src)
 	if direct < 1.0:
-		return {}
-	var best := {}
+		return []
+	var found: Array = []
 	for e in ents:
 		if not e["alive"] or not _solid(e) or not (e.get("w", 0.0) > 0.0):
 			continue
@@ -647,6 +649,7 @@ func _echo(ear: Vector3, src: Vector3) -> Dictionary:
 		# does not reflect off itself.
 		if abs(src.x - c.x) <= h.x + 1.0 and abs(src.y - c.y) <= h.y + 1.0 and abs(src.z - c.z) <= h.z + 1.0:
 			continue
+		var best := {}
 		for k in [0, 2]:
 			for side in [-1.0, 1.0]:
 				var face: float = c[k] + side * h[k]
@@ -674,7 +677,10 @@ func _echo(ear: Vector3, src: Vector3) -> Dictionary:
 					"gain": loud,
 					"dull": min(0.6, absorb * 2.0),
 				}
-	return best
+		if not best.is_empty():
+			found.append(best)
+	found.sort_custom(func(a, b): return a["gain"] > b["gain"])
+	return found.slice(0, MAX_ECHOES)
 
 func _play_due_echoes(_delta: float) -> void:
 	for i in range(echoes.size() - 1, -1, -1):
@@ -724,8 +730,7 @@ func _play(kind: String, x: float, y: float, z: float, gain: float,
 	# And the wall answers once. The echo is a separate, later voice placed at
 	# the bounce point, so it is panned from the wall rather than from the sound.
 	if bounce:
-		var ec := _echo(_ear(), Vector3(x, y, z))
-		if not ec.is_empty():
+		for ec in _echoes(_ear(), Vector3(x, y, z)):
 			echoes.append({
 				"due": clock + ec["delay"],
 				"kind": kind, "x": ec["at"].x, "y": ec["at"].y, "z": ec["at"].z,

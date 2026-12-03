@@ -202,11 +202,23 @@ pub const ECHO_SPEED: f32 = 2400.0;
 /// surviving path wins — the earliest reflection is the one you hear as a
 /// distinct event; later ones belong to the tail.
 pub fn echo(ear: [f32; 3], src: [f32; 3], walls: &[Wall]) -> Option<Bounce> {
+    echoes(ear, src, walls, 1).pop()
+}
+
+/// Up to `max` first reflections, loudest first.
+///
+/// One bounce per surface, which is not the same as one bounce in the room: a
+/// corridor answers from both walls, and a corner answers twice. That is a
+/// different sound from a single echo, and it costs one more voice rather than a
+/// ray tracer. A *second* bounce (wall, then another wall) is still not modelled;
+/// it needs the two crossing points to be validated against each other, and it
+/// is the point where the budget stops being obvious.
+pub fn echoes(ear: [f32; 3], src: [f32; 3], walls: &[Wall], max: usize) -> Vec<Bounce> {
     let direct = distance(ear, src);
-    if direct < 1.0 {
-        return None;
+    if direct < 1.0 || max == 0 {
+        return Vec::new();
     }
-    let mut best: Option<Bounce> = None;
+    let mut found: Vec<Bounce> = Vec::new();
     for wall in walls {
         // A thing does not reflect off itself. The source sits inside its own
         // box, so that box is not a wall — otherwise every landing bounces off
@@ -214,6 +226,9 @@ pub fn echo(ear: [f32; 3], src: [f32; 3], walls: &[Wall]) -> Option<Bounce> {
         if (0..3).all(|i| (src[i] - wall.at.c[i]).abs() <= wall.at.h[i] + 1.0) {
             continue;
         }
+        // One candidate per wall: its two faces, whichever answers louder. Two
+        // bounces off opposite faces of the same 20 px slab is not a corner.
+        let mut best: Option<Bounce> = None;
         for axis in [0, 2] {
             for side in [-1.0f32, 1.0] {
                 let face = wall.at.c[axis] + side * wall.at.h[axis];
@@ -258,8 +273,13 @@ pub fn echo(ear: [f32; 3], src: [f32; 3], walls: &[Wall]) -> Option<Bounce> {
                 }
             }
         }
+        if let Some(b) = best {
+            found.push(b);
+        }
     }
-    best
+    found.sort_by(|a, b| b.gain.total_cmp(&a.gain));
+    found.truncate(max);
+    found
 }
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -643,6 +663,28 @@ mod tests {
         let bs = echo(ear, src, &[stone]).unwrap();
         assert!(bg.gain > bs.gain);
         assert!(bg.dull < bs.dull);
+    }
+
+    #[test]
+    fn a_corridor_answers_from_both_walls() {
+        let ear = [0.0, 0.0, 0.0];
+        let src = [0.0, 0.0, -20.0];
+        let left = wall((0.0, 0.0, -120.0), (200.0, 200.0, 10.0));
+        let right = wall((0.0, 0.0, 120.0), (200.0, 200.0, 10.0));
+
+        // One echo would be a different room from two.
+        let both = echoes(ear, src, &[left, right], 3);
+        assert_eq!(both.len(), 2, "a corridor answered once: {both:?}");
+        assert!(
+            both[0].at[2] < 0.0 && both[1].at[2] > 0.0,
+            "both on one side"
+        );
+        assert!(both[0].gain >= both[1].gain, "not loudest first");
+
+        // And the cap is respected: three walls with a budget of one is one.
+        let third = wall((100.0, 0.0, 0.0), (10.0, 200.0, 200.0));
+        assert_eq!(echoes(ear, src, &[left, right, third], 1).len(), 1);
+        assert_eq!(echoes(ear, src, &[left, right, third], 0).len(), 0);
     }
 
     #[test]

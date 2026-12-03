@@ -98,7 +98,7 @@ local echoes = {{}}
 -- Forward declarations: `add_score`, `jump` and `physics` make noises, and the
 -- things that make them are defined further down, once there is a mixer to
 -- build them for.
-local play, hear_landings, material_of, restitution_of, room_of, enclosure, echo_at
+local play, hear_landings, material_of, restitution_of, room_of, enclosure, echoes_at
 
 function key_held(k) return held[k] == true end
 function key_pressed(k) return just[k] == true end
@@ -516,8 +516,7 @@ play = function(kind, gain, dullness, pitch, x, room, mat, bounce, y, z)
     -- And the wall answers once: a later voice at the bounce point, so LÖVE pans
     -- it from the wall instead of from the sound.
     if bounce ~= false then
-        local ec = echo_at(ear_at(), {{ x, y or 0, z or 0 }})
-        if ec then
+        for _, ec in ipairs(echoes_at(ear_at(), {{ x, y or 0, z or 0 }})) do
             echoes[#echoes + 1] = {{
                 due = clock + ec.delay,
                 kind = kind,
@@ -702,10 +701,14 @@ end
 -- loudest survivor wins; nil when there is nothing to bounce off.
 local ECHO_SPEED = 2400
 
-echo_at = function(ear, src)
+-- First reflections, loudest first: one per surface, so a corridor answers
+-- from both walls.
+local MAX_ECHOES = 3
+
+echoes_at = function(ear, src)
     local direct = dist3(ear, src)
-    if direct < 1 then return nil end
-    local best = nil
+    if direct < 1 then return {{}} end
+    local found = {{}}
     for _, e in ipairs(ents) do
         if e.alive and solid(e) and (e.w or 0) > 0 then
             local c = {{ e.x + (e.w or 0) / 2, e.y + (e.h or 0) / 2, e.z or 0 }}
@@ -716,6 +719,7 @@ echo_at = function(ear, src)
             local inside = math.abs(src[1] - c[1]) <= h[1] + 1
                 and math.abs(src[2] - c[2]) <= h[2] + 1
                 and math.abs(src[3] - c[3]) <= h[3] + 1
+            local best = nil
             for _, k in ipairs(inside and {{}} or {{ 1, 3 }}) do
                 for _, side in ipairs({{ -1, 1 }}) do
                     local face = c[k] + side * h[k]
@@ -746,9 +750,13 @@ echo_at = function(ear, src)
                     end
                 end
             end
+            if best then found[#found + 1] = best end
         end
     end
-    return best
+    table.sort(found, function(a, b) return a.gain > b.gain end)
+    local capped = {{}}
+    for i = 1, math.min(#found, MAX_ECHOES) do capped[i] = found[i] end
+    return capped
 end
 
 -- What the ear hears of another thing's noise. The ear is on the player,
@@ -949,7 +957,8 @@ end
 -- caller look at it after a second of play.
 _G.kiwi = {{
     ents = function() return ents end,
-    echo = function(ear, src) return echo_at(ear, src) end,
+    echo = function(ear, src) return echoes_at(ear, src)[1] end,
+    echoes = function(ear, src) return echoes_at(ear, src) end,
 }}
 
 -- `#17A34A` -> three numbers

@@ -6,6 +6,13 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A corridor answers twice.** Reflections were one per sound; they are now one
+  per surface, up to three, loudest first. A corridor answers from both walls, a
+  corner from two, and a room with twelve surfaces still answers three times
+  because `MAX_ECHOES` says so in all four targets. A second-order bounce (off
+  one wall, then another) is still not modelled and the docs now say that
+  specifically instead of hand-waving at "more than one".
+
 - **A wall answers.** Sound now has one early reflection, computed by the
   image-source method: mirror the source across the nearest wall's face, and the
   line from the ear to the mirror is the path the bounce took. The bounce point

@@ -248,7 +248,7 @@ impl Voice {
         dull: f32,
         pitch: f32,
         room: Room,
-        bounce: Option<Bounce>,
+        bounces: &[Bounce],
     ) {
         let dull = dull.clamp(0.0, 1.0);
         let (wet_bright, wet_dull) = &self.wet[room as usize];
@@ -265,7 +265,7 @@ impl Voice {
         // The first reflection, as a separate voice placed where it bounced.
         // Bevy pans it from there, so a wall on the left answers on the left —
         // which is the entire reason to have an early reflection at all.
-        if let Some(b) = bounce {
+        for b in bounces {
             let heard = (dull + b.dull).clamp(0.0, 1.0);
             let level = gain * b.gain;
             for (handle, share) in [(&self.bright, 1.0 - heard), (&self.dull, heard)] {
@@ -354,6 +354,10 @@ pub const MAX_THUDS: usize = 4;
 /// the quietest thing in the level, or too far away to place.
 pub const AUDIBLE: f32 = 0.01;
 
+/// How many first reflections one sound may have. A corridor answers from both
+/// walls and a corner answers twice; a room with twelve surfaces must not.
+pub const MAX_ECHOES: usize = 3;
+
 /// The landings worth hearing this frame, loudest first.
 ///
 /// Occlusion is per thud, so the choice cannot be "the first four": a box that
@@ -436,9 +440,9 @@ fn play(
     dullness: f32,
     pitch: f32,
     room: Room,
-    bounce: Option<Bounce>,
+    bounces: &[Bounce],
 ) {
-    voice.play(commands, at, gain, dullness, pitch, room, bounce);
+    voice.play(commands, at, gain, dullness, pitch, room, bounces);
 }
 
 /// A sound that has not happened yet.
@@ -572,7 +576,7 @@ pub fn hear_events(
         let pitch = 1.0 + thud.impact / GAME_SOUND_SPEED;
         // A crate landing behind a wall bounces off that wall too — computed
         // from the listener, because the echo is heard, not emitted.
-        let bounce = acoustics::echo(ear.to_array(), thud.at, &walls);
+        let bounces = acoustics::echoes(ear.to_array(), thud.at, &walls, MAX_ECHOES);
         play(
             &mut commands,
             &sound.lands[thud.material as usize],
@@ -581,7 +585,7 @@ pub fn hear_events(
             dull,
             pitch,
             room,
-            bounce,
+            &bounces,
         );
     }
     thuds.0.clear();
@@ -599,7 +603,12 @@ pub fn hear_events(
             audible.dull,
             pitch,
             room,
-            acoustics::echo(ear.to_array(), at.translation.to_array(), &walls),
+            &acoustics::echoes(
+                ear.to_array(),
+                at.translation.to_array(),
+                &walls,
+                MAX_ECHOES,
+            ),
         );
     }
 
@@ -614,7 +623,12 @@ pub fn hear_events(
             audible.dull,
             1.0,
             room,
-            acoustics::echo(ear.to_array(), at.translation.to_array(), &walls),
+            &acoustics::echoes(
+                ear.to_array(),
+                at.translation.to_array(),
+                &walls,
+                MAX_ECHOES,
+            ),
         );
         sound.last_score = score.0;
     }
