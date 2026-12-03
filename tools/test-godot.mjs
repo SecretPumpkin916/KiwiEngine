@@ -106,6 +106,17 @@ func _debug_frame(delta: float) -> void:
 			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
 		ents = [floor_box, side, crate_box, hero, pane, weight, bag, link_a, link_b, link_c,
 			post, ram]
+		# Two boards welded into one piece, far enough away in z to touch
+		# nothing else. The first turns on its own; the second has no spin of
+		# its own and must be carried round by the weld.
+		var beam_a = {"part": "Beam", "_i": 12, "alive": true, "x": 100.0, "y": 200.0, "z": -500.0,
+			"w": 90.0, "h": 18.0, "d": 18.0, "fall": 900.0, "mass": 6.0, "spins": true,
+			"vx": 0.0, "vy": 0.0, "angle": 0.0, "on_ground": false}
+		var beam_b = {"part": "Beam", "_i": 13, "alive": true, "x": 200.0, "y": 200.0, "z": -500.0,
+			"w": 90.0, "h": 18.0, "d": 18.0, "fall": 900.0, "mass": 6.0, "weld": 100.0,
+			"vx": 0.0, "vy": 0.0, "angle": 0.0, "on_ground": false}
+		ents.append(beam_a)
+		ents.append(beam_b)
 		# One frame later the reference values are taken: the crate is at rest and
 		# the player is standing.
 	if __t < 0.5:
@@ -144,6 +155,10 @@ func _debug_frame(delta: float) -> void:
 				pane_alive = e.get("alive", true)
 			elif e.get("part", "") == "Weight":
 				weight_y = e["y"]
+		var ba = ents[ents.size() - 2]
+		var bb = ents[ents.size() - 1]
+		var bac := Vector2(ba["x"] + ba.get("w", 0.0) / 2.0, ba["y"] + ba.get("h", 0.0) / 2.0)
+		var bbc := Vector2(bb["x"] + bb.get("w", 0.0) / 2.0, bb["y"] + bb.get("h", 0.0) / 2.0)
 		var out = {
 			"crate_x": c["x"], "crate_vx": c.get("vx", 0.0),
 			"hero_x": find("Player")["x"],
@@ -162,6 +177,9 @@ func _debug_frame(delta: float) -> void:
 			"steps": steps_played,
 			"knocks": knocks_played,
 			"ram_face": find("Ram")["x"],
+			"weld_gap": bbc.distance_to(bac),
+			"weld_rel": bb.get("angle", 0.0) - ba.get("angle", 0.0),
+			"weld_turn": ba.get("angle", 0.0),
 			"ref": __probe_ref
 		}
 		print("PROBE " + JSON.stringify(out))
@@ -229,6 +247,19 @@ if (got.knocks > 20) {
   fails.push(`${got.knocks} knocks in two seconds: a scrape, not a knock`);
 }
 
+// 3d. A weld holds the whole relative pose, not just the distance: the two
+// boards are still 100 px apart and facing the same way after the first has
+// turned for two seconds.
+if (Math.abs(got.weld_gap - 100) > 2) {
+  fails.push(`the weld stretched to ${got.weld_gap.toFixed(1)} px`);
+}
+if (Math.abs(got.weld_rel) > 0.05) {
+  fails.push(`the welded boards face ${got.weld_rel.toFixed(3)} rad apart`);
+}
+if (Math.abs(got.weld_turn) < 1) {
+  fails.push(`the leading board never turned: ${got.weld_turn.toFixed(2)} rad`);
+}
+
 // 4. The player is standing, not sunk: 44 px tall on a floor at 470.
 if (Math.abs(got.hero_y + 44 - 470) > 2) {
   fails.push(`the player is not on the floor: y ${got.hero_y.toFixed(1)}`);
@@ -276,5 +307,6 @@ console.log(
     `, resting at y ${got.crate_y.toFixed(0)}\n` +
     `  wall unmoved at ${got.wall_x.toFixed(0)}, player walked to ${got.hero_x.toFixed(0)}, ` +
     `${got.echoes} reflection(s) played\n` +
-    `  ram reached ${got.ram_face.toFixed(0)} against a post at 300, ${got.knocks} knock(s)`,
+    `  ram reached ${got.ram_face.toFixed(0)} against a post at 300, ${got.knocks} knock(s)\n` +
+    `  weld held ${got.weld_gap.toFixed(1)} px and ${got.weld_rel.toFixed(3)} rad while turning ${got.weld_turn.toFixed(2)} rad`,
 );

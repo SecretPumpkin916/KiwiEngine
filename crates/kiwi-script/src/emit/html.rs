@@ -533,11 +533,29 @@ const RUNTIME: &str = r##"
 
   // What joins this thing to the one before it. One field, three words: a rope
   // pulls, a rod also pushes, a spring is a force.
-  function tieOf(e, before) {
-    var t = numOf(e.fields.tie), r = numOf(e.fields.rod), sp = numOf(e.fields.spring);
-    var len = t || r || sp;
-    if (!(len > 0) || before === 0) return null;
-    return { p: before - 1, len: len, kind: sp > 0 ? 2 : (r > 0 ? 1 : 0) };
+  function tieOf(e, before, a) {
+    var t = numOf(e.fields.tie), r = numOf(e.fields.rod);
+    var sp = numOf(e.fields.spring), w = numOf(e.fields.weld);
+    var len = t || r || sp || w;
+    if (!(len > 0) || before === 0 || !a) return null;
+    var kind = w > 0 ? 3 : (sp > 0 ? 2 : (r > 0 ? 1 : 0));
+    var bearing = 0, rel = 0;
+    if (kind === 3) {
+      // A weld remembers the pose it was made in: where this centre sat in
+      // the body before it, and how far their yaw differed. The other three
+      // joints only need a number of pixels. The frame is made once — if it
+      // were rebuilt every frame it would follow the very error it is meant
+      // to correct, and the pair would drift apart forever.
+      if (!e._weldFrame) {
+        e._weldFrame = [
+          Math.atan2((e.z || 0) - a.p[2], e.x + e.w / 2 - a.p[0]) - a.a,
+          (e.angle || 0) - a.a
+        ];
+      }
+      bearing = e._weldFrame[0];
+      rel = e._weldFrame[1];
+    }
+    return { p: before - 1, len: len, kind: kind, bearing: bearing, rel: rel };
   }
 
   // A rope between two bodies: the same rule as a rope to a hook, except that
@@ -588,10 +606,62 @@ const RUNTIME: &str = r##"
     }
   }
 
+  // Keep the shortest turn between two yaw angles: a body that has been
+  // spinning for a while can be several whole turns ahead of the other.
+  function wrapAngle(x) {
+    x = x % (2 * Math.PI);
+    if (x > Math.PI) x -= 2 * Math.PI;
+    if (x < -Math.PI) x += 2 * Math.PI;
+    return x;
+  }
+
+  // A weld: two boxes that move and turn as one piece. Same three corrections
+  // as the native build — centre, yaw and spin — with the same inverse-mass
+  // and inverse-inertia weights, so the pair cannot fold the way a rod can.
+  function weldPair(a, b, t, brakes) {
+    var wsum = a.inv + b.inv;
+    var face = a.a + t.bearing;
+    var want = [a.p[0] + t.len * Math.cos(face), a.p[1], a.p[2] + t.len * Math.sin(face)];
+    if (wsum > 0) {
+      for (var i = 0; i < 3; i++) {
+        var err = want[i] - b.p[i];
+        a.p[i] -= err * a.inv / wsum;
+        b.p[i] += err * b.inv / wsum;
+      }
+    }
+    var ia = a.inertia > 0 ? 1 / a.inertia : 0;
+    var ib = b.inertia > 0 ? 1 / b.inertia : 0;
+    var twist = ia + ib;
+    if (twist > 0) {
+      var da = wrapAngle(a.a + t.rel - b.a);
+      a.a -= da * ia / twist;
+      b.a += da * ib / twist;
+      a.c = Math.cos(a.a); a.s = Math.sin(a.a);
+      b.c = Math.cos(b.a); b.s = Math.sin(b.a);
+    }
+    if (!brakes) return;
+    if (twist > 0) {
+      var spin = b.omega - a.omega;
+      a.omega += spin * ia / twist;
+      b.omega -= spin * ib / twist;
+    }
+    if (wsum > 0) {
+      var rx = b.p[0] - a.p[0], rz = b.p[2] - a.p[2];
+      var swept = [a.v[0] + a.omega * rz, a.v[1], a.v[2] - a.omega * rx];
+      for (var i = 0; i < 3; i++) {
+        var err = swept[i] - b.v[i];
+        a.v[i] -= err * a.inv / wsum;
+        b.v[i] += err * b.inv / wsum;
+      }
+    }
+  }
+
   function tieAll(bodies, brakes) {
     for (var i = 0; i < bodies.length; i++) {
       var t = bodies[i].tie;
-      if (t && t.kind !== 2 && t.p < bodies.length) tiePair(bodies[t.p], bodies[i], t.len, brakes);
+      if (!t || t.p >= bodies.length) continue;
+      if (t.kind === 3) weldPair(bodies[t.p], bodies[i], t, brakes);
+      else if (t.kind !== 2) tiePair(bodies[t.p], bodies[i], t.len, brakes);
     }
   }
 
@@ -711,7 +781,7 @@ const RUNTIME: &str = r##"
         omega: 0,
         // Only a solid box that is meant to turn has inertia; everything else
         // stays axis-locked, exactly like the native solver.
-        inertia: (e.spins && (e.d || 0) > 0)
+        inertia: ((e.spins || numOf(e.fields.weld) > 0) && (e.d || 0) > 0)
           ? (1 / inv) * (e.w * e.w + e.d * e.d) / 12
           : 0,
         impact: 0,
@@ -725,7 +795,7 @@ const RUNTIME: &str = r##"
         rope: e.rope || 0,
         // Tied to the body built just before this one: a chain in a level is a
         // row of crates, and "the one above" is simply "the one spawned first".
-        tie: tieOf(e, bodies.length)
+        tie: tieOf(e, bodies.length, bodies[bodies.length - 1])
       });
     }
 

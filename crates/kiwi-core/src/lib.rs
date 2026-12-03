@@ -567,12 +567,14 @@ fn born(
         }
         if t.spins {
             e.insert(Spins);
-            // A solid box that turns is the solver's business: a collision can
-            // change its spin, and two systems writing one rotation is a bug
-            // waiting for a slow frame. Scenery keeps turning on its own.
-            if t.depth.is_some() && t.gravity.is_some() {
-                e.insert(AngularVelocity(1.8));
-            }
+        }
+        // A solid box that turns is the solver's business: a collision can
+        // change its spin, and two systems writing one rotation is a bug
+        // waiting for a slow frame. A welded box needs the same component even
+        // when nothing asked it to spin, because a weld aligns two spins.
+        let welded = t.fields.iter().any(|(n, v)| *n == "weld" && *v > 0.0);
+        if (t.spins || welded) && t.depth.is_some() && t.gravity.is_some() {
+            e.insert(AngularVelocity(if t.spins { 1.8 } else { 0.0 }));
         }
         if t.edible {
             e.insert(Edible);
@@ -612,7 +614,7 @@ fn born(
         // A rope only pulls, a rod pulls and pushes, and a spring does both but
         // only takes a fraction of the error per pass: the three are one joint
         // with two switches, and the words in the level are the switches.
-        let joint = ["tie", "rod", "spring"].iter().find_map(|name| {
+        let joint = ["tie", "rod", "spring", "weld"].iter().find_map(|name| {
             t.fields
                 .iter()
                 .find(|(n, _)| n == name)
@@ -621,6 +623,7 @@ fn born(
                     let kind = match *n {
                         "rod" => TieKind::Rod,
                         "spring" => TieKind::Spring,
+                        "weld" => TieKind::Weld,
                         _ => TieKind::Rope,
                     };
                     (kind, *v)
@@ -633,6 +636,8 @@ fn born(
                         to,
                         len: len as f32,
                         kind,
+                        bearing: f32::NAN,
+                        rel: 0.0,
                     });
                 }
                 None => warn!(
@@ -642,6 +647,7 @@ fn born(
                         TieKind::Rod => "rod",
                         TieKind::Spring => "spring",
                         TieKind::Rope => "tie",
+                        TieKind::Weld => "weld",
                     }
                 ),
             }

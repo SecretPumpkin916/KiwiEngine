@@ -135,6 +135,22 @@ struct Prop {
     spins: bool,
 }
 
+// Two boards welded into one rigid thing: the first hangs from a hook and
+// turns, the second is `weld:`ed to it and has no spin of its own. With a rod
+// it would fold and trail behind; with a weld it is carried round as part of
+// the same piece, 60 px from the centre and facing the same way.
+#[part]
+struct Beam {
+    pos: Vec2,
+    fall: f32,
+    mass: f32,
+    body: Cube,
+    spins: bool,
+    hangs: f32,
+    sway: f32,
+    weld: f32,
+}
+
 spawn Floor at (0.0, 470.0, -180.0) {
     body: Cube { w: 960.0, h: 60.0, d: 900.0, color: "#243447" },
     ground: true,
@@ -288,6 +304,27 @@ spawn Prop at (180.0, 300.0, -260.0) {
     mass: 12.0,
     body: Cube { w: 36.0, h: 36.0, d: 36.0, color: "#8FA6C4" },
     spins: true,
+};
+
+// The first board hangs and spins; the second is welded to its side. A weld
+// keeps the distance, the direction between the centres and the difference
+// between their yaw — three numbers, no parent and no compound body. The
+// boards are 90 px wide and 100 px apart, so they never collide with each
+// other: a weld is not a way of gluing two overlapping boxes together.
+spawn Beam at (160.0, 200.0, -220.0) {
+    fall: 900.0,
+    mass: 6.0,
+    body: Cube { w: 90.0, h: 18.0, d: 18.0, color: "#FFD166" },
+    spins: true,
+    hangs: 130.0,
+    sway: -80.0,
+};
+
+spawn Beam at (260.0, 200.0, -220.0) {
+    fall: 900.0,
+    mass: 6.0,
+    body: Cube { w: 90.0, h: 18.0, d: 18.0, color: "#F4A261" },
+    weld: 100.0,
 };
 
 #[rule("Steer")]

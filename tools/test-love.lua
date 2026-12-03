@@ -224,7 +224,8 @@ local post = { part = "Post", alive = true, x = 760, y = 300, w = 40, h = 200,
 local ram = { part = "Ram", alive = true, x = 610, y = 400, w = 36, h = 52,
   fall = 900, mass = 4, walks = 420, z = -400, zspeed = 0, vx = 0, vy = 0,
   on_ground = false, angle = 0 }
-ents[#ents + 1], ents[#ents + 1] = post, ram
+ents[#ents + 1] = post
+ents[#ents + 1] = ram
 local before = kiwi.knocks()
 for _ = 1, 40 do love.update(1 / 60) end
 local knocks = kiwi.knocks() - before
@@ -233,6 +234,35 @@ if not (knocks >= 1) then
 end
 if knocks > 20 then
   fails[#fails + 1] = string.format("%d knocks in two thirds of a second: a scrape", knocks)
+end
+
+-- A weld holds the whole relative pose, not just the distance. Two boards,
+-- one turning on its own and one with no spin of its own, stay 100 px apart
+-- and facing the same way. Injected after the acoustics checks for the same
+-- reason as the ram: an extra box changes what a wall reflects.
+local beam_a = { part = "Beam", _i = 13, alive = true, x = 100, y = 440, z = -300, zspeed = 0,
+  w = 90, h = 18, d = 18, fall = 900, mass = 6, spins = true,
+  vx = 0, vy = 0, angle = 0, on_ground = false }
+local beam_b = { part = "Beam", _i = 14, alive = true, x = 200, y = 440, z = -300, zspeed = 0,
+  w = 90, h = 18, d = 18, fall = 900, mass = 6, weld = 100,
+  vx = 0, vy = 0, angle = 0, on_ground = false }
+ents[#ents + 1] = beam_a
+ents[#ents + 1] = beam_b
+for _ = 1, 60 do love.update(1 / 60) end
+local bax, bay = beam_a.x + beam_a.w / 2, beam_a.y + beam_a.h / 2
+local bbx, bby = beam_b.x + beam_b.w / 2, beam_b.y + beam_b.h / 2
+local gap = math.sqrt((bbx - bax) ^ 2 + (bby - bay) ^ 2)
+local rel = (beam_b.angle or 0) - (beam_a.angle or 0)
+rel = rel % (2 * math.pi)
+if rel > math.pi then rel = rel - 2 * math.pi end
+if math.abs(gap - 100) > 2 then
+  fails[#fails + 1] = string.format("the weld stretched to %.1f px", gap)
+end
+if math.abs(rel) > 0.05 then
+  fails[#fails + 1] = string.format("the welded boards face %.3f rad apart", rel)
+end
+if math.abs(beam_a.angle or 0) < 1 then
+  fails[#fails + 1] = string.format("the leading board never turned: %.2f rad", beam_a.angle or 0)
 end
 
 -- A surface that can break, breaks: the pane is gone and the weight is on the

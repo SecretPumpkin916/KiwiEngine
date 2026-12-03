@@ -1170,8 +1170,49 @@ func _tie_pair(a, b, length: float, brakes: bool) -> void:
 		b["vx"] = b.get("vx", 0.0) - n.x * rel * wb
 		b["vy"] = b.get("vy", 0.0) - n.y * rel * wb
 
-# One field, three words: 0 is a rope, 1 a rod, 2 a spring.
+# A weld: two boxes that move as one piece. Godot's solver has no angular
+# velocity, so the most it can honestly hold is the centres' relative place
+# and the two yaw fields — which is the same claim the native build makes,
+# minus the spin. The frame is remembered on the first pass, and `weld:` gives
+# the distance the same meaning it has for a rod.
+func _weld_pair(a, b, length: float, brakes: bool) -> void:
+	if not b.has("_weld_frame"):
+		var ac0 := Vector2(a["x"] + a.get("w", 0.0) / 2.0, a["y"] + a.get("h", 0.0) / 2.0)
+		var bc0 := Vector2(b["x"] + b.get("w", 0.0) / 2.0, b["y"] + b.get("h", 0.0) / 2.0)
+		var off0 := bc0 - ac0
+		if off0.length() > 0.0001:
+			off0 = off0.normalized() * length
+		b["_weld_frame"] = [off0.x, off0.y, a.get("angle", 0.0) - b.get("angle", 0.0)]
+	var inv_a: float = _invmass(a)
+	var inv_b: float = _invmass(b)
+	var weight: float = inv_a + inv_b
+	if weight <= 0.0:
+		return
+	var frame: Array = b["_weld_frame"]
+	var ac := Vector2(a["x"] + a.get("w", 0.0) / 2.0, a["y"] + a.get("h", 0.0) / 2.0)
+	var want := ac + Vector2(frame[0], frame[1])
+	var bc := Vector2(b["x"] + b.get("w", 0.0) / 2.0, b["y"] + b.get("h", 0.0) / 2.0)
+	var err := want - bc
+	var wa: float = inv_a / weight
+	var wb: float = inv_b / weight
+	a["x"] -= err.x * wa
+	a["y"] -= err.y * wa
+	b["x"] += err.x * wb
+	b["y"] += err.y * wb
+	b["angle"] = a.get("angle", 0.0) - frame[2]
+	if not brakes:
+		return
+	var rel := Vector2(a.get("vx", 0.0) - b.get("vx", 0.0),
+		a.get("vy", 0.0) - b.get("vy", 0.0))
+	a["vx"] = a.get("vx", 0.0) - rel.x * wa
+	a["vy"] = a.get("vy", 0.0) - rel.y * wa
+	b["vx"] = b.get("vx", 0.0) + rel.x * wb
+	b["vy"] = b.get("vy", 0.0) + rel.y * wb
+
+# One field, four words: 0 a rope, 1 a rod, 2 a spring, 3 a weld.
 func _tie_kind(e) -> int:
+	if e.get("weld", 0.0) > 0.0:
+		return 3
 	if e.get("spring", 0.0) > 0.0:
 		return 2
 	if e.get("rod", 0.0) > 0.0:
@@ -1185,7 +1226,10 @@ func _tie_len(e) -> float:
 	var r: float = e.get("rod", 0.0)
 	if r > 0.0:
 		return r
-	return e.get("spring", 0.0)
+	var sp: float = e.get("spring", 0.0)
+	if sp > 0.0:
+		return sp
+	return e.get("weld", 0.0)
 
 # How hard a spring pulls per px of stretch, and how fast its bounce dies. A
 # spring is integrated with the step, so the same numbers mean the same thing
@@ -1229,7 +1273,10 @@ func _tie_all(brakes: bool) -> void:
 			continue
 		var other = _tied(e)
 		if other != null and other["alive"]:
-			_tie_pair(other, e, _tie_len(e), brakes)
+			if _tie_kind(e) == 3:
+				_weld_pair(other, e, _tie_len(e), brakes)
+			else:
+				_tie_pair(other, e, _tie_len(e), brakes)
 
 func _step(dt: float) -> void:
 	for e in ents:

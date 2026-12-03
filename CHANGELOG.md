@@ -6,6 +6,26 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A weld, which fixes an angle as well as a distance.** `tie`, `rod` and
+  `spring` all answer one question — how far apart are these two centres — and
+  leave the pair free to fold about each other and end up facing different
+  ways. `weld: 100` answers the other two as well: it remembers the bearing
+  between the centres in the first body's own frame and the difference between
+  their yaw when the joint is made, then holds all three with the same
+  inverse-mass weighting the contacts use. Spins are weighted by inverse
+  *inertia* instead, so a box that cannot turn is not swung round by a lighter
+  one that can; the speed constraint includes the sweep from the first body's
+  spin, or the pair shivers instead of turning together. The frame is measured
+  once — recomputing it every frame made the weld chase its own error, which is
+  why `Tied` now carries it as two fields and the generated page caches it on
+  the entity. Godot and LÖVE have no angular velocity, so there it holds the
+  two centres' relative place and copies the yaw; the same sentence with less
+  physics. `box3d` gained a pair of boards welded into one piece on the end of
+  a spinning rope, and `tools/test-weld.mjs` checks all three numbers after
+  five seconds (100.00 px, 0.015 rad bearing, 0.015 rad yaw); the Rust test
+  compares a weld against a rod under the same sideways hit, and both native
+  probes check the same claim. 600 frames cost 2.3–2.5 ms against 1.6–1.9 ms
+  before, with two more bodies in the level.
 - **A hit that is not a landing.** The solver kept only the vertical contacts,
   so a crate shoved into a wall, a swinging bag clipping a post and a door
   struck side-on all happened in silence: the world answered from below and

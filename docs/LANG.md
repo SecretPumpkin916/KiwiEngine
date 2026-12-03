@@ -460,15 +460,16 @@ boxes dropped on top of each other with 55 px of rope between them fall as two
 boxes until the rope goes taut. The tie is resolved once per frame by entity, so
 the order the solver happens to gather bodies in does not matter.
 
-#### A rod, and a spring
+#### A rod, a spring, and a weld
 
-The same line takes two other words:
+The same line takes three other words:
 
-| | pulls | pushes | stretches under load |
-|---|---|---|---|
-| `tie: 40` | yes | no | no |
-| `rod: 40` | yes | yes | no |
-| `spring: 40` | yes | yes | yes |
+| | pulls | pushes | stretches under load | fixes the angle |
+|---|---|---|---|---|
+| `tie: 40` | yes | no | no | no |
+| `rod: 40` | yes | yes | no | no |
+| `spring: 40` | yes | yes | yes | no |
+| `weld: 40` | yes | yes | no | **yes** |
 
 A **rod** is the rope with the "only stretch" test removed, so a row of rods is
 a structure rather than a chain — two bodies 30 px apart with 40 px of rod are
@@ -491,10 +492,22 @@ targets: they run different numbers of passes per frame, and a stiffness
 expressed as "a fraction of the error per pass" would have meant four different
 springs.
 
-One thing is still not simulated, and it is not a distance: an **angle**. A
-joint here can hold two bodies at arm's length but cannot stop them swinging
-around each other, so there is no hinge to limit and no weld that fixes a
-rotation.
+A **weld** fixes the third thing a joint can fix: not just how far apart two
+centres are, but where one sits in the other's own frame and which way they
+face. Two boards 100 px apart, one turning on a rope and one with no spin of
+its own, come round as a single piece instead of folding behind each other.
+The joint remembers three numbers from the frame it was made — the distance,
+the bearing in the first body's coordinates, and the difference between their
+yaw — and holds all three with the same inverse-mass weighting the contacts
+use; the spins are weighted by inverse *inertia*, because a box that cannot
+turn must not be swung round by a lighter one that can. The frame is measured
+once. Recomputing it every frame makes the weld chase its own error and the two
+halves drift apart forever.
+
+Godot and LÖVE carry no angular velocity, so there a weld keeps the two
+centres' relative place and copies the yaw across: the same sentence with less
+physics. What is still missing is a hinge that *limits* an angle — a door that
+stops at 90° — and any angle constraint between more than two bodies.
 
 #### Light
 

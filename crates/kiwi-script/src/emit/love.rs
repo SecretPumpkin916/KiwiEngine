@@ -215,6 +215,7 @@ end
 -- crates, and "the one above" is simply "the one spawned first".
 -- One field, three words: 0 is a rope, 1 a rod, 2 a spring.
 local function tie_kind(e)
+    if (e.weld or 0) > 0 then return 3 end
     if (e.spring or 0) > 0 then return 2 end
     if (e.rod or 0) > 0 then return 1 end
     return 0
@@ -223,7 +224,8 @@ end
 local function tie_len(e)
     if (e.tie or 0) > 0 then return e.tie end
     if (e.rod or 0) > 0 then return e.rod end
-    return e.spring or 0
+    if (e.spring or 0) > 0 then return e.spring end
+    return e.weld or 0
 end
 
 local function tied_to(e)
@@ -298,12 +300,48 @@ local function spring_all(h)
     end
 end
 
+-- A weld: two boxes that move as one piece. This solver has no angular
+-- velocity, so it holds the centres' relative place and copies the yaw across.
+-- That is the same claim the native build makes, minus the spin. The frame is
+-- remembered on the first pass and `weld:` keeps its meaning as a distance.
+local function weld_pair(a, b, length, brakes)
+    if not b._weld_frame then
+        local acx, acy = (a.x or 0) + (a.w or 0) / 2, (a.y or 0) + (a.h or 0) / 2
+        local bcx, bcy = (b.x or 0) + (b.w or 0) / 2, (b.y or 0) + (b.h or 0) / 2
+        local ox, oy = bcx - acx, bcy - acy
+        local d = math.sqrt(ox * ox + oy * oy)
+        if d > 0.0001 then ox, oy = ox / d * length, oy / d * length end
+        b._weld_frame = {{ ox, oy, (a.angle or 0) - (b.angle or 0) }}
+    end
+    local inv_a, inv_b = invmass(a), invmass(b)
+    local weight = inv_a + inv_b
+    if weight <= 0 then return end
+    local fr = b._weld_frame
+    local wantx = (a.x or 0) + (a.w or 0) / 2 + fr[1]
+    local wanty = (a.y or 0) + (a.h or 0) / 2 + fr[2]
+    local errx = wantx - ((b.x or 0) + (b.w or 0) / 2)
+    local erry = wanty - ((b.y or 0) + (b.h or 0) / 2)
+    local wa, wb = inv_a / weight, inv_b / weight
+    a.x, a.y = a.x - errx * wa, a.y - erry * wa
+    b.x, b.y = b.x + errx * wb, b.y + erry * wb
+    b.angle = (a.angle or 0) - fr[3]
+    if not brakes then return end
+    local rx = (a.vx or 0) - (b.vx or 0)
+    local ry = (a.vy or 0) - (b.vy or 0)
+    a.vx, a.vy = a.vx - rx * wa, a.vy - ry * wa
+    b.vx, b.vy = b.vx + rx * wb, b.vy + ry * wb
+end
+
 local function tie_all(brakes)
     for _, e in ipairs(ents) do
         if e.alive and tie_kind(e) ~= 2 then
             local other = tied_to(e)
             if other and other.alive then
-                tie_pair(other, e, tie_len(e), brakes)
+                if tie_kind(e) == 3 then
+                    weld_pair(other, e, tie_len(e), brakes)
+                else
+                    tie_pair(other, e, tie_len(e), brakes)
+                end
             end
         end
     end

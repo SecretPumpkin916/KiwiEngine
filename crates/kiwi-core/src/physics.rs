@@ -226,6 +226,13 @@ pub struct Tie {
     pub to: usize,
     pub len: f32,
     pub kind: TieKind,
+    /// A weld's frame: where `b` sat in `a`'s own coordinates when they were
+    /// joined (an angle in the xz plane), and how far their yaw differed. A
+    /// rope and a rod only care how far apart two centres are; a weld has to
+    /// remember which way they were pointing at the moment it was made.
+    /// Zero for the other joints.
+    pub bearing: f32,
+    pub rel: f32,
 }
 
 /// What is between two bodies.
@@ -237,6 +244,10 @@ pub enum TieKind {
     Rod,
     /// A force, not a correction: stretches under load and comes back.
     Spring,
+    /// One rigid thing: the distance, the direction between the centres and
+    /// the difference between their yaw are all fixed, so a pair of boxes
+    /// made with `weld:` turns as one piece instead of folding like a chain.
+    Weld,
 }
 
 /// How hard a spring pulls, per px of stretch, in px/s² per unit of mass. A
@@ -457,6 +468,91 @@ fn spring(a: &mut Body, b: &mut Body, len: f32, h: f32) {
     }
 }
 
+/// Keep the shortest turn between two yaw angles. Yaw accumulates as a body
+/// spins, so `b.angle - a.angle` can be several whole turns; without wrapping
+/// a weld would try to undo all of them in a single pass.
+fn wrap(a: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    let mut a = a % tau;
+    if a > std::f32::consts::PI {
+        a -= tau;
+    }
+    if a < -std::f32::consts::PI {
+        a += tau;
+    }
+    a
+}
+
+/// A weld: two boxes that move *and turn* as one piece.
+///
+/// A rod fixes the distance, which still leaves the pair free to fold about
+/// each other and to end up facing different ways. A weld fixes the whole
+/// relative pose: `b` has to sit at the same place in `a`'s frame, and `b`'s yaw
+/// has to stay the same amount ahead of `a`'s. Getting there is two
+/// corrections with the inverse-mass weighting the contacts already use, plus
+/// one on the spins — no parent, no compound body, just three numbers remembered
+/// from the frame the joint was made.
+fn weld(a: &mut Body, b: &mut Body, t: Tie, brakes: bool) {
+    let wsum = a.inv_mass + b.inv_mass;
+    let face = a.angle + t.bearing;
+    let want = [
+        a.p[0] + t.len * face.cos(),
+        a.p[1],
+        a.p[2] + t.len * face.sin(),
+    ];
+    if wsum > 0.0 {
+        for i in 0..3 {
+            let err = want[i] - b.p[i];
+            a.p[i] -= err * a.inv_mass / wsum;
+            b.p[i] += err * b.inv_mass / wsum;
+        }
+    }
+    // Spins are weighted by inverse *inertia*, not inverse mass: a box that
+    // cannot turn must not be swung round by a lighter one that can.
+    let ia = if a.inertia > 0.0 {
+        1.0 / a.inertia
+    } else {
+        0.0
+    };
+    let ib = if b.inertia > 0.0 {
+        1.0 / b.inertia
+    } else {
+        0.0
+    };
+    let twist = ia + ib;
+    if twist > 0.0 {
+        let err = wrap(a.angle + t.rel - b.angle);
+        a.angle -= err * ia / twist;
+        b.angle += err * ib / twist;
+        a.cos = a.angle.cos();
+        a.sin = a.angle.sin();
+        b.cos = b.angle.cos();
+        b.sin = b.angle.sin();
+    }
+    if !brakes {
+        return;
+    }
+    // One say on the speed per sub-step, like a rope's. The joint's end has to
+    // move with `a` — including the sweep from `a`'s spin — or the positional
+    // correction above fights the same velocity every frame and the pair
+    // shivers instead of turning together.
+    if twist > 0.0 {
+        let spin = b.omega - a.omega;
+        a.omega += spin * ia / twist;
+        b.omega -= spin * ib / twist;
+    }
+    if wsum > 0.0 {
+        let rx = b.p[0] - a.p[0];
+        let rz = b.p[2] - a.p[2];
+        let swept = [a.v[0] + a.omega * rz, a.v[1], a.v[2] - a.omega * rx];
+        for i in 0..3 {
+            let err = swept[i] - b.v[i];
+            a.v[i] -= err * a.inv_mass / wsum;
+            b.v[i] += err * b.inv_mass / wsum;
+        }
+    }
+}
+
 /// The corner of `b` furthest along `n` — the point that touches first.
 ///
 /// A collision's torque depends on *where* it happened, so an off-centre hit
@@ -671,7 +767,11 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
                 if let Some(t) = bodies[i].tie {
                     if t.kind != TieKind::Spring && t.to < bodies.len() && t.to != i {
                         let (mut a, mut b) = (bodies[t.to], bodies[i]);
-                        tie(&mut a, &mut b, t.len, t.kind == TieKind::Rod, false);
+                        if t.kind == TieKind::Weld {
+                            weld(&mut a, &mut b, t, false);
+                        } else {
+                            tie(&mut a, &mut b, t.len, t.kind == TieKind::Rod, false);
+                        }
                         bodies[t.to] = a;
                         bodies[i] = b;
                     }
@@ -697,9 +797,16 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
         }
         for i in 0..bodies.len() {
             if let Some(t) = bodies[i].tie {
+                // A spring is a force and was integrated with `h`. A weld
+                // keeps one say on the speed, like a rope's, but its say is
+                // the whole relative pose rather than one axis.
                 if t.kind != TieKind::Spring && t.to < bodies.len() && t.to != i {
                     let (mut a, mut b) = (bodies[t.to], bodies[i]);
-                    tie(&mut a, &mut b, t.len, t.kind == TieKind::Rod, true);
+                    if t.kind == TieKind::Weld {
+                        weld(&mut a, &mut b, t, true);
+                    } else {
+                        tie(&mut a, &mut b, t.len, t.kind == TieKind::Rod, true);
+                    }
                     bodies[t.to] = a;
                     bodies[i] = b;
                 }
@@ -744,7 +851,7 @@ pub fn integrate(
         Option<&Player>,
         Option<&mut AngularVelocity>,
         Option<&Rope>,
-        Option<&Tied>,
+        Option<&mut Tied>,
     )>,
 ) {
     let frame = time.delta_secs().min(MAX_FRAME);
@@ -867,22 +974,34 @@ pub fn integrate(
 
     // Ties last, because they are the only thing here that names another body:
     // a component holds an `Entity`, and an index is what the solver wants.
-    for (entity, _, _, _, _, _, _, _, _, _, _, _, _, _, tied) in q.iter() {
-        let Some(Tied { to, len, kind }) = tied else {
+    // A weld also fixes its frame the first time it is seen: measuring it
+    // again every frame would make the joint chase the error it is correcting.
+    for (entity, _, _, _, _, _, _, _, _, _, _, _, _, _, mut tied) in q.iter_mut() {
+        let Some(joint) = tied.as_mut() else {
             continue;
         };
         let Some(i) = order.iter().position(|e| *e == entity) else {
             continue;
         };
-        bodies[i].tie = order
+        let Some(p) = order
             .iter()
-            .position(|e| e == to)
+            .position(|e| *e == joint.to)
             .filter(|p| *p != i)
-            .map(|p| Tie {
-                to: p,
-                len: *len,
-                kind: *kind,
-            });
+        else {
+            continue;
+        };
+        if joint.bearing.is_nan() {
+            let (a, b) = (&bodies[p], &bodies[i]);
+            joint.bearing = (b.p[2] - a.p[2]).atan2(b.p[0] - a.p[0]) - a.angle;
+            joint.rel = b.angle - a.angle;
+        }
+        bodies[i].tie = Some(Tie {
+            to: p,
+            len: joint.len,
+            kind: joint.kind,
+            bearing: joint.bearing,
+            rel: joint.rel,
+        });
     }
 
     // The solver is pure; what it heard on the way is handed to the audio
@@ -1052,12 +1171,16 @@ mod tests {
             to: 0,
             len: 40.0,
             kind: TieKind::Rope,
+            bearing: 0.0,
+            rel: 0.0,
         });
         let mut two = box_at(30.0, 120.0, 2.0);
         two.tie = Some(Tie {
             to: 1,
             len: 40.0,
             kind: TieKind::Rope,
+            bearing: 0.0,
+            rel: 0.0,
         });
 
         let mut w = vec![anchor, one, two];
@@ -1094,6 +1217,8 @@ mod tests {
             to: 0,
             len: 55.0,
             kind: TieKind::Rope,
+            bearing: 0.0,
+            rel: 0.0,
         });
         let mut w = vec![top, bottom];
         solve_world(&mut w, 1.0 / 60.0);
@@ -1117,6 +1242,8 @@ mod tests {
                 to: 0,
                 len: 40.0,
                 kind,
+                bearing: 0.0,
+                rel: 0.0,
             });
             vec![a, b]
         };
@@ -1152,6 +1279,8 @@ mod tests {
                 to: 0,
                 len: 60.0,
                 kind,
+                bearing: 0.0,
+                rel: 0.0,
             });
             vec![anchor, weight]
         };
@@ -1558,6 +1687,80 @@ mod tests {
         assert!(
             heard.is_empty(),
             "a box scraping along a wall made noises: {heard:?}"
+        );
+    }
+
+    /// Two boxes 60 px apart, both free to turn, with the second one struck
+    /// sideways. No gravity, so only the joint and the impact decide what
+    /// happens to their relative pose.
+    fn joined_pair(kind: TieKind) -> Vec<Body> {
+        let mut a = box_at(0.0, 0.0, 4.0);
+        a.gravity = 0.0;
+        a.half = [8.0, 8.0, 8.0];
+        a.inertia = 40.0;
+        let mut b = box_at(60.0, 0.0, 4.0);
+        b.gravity = 0.0;
+        b.half = [8.0, 8.0, 8.0];
+        b.inertia = 40.0;
+        b.v[2] = 400.0;
+        b.tie = Some(Tie {
+            to: 0,
+            len: 60.0,
+            kind,
+            bearing: 0.0,
+            rel: 0.0,
+        });
+        vec![a, b]
+    }
+
+    #[test]
+    fn a_weld_keeps_the_whole_relative_pose() {
+        let mut w = joined_pair(TieKind::Weld);
+        for _ in 0..120 {
+            solve_world(&mut w, 1.0 / 60.0);
+        }
+        let (a, b) = (&w[0], &w[1]);
+        let dist = ((b.p[0] - a.p[0]).powi(2) + (b.p[2] - a.p[2]).powi(2)).sqrt();
+        let bearing = (b.p[2] - a.p[2]).atan2(b.p[0] - a.p[0]) - a.angle;
+        let rel = b.angle - a.angle;
+        assert!(
+            (dist - 60.0).abs() < 1.0,
+            "the weld stretched: {dist:.2} px"
+        );
+        assert!(
+            wrap(bearing).abs() < 0.03,
+            "the pair folded about each other: {:.3} rad",
+            wrap(bearing)
+        );
+        assert!(
+            wrap(rel).abs() < 0.01,
+            "the pair ended up facing different ways: {:.3} rad",
+            wrap(rel)
+        );
+        // A rigid pair shares one spin; a rod would leave the two turning
+        // independently even while it held their distance.
+        assert!(
+            (a.omega - b.omega).abs() < 0.01,
+            "the two halves spin apart: {} vs {}",
+            a.omega,
+            b.omega
+        );
+    }
+
+    #[test]
+    fn a_rod_folds_where_a_weld_does_not() {
+        let mut w = joined_pair(TieKind::Rod);
+        // A short window: over two seconds the free pair can swing all the
+        // way round and land anywhere, including almost back where it began.
+        for _ in 0..20 {
+            solve_world(&mut w, 1.0 / 60.0);
+        }
+        let (a, b) = (&w[0], &w[1]);
+        let heading = (b.p[2] - a.p[2]).atan2(b.p[0] - a.p[0]);
+        assert!(
+            heading.abs() > 0.5,
+            "a rod should let the pair swing round: {:.3} rad",
+            heading
         );
     }
 
