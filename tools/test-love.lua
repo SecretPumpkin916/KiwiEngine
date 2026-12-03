@@ -101,15 +101,25 @@ local weight = { part = "Weight", alive = true, x = 720, y = 200, w = 40, h = 40
 local bag = { part = "Bag", alive = true, x = 180, y = 150, w = 56, h = 56,
   fall = 900, mass = 6, hangs = 130, sway = -70, vx = 0, vy = 0, on_ground = false, angle = 0 }
 
+-- A chain of three: the top hangs from a hook, the rest hold it by a tie to
+-- the body before them. No rigid body anywhere — three numbers.
+local link_a = { part = "Link", _i = 8, alive = true, x = 600, y = 150, w = 34, h = 34,
+  fall = 900, mass = 3, hangs = 100, sway = -60, vx = 0, vy = 0, on_ground = false, angle = 0 }
+local link_b = { part = "Link", _i = 9, alive = true, x = 600, y = 190, w = 34, h = 34,
+  fall = 900, mass = 3, tie = 40, vx = 0, vy = 0, on_ground = false, angle = 0 }
+local link_c = { part = "Link", _i = 10, alive = true, x = 600, y = 230, w = 34, h = 34,
+  fall = 900, mass = 3, tie = 40, vx = 0, vy = 0, on_ground = false, angle = 0 }
+
 -- Every hand-built thing is in the same world, and a 3D world reads `z` on
 -- every body: a missing one is a crash in the middle of the first step.
-for _, e in ipairs({ floor, wall, crate, hero, pane, weight, bag }) do
+for _, e in ipairs({ floor, wall, crate, hero, pane, weight, bag, link_a, link_b, link_c }) do
   e.z = e.z or 0
   e.zspeed = e.zspeed or 0
 end
 
 for i = #ents, 1, -1 do ents[i] = nil end
 ents[1], ents[2], ents[3], ents[4], ents[5], ents[6], ents[7] = floor, wall, crate, hero, pane, weight, bag
+ents[8], ents[9], ents[10] = link_a, link_b, link_c
 
 -- Half a second of settling before the push starts. The sounds that matter
 -- (the crate landing) happen during it, so the count is taken from zero.
@@ -164,6 +174,21 @@ else
     fails[#fails + 1] = string.format(
       "the echo bounced at x %.1f, not on the wall at %.1f", reflect.at[1], wall.x)
   end
+end
+
+-- The chain held: three links, two ropes, no rigid body. A joint that opens
+-- by more than a few px is a visible gap in a 34 px link.
+local worst = 0
+for _, pair in ipairs({ { link_a, link_b }, { link_b, link_c } }) do
+  local ax, ay = pair[1].x + 17, pair[1].y + 17
+  local bx, by = pair[2].x + 17, pair[2].y + 17
+  worst = math.max(worst, math.abs(math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) - 40))
+end
+if worst > 6 then
+  fails[#fails + 1] = string.format("a chain joint opened by %.1f px", worst)
+end
+if math.abs(link_c.x - 600) < 15 then
+  fails[#fails + 1] = string.format("the chain never swung: bottom link x %.1f", link_c.x)
 end
 
 -- The rope held: the bag swung, but never further than its rope reaches.

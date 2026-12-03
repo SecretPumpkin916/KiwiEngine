@@ -56,7 +56,7 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     // ---- things ----
     let _ = writeln!(main, "local function build_things()");
     let _ = writeln!(main, "    local out = {{}}");
-    for t in &game.things {
+    for (index, t) in game.things.iter().enumerate() {
         let (x, y) = t.at.unwrap_or((0.0, 0.0));
         let fields: Vec<String> = t
             .fields
@@ -70,7 +70,7 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         };
         let _ = writeln!(
             main,
-            "    out[#out + 1] = {{ part = \"{}\", x = {x:.1}, y = {y:.1}, vx = 0, vy = 0, angle = 0, alive = true, on_ground = false, {depth}{} }}",
+            "    out[#out + 1] = {{ part = \"{}\", _i = {index}, x = {x:.1}, y = {y:.1}, vx = 0, vy = 0, angle = 0, alive = true, on_ground = false, {depth}{} }}",
             t.name,
             fields.join(", ")
         );
@@ -208,6 +208,57 @@ local function tether(e, brakes)
     if out > 0 then
         e.vx = (e.vx or 0) - nx * out
         e.vy = (e.vy or 0) - ny * out
+    end
+end
+
+-- The body this one is tied to, resolved once: a chain in a level is a row of
+-- crates, and "the one above" is simply "the one spawned first".
+local function tied_to(e)
+    if e._tie ~= nil then return e._tie end
+    e._tie = false
+    if (e.tie or 0) > 0 then
+        local i = e._i or 0
+        if i > 1 then e._tie = ents[i - 1] end
+    end
+    return e._tie
+end
+
+-- A rope between two bodies: the same rule as a rope to a hook, except this
+-- hook can move, so each end is pushed back by the other's share of the weight.
+local function tie_pair(a, b, length, brakes)
+    local inv_a, inv_b = invmass(a), invmass(b)
+    local weight = inv_a + inv_b
+    if weight <= 0 then return end
+    local ax, ay = a.x + (a.w or 0) / 2, a.y + (a.h or 0) / 2
+    local bx, by = b.x + (b.w or 0) / 2, b.y + (b.h or 0) / 2
+    local dx, dy = bx - ax, by - ay
+    local dist = math.sqrt(dx * dx + dy * dy)
+    if dist <= 0.0001 or dist <= length then return end
+    local nx, ny = dx / dist, dy / dist
+    local over = dist - length
+    local wa, wb = inv_a / weight, inv_b / weight
+    a.x = a.x + nx * over * wa
+    a.y = a.y + ny * over * wa
+    b.x = b.x - nx * over * wb
+    b.y = b.y - ny * over * wb
+    if not brakes then return end
+    local rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny
+    if rel > 0 then
+        a.vx = a.vx + nx * rel * wa
+        a.vy = a.vy + ny * rel * wa
+        b.vx = b.vx - nx * rel * wb
+        b.vy = b.vy - ny * rel * wb
+    end
+end
+
+local function tie_all(brakes)
+    for _, e in ipairs(ents) do
+        if e.alive then
+            local other = tied_to(e)
+            if other and other.alive then
+                tie_pair(other, e, e.tie or 0, brakes)
+            end
+        end
     end
 end
 
@@ -375,6 +426,8 @@ end"##
         end
     end
 
+    tie_all(false)
+
     for _, m in ipairs(ents) do
         if m.alive and (m.fall or 0) > 0 then
             for _, s in ipairs(ents) do
@@ -410,6 +463,7 @@ end"##
     for _, e in ipairs(ents) do
         if e.alive then tether(e, true) end
     end
+    tie_all(true)
     hear_landings()
     hear_steps(dt)
 end

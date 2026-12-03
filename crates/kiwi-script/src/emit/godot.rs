@@ -57,11 +57,11 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
     // ---- the things ----
     let _ = writeln!(main, "func build_things() -> Array:");
     let _ = writeln!(main, "\tvar out: Array = []");
-    for t in &game.things {
+    for (index, t) in game.things.iter().enumerate() {
         let (x, y) = t.at.unwrap_or((0.0, 0.0));
         let _ = writeln!(main, "\t#{}", t.name);
         let _ = writeln!(main, "\tout.append({{");
-        let _ = writeln!(main, "\t\t\"part\": \"{}\",", t.name);
+        let _ = writeln!(main, "\t\t\"part\": \"{}\", \"_i\": {},", t.name, index);
         let _ = writeln!(main, "\t\t\"x\": {x:.1}, \"y\": {y:.1},");
         let _ = writeln!(main, "\t\t\"vx\": 0.0, \"vy\": 0.0, \"angle\": 0.0,");
         if three_d {
@@ -1095,6 +1095,58 @@ func _tether(e, brakes: bool) -> void:
 		e["vx"] = e.get("vx", 0.0) - nx * out
 		e["vy"] = e.get("vy", 0.0) - ny * out
 
+# The body this one is tied to, resolved once: a chain in a level is a row of
+# crates, and "the one above" is simply "the one spawned first".
+func _tied(e):
+	if e.has("_tie"):
+		return e["_tie"]
+	e["_tie"] = null
+	if e.get("tie", 0.0) > 0.0:
+		var i: int = e.get("_i", -1)
+		if i > 0 and i - 1 < ents.size():
+			e["_tie"] = ents[i - 1]
+	return e["_tie"]
+
+# A rope between two bodies: the same rule as a rope to a hook, except this hook
+# can move, so each end is pushed back by the other's share of the weight.
+func _tie_pair(a, b, length: float, brakes: bool) -> void:
+	var inv_a: float = _invmass(a)
+	var inv_b: float = _invmass(b)
+	var weight: float = inv_a + inv_b
+	if weight <= 0.0:
+		return
+	var ac := Vector2(a["x"] + a.get("w", 0.0) / 2.0, a["y"] + a.get("h", 0.0) / 2.0)
+	var bc := Vector2(b["x"] + b.get("w", 0.0) / 2.0, b["y"] + b.get("h", 0.0) / 2.0)
+	var d := bc - ac
+	var dist: float = d.length()
+	if dist <= 0.0001 or dist <= length:
+		return
+	var n := d / dist
+	var over: float = dist - length
+	var wa: float = inv_a / weight
+	var wb: float = inv_b / weight
+	a["x"] += n.x * over * wa
+	a["y"] += n.y * over * wa
+	b["x"] -= n.x * over * wb
+	b["y"] -= n.y * over * wb
+	if not brakes:
+		return
+	var rel: float = (b.get("vx", 0.0) - a.get("vx", 0.0)) * n.x \
+		+ (b.get("vy", 0.0) - a.get("vy", 0.0)) * n.y
+	if rel > 0.0:
+		a["vx"] = a.get("vx", 0.0) + n.x * rel * wa
+		a["vy"] = a.get("vy", 0.0) + n.y * rel * wa
+		b["vx"] = b.get("vx", 0.0) - n.x * rel * wb
+		b["vy"] = b.get("vy", 0.0) - n.y * rel * wb
+
+func _tie_all(brakes: bool) -> void:
+	for e in ents:
+		if not e["alive"]:
+			continue
+		var other = _tied(e)
+		if other != null and other["alive"]:
+			_tie_pair(other, e, e.get("tie", 0.0), brakes)
+
 func _step(dt: float) -> void:
 	for e in ents:
 		if not e["alive"]:
@@ -1129,6 +1181,7 @@ __Z_CLAMP__
 		for m in ents:
 			if m["alive"]:
 				_tether(m, false)
+		_tie_all(false)
 		for m in ents:
 			if not m["alive"] or m.get("fall", 0.0) <= 0.0:
 				continue
@@ -1156,6 +1209,7 @@ __Z_REACH__
 	for m in ents:
 		if m["alive"]:
 			_tether(m, true)
+	_tie_all(true)
 	_hear_landings()
 	_hear_steps(dt)
 

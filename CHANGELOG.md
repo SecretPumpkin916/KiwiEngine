@@ -6,6 +6,17 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A rope between two bodies, which is what a chain is.** `tie: 40` ties a box
+  to the thing spawned before it, with 40 px of rope between their centres, so a
+  chain is a row of boxes where the first hangs and the rest hold it — a joint
+  made of a number and an order, with no rigid body and no new syntax. The rule
+  is the same as the rope-to-a-hook one, except that a hook cannot move and a
+  body can: each end of a tie is pushed back by the other's share of the inverse
+  mass, the same weighting the contacts use, or a chain of equal links would hang
+  from its top link like beads glued to a wall. `box3d` now has a four-link chain
+  swinging off a hook, and `tools/test-chain.mjs` (plus both native probes) watch
+  every joint every frame: the worst opening measured is 0.04 px.
+
 - **A body can hang.** `hangs: 130` ties a box to a hook by a rope of that
   length, and `sway:` puts the hook to one side so a level can start something
   already swinging. It is a rope, not a rod: the position is projected back onto

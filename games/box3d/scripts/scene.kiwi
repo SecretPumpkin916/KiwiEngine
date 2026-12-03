@@ -60,6 +60,21 @@ struct Pane {
     breaks: bool,
 }
 
+// A chain of four links. The top one hangs from a hook (so it starts off the
+// bottom of its arc and swings), and each of the others is tied to the one
+// spawned before it: `tie:` is the rope's length to the previous thing. That is
+// the whole of a joint in this language — a number, and an order.
+#[part]
+struct Link {
+    pos: Vec2,
+    fall: f32,
+    mass: f32,
+    body: Cube,
+    hangs: f32,
+    sway: f32,
+    tie: f32,
+}
+
 // A punchbag: a box on a rope. `hangs:` is how much rope there is, in px, and
 // `sway:` puts the hook to one side — which is how a level starts something
 // already swinging. Both are plain fields; the engine reads them, the language
@@ -139,6 +154,35 @@ spawn Pane at (700.0, 386.0, 0.0) {
     ground: true,
     glass: true,
     breaks: true,
+};
+
+spawn Link at (600.0, 150.0, -320.0) {
+    fall: 900.0,
+    mass: 3.0,
+    body: Cube { w: 34.0, h: 34.0, d: 34.0, color: "#7FD1AE" },
+    hangs: 100.0,
+    sway: -60.0,
+};
+
+spawn Link at (600.0, 190.0, -320.0) {
+    fall: 900.0,
+    mass: 3.0,
+    body: Cube { w: 34.0, h: 34.0, d: 34.0, color: "#6BC49C" },
+    tie: 40.0,
+};
+
+spawn Link at (600.0, 230.0, -320.0) {
+    fall: 900.0,
+    mass: 3.0,
+    body: Cube { w: 34.0, h: 34.0, d: 34.0, color: "#57B78A" },
+    tie: 40.0,
+};
+
+spawn Link at (600.0, 270.0, -320.0) {
+    fall: 900.0,
+    mass: 3.0,
+    body: Cube { w: 34.0, h: 34.0, d: 34.0, color: "#45A878" },
+    tie: 40.0,
 };
 
 // Hung with the hook 70 px to its left, so it starts off the bottom of its own

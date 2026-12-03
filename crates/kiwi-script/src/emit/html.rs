@@ -517,6 +517,41 @@ const RUNTIME: &str = r##"
     }
   }
 
+  // A rope between two bodies: the same rule as a rope to a hook, except that
+  // this hook can move, so each end is pushed back by the other's share of the
+  // weight. Without that a chain of equal links would hang from its top link
+  // like beads glued to a wall.
+  function tiePair(a, b, len, brakes) {
+    var weight = a.inv + b.inv;
+    if (weight <= 0) return;
+    var d = [b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]];
+    var dist = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (dist <= 1e-4 || dist <= len) return;
+    var n = [d[0] / dist, d[1] / dist, d[2] / dist];
+    var over = dist - len;
+    var wa = a.inv / weight, wb = b.inv / weight;
+    for (var i = 0; i < 3; i++) {
+      a.p[i] += n[i] * over * wa;
+      b.p[i] -= n[i] * over * wb;
+    }
+    if (!brakes) return;
+    // Only the speed that is stretching it; the rest is the swing.
+    var rel = (b.v[0] - a.v[0]) * n[0] + (b.v[1] - a.v[1]) * n[1] + (b.v[2] - a.v[2]) * n[2];
+    if (rel > 0) {
+      for (var i = 0; i < 3; i++) {
+        a.v[i] += n[i] * rel * wa;
+        b.v[i] -= n[i] * rel * wb;
+      }
+    }
+  }
+
+  function tieAll(bodies, brakes) {
+    for (var i = 0; i < bodies.length; i++) {
+      var t = bodies[i].tie;
+      if (t && t.p < bodies.length) tiePair(bodies[t.p], bodies[i], t.len, brakes);
+    }
+  }
+
   function solveWorld(bodies, dt) {
     var steps = Math.max(1, Math.min(256, Math.ceil(dt / MAX_STEP)));
     var h = dt / steps;
@@ -544,6 +579,7 @@ const RUNTIME: &str = r##"
       }
       for (var it = 0; it < ITER; it++) {
         for (var i = 0; i < bodies.length; i++) if (bodies[i].inv > 0) tieBody(bodies[i], false);
+        tieAll(bodies, false);
         for (var i = 0; i < bodies.length; i++) {
           for (var j = i + 1; j < bodies.length; j++) {
             resolvePair(bodies[i], bodies[j]);
@@ -552,6 +588,7 @@ const RUNTIME: &str = r##"
       }
       // The rope's say on the speed, once per sub-step.
       for (var i = 0; i < bodies.length; i++) if (bodies[i].inv > 0) tieBody(bodies[i], true);
+      tieAll(bodies, true);
       for (var i = 0; i < bodies.length; i++) {
         var b = bodies[i];
         if (b.inv > 0 && b.grounded && b.drag > 0) {
@@ -620,7 +657,12 @@ const RUNTIME: &str = r##"
         grounded: false,
         surface: null,
         hook: e.hook || null,
-        rope: e.rope || 0
+        rope: e.rope || 0,
+        // Tied to the body built just before this one: a chain in a level is a
+        // row of crates, and "the one above" is simply "the one spawned first".
+        tie: (numOf(e.fields.tie) > 0 && bodies.length > 0)
+          ? { p: bodies.length - 1, len: numOf(e.fields.tie) }
+          : null
       });
     }
 

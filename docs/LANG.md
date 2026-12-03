@@ -392,8 +392,45 @@ is still what makes it hard to shove, and the surface under it still decides
 what a landing sounds like. The hook does not follow the box — that is the whole
 difference between hanging and being dragged.
 
-Two bodies tied to each other, and anything that bends or dents, are still not
-simulated.
+#### A rope between two bodies
+
+`tie: 40` ties a body to **the thing spawned before it**, with 40 px of rope
+between their centres. That is the whole of a joint in this language: a number
+and an order. A chain is a row of boxes where the first one hangs and the rest
+hold it:
+
+```rust
+spawn Link at (600.0, 150.0, -320.0) {
+    fall: 900.0,
+    mass: 3.0,
+    body: Cube { w: 34.0, h: 34.0, d: 34.0, color: "#7FD1AE" },
+    hangs: 100.0,   // tied to the world
+    sway: -60.0,
+};
+
+spawn Link at (600.0, 190.0, -320.0) {
+    fall: 900.0,
+    mass: 3.0,
+    body: Cube { w: 34.0, h: 34.0, d: 34.0, color: "#6BC49C" },
+    tie: 40.0,      // tied to the link above
+};
+```
+
+The solver rule is the same one as a rope to a hook, with one difference:
+**mass**. A hook cannot move, so a rope to it moves one body. Another body has
+to be pushed back by as much as it pushed, so each end of a tie moves by the
+other's share of the inverse mass — exactly the weighting the contacts use.
+Without that a chain of equal links would hang from its top link like beads
+glued to a wall.
+
+`tie:` is a rope, so it holds things apart and never pushes them together: two
+boxes dropped on top of each other with 55 px of rope between them fall as two
+boxes until the rope goes taut. The tie is resolved once per frame by entity, so
+the order the solver happens to gather bodies in does not matter.
+
+Two things are still not simulated: anything that **bends or dents** (a rope is
+a distance, not a hinge — there is no angle to limit), and any joint that is
+*not* a rope: a weld, a spring with a rest length it pulls toward, a motor.
 
 #### Light
 
@@ -559,9 +596,8 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
 Still absent, and not claimed: more than two bounces (a third reflection would
 need its three crossings validated against each other, and the budget stops
 being obvious long before that), any **deformation** — a surface can break and
-be gone, but it cannot dent, bend or crack part-way — and any **joint between two
-bodies**: a rope ties a box to a point in the world, not to another box, so
-there are no chains. Diffraction is
+be gone, but it cannot dent, bend or crack part-way — and any **shape but a
+box**: every body in every target is an oriented cuboid. Diffraction is
 approximated by the corner detour, which is the right *shape* and not the right
 physics.
 

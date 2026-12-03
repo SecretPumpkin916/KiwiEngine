@@ -102,6 +102,18 @@ pub struct Rope {
     pub len: f32,
 }
 
+/// Part "tied to the thing before it": a rope between two bodies rather than
+/// between a body and the world.
+///
+/// A chain is a row of these, each holding the one above at arm's length. The
+/// entity is resolved to an index by the solver, which is the only place that
+/// knows the order the bodies were gathered in.
+#[derive(Component)]
+pub struct RopeTo {
+    pub to: Entity,
+    pub len: f32,
+}
+
 // ============================================================
 // Built-in part behaviour
 // ============================================================

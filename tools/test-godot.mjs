@@ -83,7 +83,18 @@ func _debug_frame(delta: float) -> void:
 			"w": 56.0, "h": 56.0, "d": 56.0, "fall": 900.0, "mass": 6.0,
 			"hangs": 130.0, "sway": -70.0, "vx": 0.0, "vy": 0.0,
 			"on_ground": false, "angle": 0.0}
-		ents = [floor_box, side, crate_box, hero, pane, weight, bag]
+		# A chain of three: the top hangs from a hook, the rest hold it by a tie
+		# to the body before them. No rigid body anywhere — three numbers.
+		var link_a = {"part": "Link", "_i": 7, "alive": true, "x": 600.0, "y": 150.0, "z": 0.0,
+			"w": 34.0, "h": 34.0, "d": 34.0, "fall": 900.0, "mass": 3.0,
+			"hangs": 100.0, "sway": -60.0, "vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
+		var link_b = {"part": "Link", "_i": 8, "alive": true, "x": 600.0, "y": 190.0, "z": 0.0,
+			"w": 34.0, "h": 34.0, "d": 34.0, "fall": 900.0, "mass": 3.0, "tie": 40.0,
+			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
+		var link_c = {"part": "Link", "_i": 9, "alive": true, "x": 600.0, "y": 230.0, "z": 0.0,
+			"w": 34.0, "h": 34.0, "d": 34.0, "fall": 900.0, "mass": 3.0, "tie": 40.0,
+			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
+		ents = [floor_box, side, crate_box, hero, pane, weight, bag, link_a, link_b, link_c]
 		# One frame later the reference values are taken: the crate is at rest and
 		# the player is standing.
 	if __t < 0.5:
@@ -99,6 +110,15 @@ func _debug_frame(delta: float) -> void:
 	if __t > 2.0:
 		var c = find("Block")
 		var w = find("Wall")
+		# The chain's joints: how far apart the three links are against the 40 px
+		# of rope that is supposed to be between them.
+		var link_gap := 0.0
+		for k in range(1, 3):
+			var prev = ents[7 + k - 1]
+			var here = ents[7 + k]
+			var ga := Vector2(prev["x"] + 17.0, prev["y"] + 17.0)
+			var gb := Vector2(here["x"] + 17.0, here["y"] + 17.0)
+			link_gap = max(link_gap, abs(ga.distance_to(gb) - 40.0))
 		var bag := find("Bag")
 		var bag_hook: Array = bag.get("_hook", [])
 		var bag_centre := Vector2(bag["x"] + 28.0, bag["y"] + 28.0)
@@ -121,6 +141,8 @@ func _debug_frame(delta: float) -> void:
 			"crate_y": c["y"],
 			"pane_alive": pane_alive,
 			"bag_x": bag["x"],
+			"link_gap": link_gap,
+			"link_c_x": ents[9]["x"],
 			"bag_reach": bag_reach,
 			"weight_y": weight_y,
 			"echoes": echoes_played,
@@ -195,6 +217,13 @@ if (!(got.bag_reach < 131)) {
 }
 if (!(Math.abs(got.bag_x - 180) > 10)) {
   fails.push(`the bag never swung: x = ${got.bag_x.toFixed(1)}`);
+}
+// 4d. The chain held: three links, two ropes, no rigid body.
+if (!(got.link_gap < 6)) {
+  fails.push(`a chain joint opened by ${got.link_gap.toFixed(1)} px`);
+}
+if (!(Math.abs(got.link_c_x - 600) > 15)) {
+  fails.push(`the chain never swung: bottom link x = ${got.link_c_x.toFixed(1)}`);
 }
 // 5. The pane of glass is gone, and the weight that broke it kept falling.
 if (got.pane_alive) {

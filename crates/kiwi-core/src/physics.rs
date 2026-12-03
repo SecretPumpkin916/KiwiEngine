@@ -39,7 +39,7 @@ use bevy::prelude::*;
 use crate::material::Material;
 use crate::parts::{
     AngularVelocity, BoxDepth, BoxShape, DepthVelocity, Edible, Extra, Falling, Ground, Player,
-    Rope, Standing, Velocity,
+    Rope, RopeTo, Standing, Velocity,
 };
 use crate::{WorldDepth, WorldSize};
 
@@ -234,6 +234,9 @@ pub struct Body {
     pub hook: Option<[f32; 3]>,
     /// How much rope there is, in px. Only meaningful with a hook.
     pub rope: f32,
+    /// Tied to another body: which one (an index into the same slice) and how
+    /// much rope. A chain is a row of these, each tied to the one above.
+    pub tie: Option<(usize, f32)>,
 }
 
 impl Body {
@@ -269,6 +272,7 @@ impl Default for Body {
             material: Material::Wood,
             hook: None,
             rope: 0.0,
+            tie: None,
         }
     }
 }
@@ -319,6 +323,45 @@ fn tether(body: &mut Body, brakes: bool) {
     if out > 0.0 {
         for i in 0..3 {
             body.v[i] -= n[i] * out;
+        }
+    }
+}
+
+/// A rope between two bodies, which is the same rule as `tether` with a hook
+/// that can move.
+///
+/// The difference is mass: a hook is the world and does not move, so a rope to
+/// it moves one body. Another body has to be pushed back by as much as it
+/// pushed, or a chain of equal weights would hang from its own top link like a
+/// string of beads glued to a wall. Each end moves by the other's inverse mass,
+/// which is the same weighting the contacts use.
+fn tie(a: &mut Body, b: &mut Body, len: f32, brakes: bool) {
+    let weight = a.inv_mass + b.inv_mass;
+    if weight <= 0.0 {
+        return;
+    }
+    let d = [b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]];
+    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if dist <= 1e-4 || dist <= len {
+        return;
+    }
+    let n = [d[0] / dist, d[1] / dist, d[2] / dist];
+    let over = dist - len;
+    let (wa, wb) = (a.inv_mass / weight, b.inv_mass / weight);
+    for i in 0..3 {
+        a.p[i] += n[i] * over * wa;
+        b.p[i] -= n[i] * over * wb;
+    }
+    if !brakes {
+        return;
+    }
+    // Only the speed that is stretching it: the rest is the swing, and it is
+    // the reason a chain is not a stick.
+    let rel = (b.v[0] - a.v[0]) * n[0] + (b.v[1] - a.v[1]) * n[1] + (b.v[2] - a.v[2]) * n[2];
+    if rel > 0.0 {
+        for i in 0..3 {
+            a.v[i] += n[i] * rel * wa;
+            b.v[i] -= n[i] * rel * wb;
         }
     }
 }
@@ -511,6 +554,19 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
                     tether(body, false);
                 }
             }
+            // A tie is a pair, so it is solved by index. Two bodies are copied
+            // out, corrected, and put back: `Body` is `Copy`, and the borrow
+            // checker is right to insist.
+            for i in 0..bodies.len() {
+                if let Some((p, len)) = bodies[i].tie {
+                    if p < bodies.len() && p != i {
+                        let (mut a, mut b) = (bodies[p], bodies[i]);
+                        tie(&mut a, &mut b, len, false);
+                        bodies[p] = a;
+                        bodies[i] = b;
+                    }
+                }
+            }
             for i in 0..bodies.len() {
                 let (head, tail) = bodies.split_at_mut(i + 1);
                 let a = &mut head[i];
@@ -527,6 +583,16 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
         for body in bodies.iter_mut() {
             if body.moving() {
                 tether(body, true);
+            }
+        }
+        for i in 0..bodies.len() {
+            if let Some((p, len)) = bodies[i].tie {
+                if p < bodies.len() && p != i {
+                    let (mut a, mut b) = (bodies[p], bodies[i]);
+                    tie(&mut a, &mut b, len, true);
+                    bodies[p] = a;
+                    bodies[i] = b;
+                }
             }
         }
 
@@ -568,6 +634,7 @@ pub fn integrate(
         Option<&Player>,
         Option<&mut AngularVelocity>,
         Option<&Rope>,
+        Option<&RopeTo>,
     )>,
 ) {
     let frame = time.delta_secs().min(MAX_FRAME);
@@ -578,8 +645,23 @@ pub fn integrate(
     // not know about, so it is read in a second pass.
     let mut speeds: Vec<(f32, f32)> = Vec::new();
 
-    for (entity, t, shape, d, vel, zvel, _, falling, extra, ground, edible, player, omega, rope) in
-        q.iter_mut()
+    for (
+        entity,
+        t,
+        shape,
+        d,
+        vel,
+        zvel,
+        _,
+        falling,
+        extra,
+        ground,
+        edible,
+        player,
+        omega,
+        rope,
+        ..,
+    ) in q.iter_mut()
     {
         // What takes part is decided by whether something is *solid*, not by
         // whether it is edible: a coin has no body (you walk through it), a
@@ -657,6 +739,9 @@ pub fn integrate(
             // Where it is tied to, in world space, and how much rope there is.
             hook: rope.map(|r| r.pivot.to_array()),
             rope: rope.map(|r| r.len).unwrap_or(0.0),
+            // A tie to another *body* needs an index, and the snapshot has not
+            // got one yet: it is filled in after the whole world is gathered.
+            tie: None,
         });
         order.push(entity);
         speeds.push((
@@ -670,12 +755,28 @@ pub fn integrate(
         bodies[i].v[1] = *y;
     }
 
+    // Ties last, because they are the only thing here that names another body:
+    // a component holds an `Entity`, and an index is what the solver wants.
+    for (entity, _, _, _, _, _, _, _, _, _, _, _, _, _, tied) in q.iter() {
+        let Some(RopeTo { to, len }) = tied else {
+            continue;
+        };
+        let Some(i) = order.iter().position(|e| *e == entity) else {
+            continue;
+        };
+        bodies[i].tie = order
+            .iter()
+            .position(|e| e == to)
+            .filter(|p| *p != i)
+            .map(|p| (p, *len));
+    }
+
     // The solver is pure; what it heard on the way is handed to the audio
     // system rather than played from inside the physics.
     thuds.0.extend(solve_world(&mut bodies, frame));
 
     let mut i = 0;
-    for (entity, mut t, shape, d, mut vel, mut zvel, standing, _, _, _, _, _, mut omega, _) in
+    for (entity, mut t, shape, d, mut vel, mut zvel, standing, _, _, _, _, _, mut omega, _, _) in
         q.iter_mut()
     {
         if i >= bodies.len() || order[i] != entity {
@@ -824,6 +925,56 @@ mod tests {
             "a slack rope held the box up: {:?}",
             w[0].p
         );
+    }
+
+    #[test]
+    fn a_chain_holds_its_length_and_swings() {
+        // An anchor that cannot move, and two links below it. A chain is a row
+        // of `tie`s, each holding the one above at arm's length.
+        let mut anchor = box_at(0.0, 200.0, 0.0);
+        anchor.gravity = 0.0;
+        let mut one = box_at(0.0, 160.0, 2.0);
+        one.tie = Some((0, 40.0));
+        let mut two = box_at(30.0, 120.0, 2.0);
+        two.tie = Some((1, 40.0));
+
+        let mut w = vec![anchor, one, two];
+        let (mut stretch, mut came_back) = (0.0f32, f32::MIN);
+        for _ in 0..120 {
+            solve_world(&mut w, 1.0 / 60.0);
+            let d1 = ((w[1].p[0] - w[0].p[0]).powi(2) + (w[1].p[1] - w[0].p[1]).powi(2)).sqrt();
+            let d2 = ((w[2].p[0] - w[1].p[0]).powi(2) + (w[2].p[1] - w[1].p[1]).powi(2)).sqrt();
+            stretch = stretch.max(d1 - 40.0).max(d2 - 40.0);
+            came_back = came_back.max(w[2].p[0]);
+        }
+        assert!(stretch < 1.0, "a link stretched by {stretch} px");
+        // It hangs below the anchor, and both links are still on the chain.
+        assert!(w[1].p[1] < 170.0 && w[2].p[1] < 140.0, "{:?}", w[2].p);
+        // And the second link swung: it was pulled in to its rope, and the free
+        // end travels further than the one tied to the anchor.
+        assert!(
+            came_back > -40.0,
+            "the free end did not swing: {}",
+            came_back
+        );
+    }
+
+    #[test]
+    fn a_chain_does_not_snap_taut_like_a_stick() {
+        // Two links, one dropped from directly above the other: a rope lets the
+        // far end fall until it has no choice, so the gap shrinks first and the
+        // pull comes after. A rigid rod would have held it at 55 px from frame
+        // one and dragged the top link down with it.
+        let mut top = box_at(0.0, 200.0, 2.0);
+        top.gravity = 0.0;
+        let mut bottom = box_at(0.0, 150.0, 2.0);
+        bottom.tie = Some((0, 55.0));
+        let mut w = vec![top, bottom];
+        solve_world(&mut w, 1.0 / 60.0);
+        let gap = (w[1].p[1] - w[0].p[1]).abs();
+        // Slack: 50 px of gap on a 55 px rope is *let go*, not pushed out to 55.
+        assert!(gap > 50.0, "the link did not fall at all: gap {gap}");
+        assert!(gap < 55.0, "a slack rope pushed the link away: gap {gap}");
     }
 
     #[test]

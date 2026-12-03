@@ -477,6 +477,9 @@ fn born(
     }
 
     let mut spawn_at: Option<Vec3> = None;
+    // The thing before this one, for `tie:` — a chain is a row of crates each
+    // holding the one above, and "above" is simply "spawned first".
+    let mut last: Option<Entity> = None;
 
     for t in &list.0 {
         // Top-left coordinates -> centre-origin coordinates.
@@ -579,6 +582,24 @@ fn born(
                 });
             }
         }
+        // Tied to the thing spawned just before it. A number is the rope's
+        // length, so `tie: 26` means "hold the previous box 26 px away".
+        if let Some(len) = t.fields.iter().find(|(n, _)| *n == "tie").map(|(_, v)| *v) {
+            if len > 0.0 {
+                match last {
+                    Some(to) => {
+                        e.insert(RopeTo {
+                            to,
+                            len: len as f32,
+                        });
+                    }
+                    None => warn!(
+                        "{} is tied to nothing: `tie:` wants a thing before it",
+                        t.name
+                    ),
+                }
+            }
+        }
         if !t.fields.is_empty() {
             let mut map = std::collections::BTreeMap::new();
             for (name, value) in &t.fields {
@@ -597,6 +618,7 @@ fn born(
             ));
         }
 
+        last = Some(e.id());
         info!("spawned {} at ({}, {})", t.name, t.x, t.y);
     }
 
