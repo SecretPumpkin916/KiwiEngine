@@ -327,6 +327,8 @@ end"##
                             local hit = m._impact or 0
                             m.vy = (hit > 200) and -hit * back or 0
                             m.on_ground = true
+                            -- What it landed on: the thud is made by that material.
+                            m._surface = s
                         end
                     end
                 end
@@ -422,26 +424,37 @@ local function to_source(samples)
     return love.audio.newSource(data, "static")
 end
 
-function build_sounds()
-    -- Three rooms, because a level is not one room: a closet, an ordinary room
-    -- and the open. Which one a sound is played in is measured when it happens,
-    -- from how far the nearest wall is (see `enclosure`).
-    local raw = {{
-        jump = synth(420, 660, 120, 1.6, 0.32),
-        land = synth(150, 90, 140, 2.4, 0.34),
-        bite = synth(880, 880, 60, 2.0, 0.22),
-    }}
-    -- Closet, corridor, room, open. A corridor's tail runs longer than a room's
-    -- even though its wall is nearer: it has somewhere to go.
-    local scales = {{ 0.5, 1.6, 1.0, 2.0 }}
-    for kind, dry in pairs(raw) do
-        local dull = dull_of(dry, 700)
-        local wet = {{}}
-        for i = 1, #scales do
-            wet[i] = {{ to_source(room(dry, scales[i])), to_source(room(dull, scales[i])) }}
-        end
-        SOUND[kind] = {{ dry = {{ to_source(dry), to_source(dull) }}, wet = wet }}
+-- Closet, corridor, room, open. A corridor's tail runs longer than a room's
+-- even though its wall is nearer: it has somewhere to go.
+local SCALES = {{ 0.5, 1.6, 1.0, 2.0 }}
+
+-- Dry, dull and one wet pair per room.
+local function bake(dry)
+    local dull = dull_of(dry, 700)
+    local wet = {{}}
+    for i = 1, #SCALES do
+        wet[i] = {{ to_source(room(dry, SCALES[i])), to_source(room(dull, SCALES[i])) }}
     end
+    return {{ dry = {{ to_source(dry), to_source(dull) }}, wet = wet }}
+end
+
+-- A landing is not one sound at a lower volume: stone knocks low and short,
+-- metal rings, glass ticks. Same numbers as `Material::impact` in kiwi-core.
+local IMPACTS = {{
+    wood = {{ 150, 90, 140, 2.4, 0.34 }},
+    stone = {{ 105, 58, 110, 3.0, 0.30 }},
+    glass = {{ 1400, 1050, 80, 2.2, 0.20 }},
+    metal = {{ 620, 540, 300, 0.9, 0.26 }},
+}}
+
+function build_sounds()
+    SOUND.jump = bake(synth(420, 660, 120, 1.6, 0.32))
+    SOUND.bite = bake(synth(880, 880, 60, 2.0, 0.22))
+    local lands = {{}}
+    for name, p in pairs(IMPACTS) do
+        lands[name] = bake(synth(p[1], p[2], p[3], p[4], p[5]))
+    end
+    SOUND.land = lands
 end
 
 -- `dullness` is how much of the sound arrives through a wall: the two dry
@@ -471,8 +484,9 @@ end
 -- `room` is 0, 1 or 2: a closet, a room, the open. `dullness` is how much of the
 -- sound arrives through a wall. The two dry buffers play at (1 - dullness) and
 -- dullness, and the two wet ones at 22 % of those.
-play = function(kind, gain, dullness, pitch, x, room)
+play = function(kind, gain, dullness, pitch, x, room, mat)
     local pair = SOUND[kind]
+    if pair and pair.wood then pair = pair[mat] or pair.wood end
     if not pair or gain <= 0.004 then return end
     local WET = 0.22
     local wet = pair.wet[math.min(3, math.max(1, (room or 1) + 1))]
@@ -513,6 +527,15 @@ material_of = function(e)
     if e.stone then return MATERIALS.stone end
     if e.glass then return MATERIALS.glass end
     return MATERIALS.wood
+end
+
+-- The name a landing is baked under.
+local function mat_name(e)
+    if not e then return "wood" end
+    if e.metal then return "metal" end
+    if e.stone then return "stone" end
+    if e.glass then return "glass" end
+    return "wood"
 end
 
 -- A player is not made of anything: it lands, it does not bounce.
@@ -676,6 +699,7 @@ hear_landings = function()
                     dull = dullness,
                     pitch = 1 + (e._impact or 0) / 2400,
                     room = room,
+                    mat = mat_name(e._surface),
                 }}
             end
         end
@@ -683,7 +707,7 @@ hear_landings = function()
     table.sort(hits, function(a, b) return a.gain > b.gain end)
     for i = 1, math.min(#hits, MAX_THUDS) do
         local h = hits[i]
-        play("land", h.gain, h.dull, h.pitch, h.x, h.room)
+        play("land", h.gain, h.dull, h.pitch, h.x, h.room, h.mat)
     end
 end
 

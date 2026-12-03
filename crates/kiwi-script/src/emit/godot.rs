@@ -587,18 +587,33 @@ func _wav(samples: PackedFloat32Array) -> AudioStreamWAV:
 # though its wall is nearer: it has somewhere to go.
 const ROOM_SCALES := [0.5, 1.6, 1.0, 2.0]
 
+# A landing is not one sound at a lower volume: stone knocks low and short, metal
+# rings, glass ticks. Same frequency/decay table as `Material::impact` in
+# kiwi-core, so all four targets answer a steel plate with the same note.
+const IMPACTS := {
+	"wood": [150.0, 90.0, 140, 2.4, 0.34],
+	"stone": [105.0, 58.0, 110, 3.0, 0.30],
+	"glass": [1400.0, 1050.0, 80, 2.2, 0.20],
+	"metal": [620.0, 540.0, 300, 0.9, 0.26],
+}
+
+func _bake(dry: PackedFloat32Array) -> Dictionary:
+	var dull := _dull(dry, 700.0)
+	var wet: Array = []
+	for scale in ROOM_SCALES:
+		wet.append([_wav(_room(dry, scale)), _wav(_room(dull, scale))])
+	return {"dry": [_wav(dry), _wav(dull)], "wet": wet}
+
 func build_sounds() -> void:
-	for pair in [
-		["jump", _synth(420.0, 660.0, 120, 1.6, 0.32)],
-		["land", _synth(150.0, 90.0, 140, 2.4, 0.34)],
-		["bite", _synth(880.0, 880.0, 60, 2.0, 0.22)],
-	]:
-		var dry: PackedFloat32Array = pair[1]
-		var dull := _dull(dry, 700.0)
-		var wet: Array = []
-		for scale in ROOM_SCALES:
-			wet.append([_wav(_room(dry, scale)), _wav(_room(dull, scale))])
-		sounds[pair[0]] = {"dry": [_wav(dry), _wav(dull)], "wet": wet}
+	sounds["jump"] = _bake(_synth(420.0, 660.0, 120, 1.6, 0.32))
+	sounds["bite"] = _bake(_synth(880.0, 880.0, 60, 2.0, 0.22))
+	# One landing per material, all of them baked: a landing on stone has to be
+	# a knock, and there is no pitch that turns a knock into a ring.
+	var lands := {}
+	for name in IMPACTS:
+		var p: Array = IMPACTS[name]
+		lands[name] = _bake(_synth(p[0], p[1], p[2], p[3], p[4]))
+	sounds["land"] = lands
 
 # `dull` is how much of the sound should arrive through a wall, 0..1: the two dry
 # buffers are played at (1 - dull) and dull, and the two wet ones at 22 % of
@@ -617,15 +632,18 @@ func _spawn(stream, x: float, y: float, z: float, level: float, pitch: float) ->
 	p.play()
 
 func _play(kind: String, x: float, y: float, z: float, gain: float,
-		dull: float, pitch: float, room := 1) -> void:
+		dull: float, pitch: float, room := 1, mat := "wood") -> void:
 	if gain <= 0.004 or not sounds.has(kind):
 		return
 	# Dry and wet, each split between bright and dull by how occluded it is. The
 	# wet pair is the same sound after the room, at 22 %: a muffled sound in a
 	# room is still in a room.
 	const WET := 0.22
-	var dry = sounds[kind]["dry"]
-	var wet = sounds[kind]["wet"][room]
+	var bank = sounds[kind]
+	if bank.has("wood"):
+		bank = bank[mat] if bank.has(mat) else bank["wood"]
+	var dry = bank["dry"]
+	var wet = bank["wet"][room]
 	for i in range(2):
 		var level: float = gain * ((1.0 - dull) if i == 0 else dull)
 		if level <= 0.004:
@@ -827,6 +845,8 @@ __Z_REACH__
 					var hit: float = m.get("_impact", 0.0)
 					m["vy"] = -hit * back if hit > 200.0 else 0.0
 					m["on_ground"] = true
+					# What it landed on, so the thud is made by that material.
+					m["_surface"] = s
 	_hear_landings()
 
 # Every box that found a floor this step makes a noise, and how much of it
@@ -850,7 +870,8 @@ func _hear_landings() -> void:
 		var heard := _hear(e)
 		var gain: float = heard.x * impact
 		if gain > AUDIBLE:
-			hits.append({"e": e, "gain": gain, "dull": heard.y, "pitch": pitch, "room": int(heard.z)})
+			hits.append({"e": e, "gain": gain, "dull": heard.y, "pitch": pitch,
+				"room": int(heard.z), "mat": _mat_name(e.get("_surface", null))})
 	hits.sort_custom(func(a, b): return a["gain"] > b["gain"])
 	for i in range(mini(hits.size(), MAX_THUDS)):
 		var h = hits[i]
@@ -859,7 +880,7 @@ func _hear_landings() -> void:
 			e["x"] + e.get("w", 0.0) / 2.0,
 			e["y"] + e.get("h", 0.0),
 			e.get("z", 0.0),
-			h["gain"], h["dull"], h["pitch"], h["room"])
+			h["gain"], h["dull"], h["pitch"], h["room"], h["mat"])
 
 # ---- acoustics ----
 #
@@ -890,6 +911,17 @@ func _material(e) -> Array:
 	if _flag(e, "glass"):
 		return [0.35, 0.3, 0.3, 0.25]
 	return [1.0, 1.0, 1.0, 0.12]
+
+func _mat_name(e) -> String:
+	if e == null:
+		return "wood"
+	if _flag(e, "metal"):
+		return "metal"
+	if _flag(e, "stone"):
+		return "stone"
+	if _flag(e, "glass"):
+		return "glass"
+	return "wood"
 
 # A player is not made of anything: it lands, it does not bounce.
 func _restitution(e) -> float:

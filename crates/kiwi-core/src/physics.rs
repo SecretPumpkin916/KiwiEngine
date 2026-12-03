@@ -173,6 +173,10 @@ pub struct Thud {
     pub at: [f32; 3],
     /// How fast it was going when it stopped, px/s.
     pub impact: f32,
+    /// What it landed *on*. A crate hitting stone and the same crate hitting a
+    /// steel plate are different events, and the difference is here rather than
+    /// in the material of the thing that fell.
+    pub material: Material,
 }
 
 /// The thuds produced this frame, waiting to be heard.
@@ -200,6 +204,9 @@ pub struct Body {
     pub gravity: f32,
     /// Fraction of the approach speed returned on impact.
     pub bounce: f32,
+    /// What it is made of. Sound uses it through the `Thud` it lands with;
+    /// physics uses it as the default friction and restitution.
+    pub material: Material,
     /// How fast horizontal speed bleeds away while standing. Zero for anything
     /// a rule drives (the player, a conveyor), because a rule sets that speed
     /// again next frame and friction would be a fight it always loses.
@@ -230,6 +237,27 @@ impl Body {
         self.angle = angle;
         self.cos = angle.cos();
         self.sin = angle.sin();
+    }
+}
+
+impl Default for Body {
+    fn default() -> Self {
+        Self {
+            p: [0.0; 3],
+            half: [0.0; 3],
+            v: [0.0; 3],
+            inv_mass: 0.0,
+            gravity: 0.0,
+            bounce: 0.0,
+            drag: 0.0,
+            angle: 0.0,
+            cos: 1.0,
+            sin: 0.0,
+            omega: 0.0,
+            inertia: 0.0,
+            grounded: false,
+            material: Material::Wood,
+        }
     }
 }
 
@@ -337,7 +365,14 @@ fn resolve(a: &mut Body, b: &mut Body) -> Option<Thud> {
     let mut thud = None;
     if vn < 0.0 && n[1].abs() > 0.5 && -vn > THUD_MIN {
         let at = if a.moving() { a.p } else { b.p };
-        thud = Some(Thud { at, impact: -vn });
+        // The surface is whichever body is *underneath*: `n` points from b to
+        // a, so a positive y means a is on top and b is the floor.
+        let material = if n[1] > 0.0 { b.material } else { a.material };
+        thud = Some(Thud {
+            at,
+            impact: -vn,
+            material,
+        });
     }
     if vn < 0.0 {
         let e = a.bounce.max(b.bounce);
@@ -540,6 +575,7 @@ pub fn integrate(
                 0.0
             },
             grounded: false,
+            material,
         });
         order.push(entity);
         speeds.push((
@@ -616,19 +652,8 @@ mod tests {
 
     fn floor() -> Body {
         Body {
-            p: [0.0, 0.0, 0.0],
             half: [480.0, 16.0, 0.0],
-            v: [0.0; 3],
-            inv_mass: 0.0,
-            gravity: 0.0,
-            bounce: 0.0,
-            drag: 0.0,
-            angle: 0.0,
-            cos: 1.0,
-            sin: 0.0,
-            omega: 0.0,
-            inertia: 0.0,
-            grounded: false,
+            ..Default::default()
         }
     }
 
@@ -642,17 +667,9 @@ mod tests {
         Body {
             p: [x, y, 0.0],
             half: [8.0, 8.0, 0.0],
-            v: [0.0; 3],
             inv_mass: if mass > 0.0 { 1.0 / mass } else { 0.0 },
             gravity: 900.0,
-            bounce: 0.0,
-            drag: 0.0,
-            angle: 0.0,
-            cos: 1.0,
-            sin: 0.0,
-            omega: 0.0,
-            inertia: 0.0,
-            grounded: false,
+            ..Default::default()
         }
     }
 
@@ -680,17 +697,7 @@ mod tests {
         let wall = Body {
             p: [50.0, 0.0, 0.0],
             half: [4.0, 200.0, 0.0],
-            v: [0.0; 3],
-            inv_mass: 0.0,
-            gravity: 0.0,
-            bounce: 0.0,
-            drag: 0.0,
-            angle: 0.0,
-            cos: 1.0,
-            sin: 0.0,
-            omega: 0.0,
-            inertia: 0.0,
-            grounded: false,
+            ..Default::default()
         };
         let mut b = box_at(0.0, 0.0, 20.0);
         b.gravity = 0.0;
@@ -893,17 +900,7 @@ mod tests {
         let post = Body {
             p: [80.0, 0.0, 0.0],
             half: [6.0, 6.0, 6.0],
-            v: [0.0; 3],
-            inv_mass: 0.0,
-            gravity: 0.0,
-            bounce: 0.0,
-            drag: 0.0,
-            angle: 0.0,
-            cos: 1.0,
-            sin: 0.0,
-            omega: 0.0,
-            inertia: 0.0,
-            grounded: false,
+            ..Default::default()
         };
         let plank = Body {
             p: [0.0, 0.0, 0.0],
@@ -911,14 +908,10 @@ mod tests {
             v: [200.0, 0.0, 0.0],
             inv_mass: 1.0 / 20.0,
             gravity: 0.0,
-            bounce: 0.0,
-            drag: 0.0,
-            angle: 0.0,
-            cos: 1.0,
-            sin: 0.0,
-            omega: 0.0,
-            inertia: 20.0 * (120.0 * 120.0 + 16.0 * 16.0) / 12.0,
-            grounded: false,
+            // I = m(w² + d²)/12 for a 120x16 plank of 20 kg, so the lever arm
+            // has something to turn against.
+            inertia: 20.0 * (120.0f32 * 120.0 + 16.0 * 16.0) / 12.0,
+            ..Default::default()
         };
         let mut w = vec![plank, post];
         solve_world(&mut w, 0.5);
@@ -965,21 +958,41 @@ mod tests {
     }
 
     #[test]
+    fn a_thud_remembers_what_it_landed_on() {
+        // A steel box landing on stone: the *surface* is what is heard, not the
+        // thing that fell.
+        let mut stone = floor();
+        stone.material = Material::Stone;
+        let mut b = cube_at(0.0, 100.0, 20.0);
+        b.material = Material::Metal;
+        let mut w = vec![stone, b];
+        let mut heard = Vec::new();
+        for _ in 0..120 {
+            heard.extend(solve_world(&mut w, 1.0 / 60.0));
+        }
+        assert!(!heard.is_empty(), "a landing in silence");
+        assert_eq!(heard[0].material, Material::Stone);
+
+        // And the other way round: a wooden crate on a metal plate reports the
+        // plate.
+        let mut plate = floor();
+        plate.material = Material::Metal;
+        let mut b = cube_at(0.0, 100.0, 20.0);
+        b.material = Material::Wood;
+        let mut w = vec![plate, b];
+        let mut heard = Vec::new();
+        for _ in 0..120 {
+            heard.extend(solve_world(&mut w, 1.0 / 60.0));
+        }
+        assert_eq!(heard[0].material, Material::Metal);
+    }
+
+    #[test]
     fn sliding_into_a_wall_is_a_contact_not_a_thud() {
         let wall = Body {
             p: [40.0, 0.0, 0.0],
             half: [10.0, 40.0, 40.0],
-            v: [0.0; 3],
-            inv_mass: 0.0,
-            gravity: 0.0,
-            bounce: 0.0,
-            drag: 0.0,
-            angle: 0.0,
-            omega: 0.0,
-            inertia: 0.0,
-            cos: 1.0,
-            sin: 0.0,
-            grounded: false,
+            ..Default::default()
         };
         let mut w = vec![wall, cube_at(0.0, 0.0, 20.0)];
         w[1].v = [900.0, 0.0, 0.0];

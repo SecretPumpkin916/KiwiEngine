@@ -146,11 +146,11 @@ if panned.model ~= "none" then
   fails[#fails + 1] = string.format(
     "distance is being attenuated twice in LÖVE: model = %s", tostring(panned.model))
 end
--- Three sounds, two dry buffers each and four rooms of two wet buffers:
--- 3 * (2 + 8) = 30.
-if sounds_built < 30 then
+-- Jump, bite, and one landing per material: 6 sounds, each with two dry buffers
+-- and four rooms of two wet buffers: 6 * (2 + 8) = 60.
+if sounds_built < 60 then
   fails[#fails + 1] = string.format(
-    "%d buffers were baked, expected 30 (three sounds, two dry and four rooms)", sounds_built)
+    "%d buffers were baked, expected 60 (six sounds, two dry and four rooms)", sounds_built)
 end
 
 if #fails > 0 then

@@ -34,7 +34,73 @@ pub enum Material {
     Metal,
 }
 
+/// How a material sounds when something hits it.
+///
+/// A landing is not one sound with the volume turned down: a stone floor answers
+/// with a short, low knock, a steel plate rings, a window ticks. Those are
+/// different waveforms, not different gains, so each material gets its own
+/// synthesised thud — the same no-assets rule as every other sound here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Impact {
+    /// Frequency it starts at, Hz.
+    pub from: f32,
+    /// Frequency it falls to over the length of the sound.
+    pub to: f32,
+    /// How long it lasts, ms.
+    pub ms: u32,
+    /// Decay exponent: higher is a shorter, deader knock.
+    pub decay: f32,
+    /// Peak level, before distance and occlusion.
+    pub level: f32,
+}
+
 impl Material {
+    pub const ALL: [Material; 4] = [
+        Material::Wood,
+        Material::Stone,
+        Material::Glass,
+        Material::Metal,
+    ];
+
+    /// What this material sounds like when hit.
+    pub fn impact(self) -> Impact {
+        match self {
+            // Wood: the sound the engine already had. A dull knock that falls.
+            Material::Wood => Impact {
+                from: 150.0,
+                to: 90.0,
+                ms: 140,
+                decay: 2.4,
+                level: 0.34,
+            },
+            // Stone: lower, shorter, deader. It is the floor, and floors do not
+            // ring.
+            Material::Stone => Impact {
+                from: 105.0,
+                to: 58.0,
+                ms: 110,
+                decay: 3.0,
+                level: 0.30,
+            },
+            // Glass: a bright tick with almost no body.
+            Material::Glass => Impact {
+                from: 1400.0,
+                to: 1050.0,
+                ms: 80,
+                decay: 2.2,
+                level: 0.20,
+            },
+            // Metal: higher than wood and slow to decay — a plate rings.
+            Material::Metal => Impact {
+                from: 620.0,
+                to: 540.0,
+                ms: 300,
+                decay: 0.9,
+                level: 0.26,
+            },
+        }
+    }
+
     /// How much of the straight path this material blocks, relative to wood.
     pub fn opacity(self) -> f32 {
         match self {
@@ -120,6 +186,30 @@ mod tests {
         assert!(Material::Glass.friction() < Material::Metal.friction());
         assert!(Material::Metal.restitution() > Material::Glass.restitution());
         assert!(Material::Stone.restitution() < Material::Wood.restitution());
+    }
+
+    #[test]
+    fn every_material_answers_with_its_own_impact() {
+        let wood = Material::Wood.impact();
+        let stone = Material::Stone.impact();
+        let glass = Material::Glass.impact();
+        let metal = Material::Metal.impact();
+
+        // Stone is the lowest and the shortest; glass the highest and the
+        // briefest; metal rings longest.
+        assert!(stone.from < wood.from);
+        assert!(stone.ms < wood.ms);
+        assert!(glass.from > wood.from * 5.0);
+        assert!(glass.ms < wood.ms);
+        assert!(metal.ms > wood.ms * 2);
+
+        // None of them is the same sound as another, which is the point.
+        let all = [wood, stone, glass, metal];
+        for i in 0..all.len() {
+            for j in (i + 1)..all.len() {
+                assert_ne!(all[i], all[j], "two materials share an impact");
+            }
+        }
     }
 
     #[test]

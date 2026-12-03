@@ -438,6 +438,14 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   having: a crate falling behind a wall is the one sound that proves the wall is
   there. A landing is louder the harder the fall (`0.25 + 0.75·v/900`), and only
   a *vertical* contact counts: sliding along a wall is not a landing.
+- **What it landed on is the sound.** `Thud` carries the material of the surface,
+  not of the thing that fell, and there are four synthesised landings: wood
+  knocks (150→90 Hz, 140 ms), stone knocks lower and deader (105→58, 110 ms),
+  glass ticks (1400→1050, 80 ms), metal rings (620→540, 300 ms). These are
+  different waveforms, not one waveform at four volumes — no pitch shift turns a
+  knock into a ring. The numbers live in `Material::impact` and are repeated in
+  the browser, Godot and LÖVE, so a steel plate answers with the same note in
+  every target.
 - **A budget, not a queue.** A collapsing shelf is eight boxes at once, and
   eight thuds is a click. Each frame keeps the four loudest landings and drops
   anything below 0.01 gain — "loudest" measured the way the mixer will hear it,
@@ -453,7 +461,8 @@ Still absent, and not claimed: a room whose *geometry* shapes the tail — four
 rays can tell a corridor from a cupboard, but not where the reflections come
 from, so nothing bounces off a specific surface — and materials that behave
 differently beyond friction, restitution and two acoustic numbers: no
-deformation, no breaking, no material-specific impact sample. Diffraction is approximated by the corner
+deformation and no breaking: a wall can be heard and felt, but not destroyed.
+Diffraction is approximated by the corner
 detour, which is the right *shape* and not the right physics.
 
 #### Materials

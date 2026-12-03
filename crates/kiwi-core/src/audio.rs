@@ -40,7 +40,7 @@ use std::collections::HashMap;
 use crate::acoustics::{self, Material, Room, Wall};
 use crate::parts::{BoxDepth, BoxShape, Extra, Player, Velocity};
 use crate::physics::{Aabb, Thud, Thuds};
-use crate::{Score, WorldSize};
+use crate::Score;
 
 /// The listener's distance at which a sound still plays at full volume (px).
 /// Everything further away is quieter by the inverse-square law.
@@ -269,10 +269,13 @@ impl Voice {
 const WET: f32 = 0.22;
 
 /// The three sounds, plus enough memory to notice an event.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct Sound {
     pub jump: Voice,
-    pub land: Voice,
+    /// One landing per material, indexed by `Material`'s discriminant. A crate
+    /// on stone and the same crate on a steel plate are different events, so
+    /// they are different sounds — baked, not pitch-shifted.
+    pub lands: [Voice; 4],
     pub bite: Voice,
     /// What each player was doing last frame. A jump is a *change* in vertical
     /// speed, and `Velocity` is rewritten every frame, so a change has to be
@@ -281,25 +284,35 @@ pub struct Sound {
     last_score: u32,
 }
 
+impl Default for Sound {
+    fn default() -> Self {
+        Self {
+            jump: Voice::default(),
+            lands: std::array::from_fn(|_| Voice::default()),
+            bite: Voice::default(),
+            last: HashMap::new(),
+            last_score: 0,
+        }
+    }
+}
+
 /// Build the waveforms once, and put two ears at the centre of the screen.
-pub fn setup_sounds(
-    mut sound: ResMut<Sound>,
-    mut assets: ResMut<Assets<AudioSource>>,
-    world: Res<WorldSize>,
-) {
+pub fn setup_sounds(mut sound: ResMut<Sound>, mut assets: ResMut<Assets<AudioSource>>) {
     // A jump goes up: 420 -> 660 Hz over 120 ms.
     let jump = sweep(420.0, 660.0, 120, 1.6, 0.32);
-    // A landing goes down, and is duller because a thud is mostly low.
-    let land = sweep(150.0, 90.0, 140, 2.4, 0.34);
     // A coin is two short bright tones, a fifth apart.
     let mut bite = sweep(880.0, 880.0, 55, 2.0, 0.22);
     bite.extend(sweep(1320.0, 1320.0, 90, 1.8, 0.22));
 
-    let _ = world;
     sound.jump = Voice::bake(&mut assets, &jump);
-    sound.land = Voice::bake(&mut assets, &land);
+    // One landing per material: stone knocks, metal rings, glass ticks.
+    for material in Material::ALL {
+        let i = material.impact();
+        sound.lands[material as usize] =
+            Voice::bake(&mut assets, &sweep(i.from, i.to, i.ms, i.decay, i.level));
+    }
     sound.bite = Voice::bake(&mut assets, &bite);
-    info!("sounds: jump, land, bite — bright, dull, and a room (synthesised, no assets)");
+    info!("sounds: jump, 4 landings (wood/stone/glass/metal), bite — in a room, no assets");
 }
 
 /// How loud a landing is, and how dull: the solver's impact, the distance from
@@ -481,7 +494,7 @@ pub fn hear_events(
         let pitch = 1.0 + thud.impact / GAME_SOUND_SPEED;
         play(
             &mut commands,
-            &sound.land,
+            &sound.lands[thud.material as usize],
             Vec3::from(thud.at),
             gain,
             dull,
@@ -565,10 +578,12 @@ mod tests {
         let loud = Thud {
             at: [40.0, 0.0, 0.0],
             impact: 900.0,
+            material: Material::Wood,
         };
         let quiet = Thud {
             at: [3_000.0, 0.0, 0.0],
             impact: 200.0,
+            material: Material::Wood,
         };
         // Twelve thuds at once: only the loudest few are played, and the quiet
         // far-away ones are dropped rather than queued.

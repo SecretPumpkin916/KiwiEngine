@@ -6,6 +6,22 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A landing is made by what it lands on.** `Thud` now carries the surface's
+  material, and each material gets its own synthesised impact — stone knocks low
+  and dead, metal rings for 300 ms, glass ticks at 1.4 kHz — instead of the same
+  thud at a different volume. Four waveforms, one per material, in all four
+  targets; the table is `Material::impact` and the numbers are repeated number
+  for number in the browser, Godot and LÖVE.
+- **A real bug in the browser build: every sound was NaN.** The panning code in
+  the generated page declared `var p = a.createStereoPanner()`, and `var`
+  hoists: it shadowed the outer `p` (the pitch), so every
+  `frequency.setValueAtTime(f0 * p)` was `setValueAtTime(NaN)`. The headless
+  audio test now reads the oscillator frequency the page actually sets, which is
+  how this was found.
+- **`Body` gained a material and a `Default`.** The solver reads friction and
+  bounce from it, and test bodies are now `..Default::default()` instead of six
+  fields of zeros.
+
 - **A corridor is not a cupboard.** The room used to be one number: how far the
   nearest wall is. That cannot tell the two apart, because a corridor's wall is
   as near as a cupboard's — it just has somewhere to run. `room_of` now casts

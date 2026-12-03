@@ -27,7 +27,9 @@ const voices = [];
 let rooms = 0;
 const param = (value = 0) => ({
   value,
-  setValueAtTime() {},
+  setValueAtTime(v) {
+    this.value = v;
+  },
   exponentialRampToValueAtTime() {},
   linearRampToValueAtTime() {},
 });
@@ -39,14 +41,16 @@ class FakeAudio {
   }
   resume() {}
   createOscillator() {
-    return { type: "", frequency: param(), connect() {}, start() {}, stop() {} };
+    const o = { type: "", frequency: param(), connect() {}, start() {}, stop() {} };
+    this.pending = o;
+    return o;
   }
   createGain() {
     return { gain: param(1), connect() {} };
   }
   createBiquadFilter() {
     const f = { type: "", frequency: param(20000), connect() {} };
-    voices.push({ filter: f });
+    voices.push({ filter: f, osc: this.pending });
     return f;
   }
   createStereoPanner() {
@@ -301,6 +305,25 @@ if (rooms < 4) {
   fails.push(`the page baked ${rooms} room(s): a closet, a corridor, a room and the open`);
 }
 
+// 7b. A landing on stone is not a landing on glass: the page picks a different
+//     waveform, not a different volume.
+const landAt = (material) => {
+  voices.length = 0;
+  kiwi.hear("land", W / 2 + 5, H / 2 - 5, 0, 1, 1, material);
+  if (!voices[0]) console.error("dbg: no voice for", material);
+  else if (!voices[0].osc) console.error("dbg: no osc", Object.keys(voices[0]));
+  return voices[0] && voices[0].osc ? voices[0].osc.frequency.value : 0;
+};
+const fWood = landAt("wood");
+const fStone = landAt("stone");
+const fGlass = landAt("glass");
+const fMetal = landAt("metal");
+if (!(fStone < fWood && fWood < fMetal && fMetal < fGlass)) {
+  fails.push(
+    `landings are not distinct: wood ${fWood}, stone ${fStone}, metal ${fMetal}, glass ${fGlass}`,
+  );
+}
+
 // 8. And a corridor is not a cupboard, even though its near wall is 40 px away:
 //    walled in across z, open along x.
 for (const e of ents) e.alive = false;
@@ -337,5 +360,7 @@ console.log(
     `, behind a wall at ${blockedVoice ? blockedVoice.filter.frequency.value.toFixed(0) : "?"} Hz\n` +
     `  rooms baked: ${rooms}; nearest wall 80 px vs ${openRoom.toFixed(0)} px\n` +
     `  same wall: wood ${wood.through.toFixed(2)}, stone ${stone.through.toFixed(2)}, ` +
-    `glass ${glass.through.toFixed(2)} (dull ${glass.dull.toFixed(2)})`,
+    `glass ${glass.through.toFixed(2)} (dull ${glass.dull.toFixed(2)})\n` +
+    `  landings: wood ${fWood.toFixed(0)} Hz, stone ${fStone.toFixed(0)}, ` +
+    `metal ${fMetal.toFixed(0)}, glass ${fGlass.toFixed(0)}`,
 );

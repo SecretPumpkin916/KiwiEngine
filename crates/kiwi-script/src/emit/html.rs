@@ -455,9 +455,15 @@ const RUNTIME: &str = r##"
       }
     }
 
-    // y grows downward here, so n[1] > 0 means a is *below* b.
-    if (n[1] > 0.5) b.grounded = true;
-    else if (n[1] < -0.5) a.grounded = true;
+    // `n` points from a to b, so a positive y means b is standing on a — and
+    // the sound of that landing is a's material, not b's.
+    if (n[1] > 0.5) {
+      b.grounded = true;
+      b.surface = a.e;
+    } else if (n[1] < -0.5) {
+      a.grounded = true;
+      a.surface = b.e;
+    }
   }
 
   function solveWorld(bodies, dt) {
@@ -547,7 +553,8 @@ const RUNTIME: &str = r##"
           ? (1 / inv) * (e.w * e.w + e.d * e.d) / 12
           : 0,
         impact: 0,
-        grounded: false
+        grounded: false,
+        surface: null
       });
     }
 
@@ -583,11 +590,12 @@ const RUNTIME: &str = r##"
       if (b.grounded && !was && b.impact > 120) {
         var lx = e.x + e.w / 2, ly = e.y + e.h, lz = e.z;
         var force = Math.min(1, 0.25 + 0.75 * b.impact / 900);
+        var surface = materialName(b.surface);
         var air = acoustics(lx, ly, lz);
         var dx = lx - W / 2, dy = ly - H / 2, dz = lz - camZ;
         var loud = air.through / (1 + (dx * dx + dy * dy + dz * dz) / (REF_DISTANCE * REF_DISTANCE)) * force;
         if (loud > 0.01) {
-          landings.push({ x: lx, y: ly, z: lz, force: force,
+          landings.push({ x: lx, y: ly, z: lz, force: force, surface: surface,
                           pitch: 1 + b.impact / GAME_SPEED_OF_SOUND, loud: loud });
         }
       }
@@ -598,7 +606,7 @@ const RUNTIME: &str = r##"
       var cap = Math.min(landings.length, MAX_THUDS);
       for (var i = 0; i < cap; i++) {
         var l = landings[i];
-        hear('land', l.x, l.y, l.z, l.force, l.pitch);
+        hear('land', l.x, l.y, l.z, l.force, l.pitch, l.surface);
       }
     }
 
@@ -728,6 +736,24 @@ const RUNTIME: &str = r##"
     stone: { opacity: 1.6,  absorption: 1.05, friction: 1.7,  restitution: 0.03 },
     glass: { opacity: 0.35, absorption: 0.3,  friction: 0.3,  restitution: 0.25 },
     metal: { opacity: 2.2,  absorption: 1.2,  friction: 0.6,  restitution: 0.55 }
+  };
+
+  function materialName(e) {
+    if (!e || !e.fields) return "wood";
+    if (e.fields.metal) return "metal";
+    if (e.fields.stone) return "stone";
+    if (e.fields.glass) return "glass";
+    return "wood";
+  }
+
+  // What a material sounds like when something hits it: a different waveform
+  // per material, not the same thud at a different volume. Stone knocks low and
+  // short, metal rings, glass ticks.
+  var IMPACTS = {
+    wood:  { from: 150,  to: 90,   ms: 140, level: 0.26, type: "triangle" },
+    stone: { from: 105,  to: 58,   ms: 110, level: 0.22, type: "triangle" },
+    glass: { from: 1400, to: 1050, ms: 80,  level: 0.14, type: "sine" },
+    metal: { from: 620,  to: 540,  ms: 300, level: 0.20, type: "sine" }
   };
 
   function materialOf(e) {
@@ -876,7 +902,7 @@ const RUNTIME: &str = r##"
     };
   }
 
-  function hear(kind, x, y, z, force, pitch) {
+  function hear(kind, x, y, z, force, pitch, material) {
     var a = ac();
     if (!a) return;
     wake();
@@ -922,10 +948,13 @@ const RUNTIME: &str = r##"
 
       var tail = f;
       if (a.createStereoPanner) {
-        var p = a.createStereoPanner();
-        p.pan.value = pan;
-        f.connect(p);
-        tail = p;
+        // Not `p`: that name belongs to the pitch, and `var` would shadow it
+        // inside this function — every frequency would be NaN and the sound
+        // would silently keep the oscillator's default.
+        var panNode = a.createStereoPanner();
+        panNode.pan.value = pan;
+        f.connect(panNode);
+        tail = panNode;
       }
       tail.connect(out.dry);
       tail.connect(out.wet[room]);
@@ -936,7 +965,8 @@ const RUNTIME: &str = r##"
     if (kind === 'jump') {
       voice(420, 660, 130, 'sine', gain * 0.22, 0);
     } else if (kind === 'land') {
-      voice(150, 90, 150, 'triangle', gain * 0.26, 0);
+      var im = IMPACTS[material] || IMPACTS.wood;
+      voice(im.from, im.to, im.ms, im.type, gain * im.level, 0);
     } else {
       voice(880, 880, 60, 'square', gain * 0.09, 0);
       voice(1320, 1320, 90, 'square', gain * 0.09, 0.06);
@@ -1144,7 +1174,9 @@ const RUNTIME: &str = r##"
     acoustics: function (x, y, z) { return acoustics(x, y, z); },
     enclosure: function (x, y, z) { return enclosure(x, y, z); },
     room: function (x, y, z) { return roomAt(x, y, z); },
-    hear: function (kind, x, y, z, force, pitch) { hear(kind, x, y, z, force, pitch); }
+    hear: function (kind, x, y, z, force, pitch, material) {
+      hear(kind, x, y, z, force, pitch, material);
+    }
   };
 
   restart();
