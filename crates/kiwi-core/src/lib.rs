@@ -572,8 +572,11 @@ fn born(
         // change its spin, and two systems writing one rotation is a bug
         // waiting for a slow frame. A welded box needs the same component even
         // when nothing asked it to spin, because a weld aligns two spins.
-        let welded = t.fields.iter().any(|(n, v)| *n == "weld" && *v > 0.0);
-        if (t.spins || welded) && t.depth.is_some() && t.gravity.is_some() {
+        let oriented = t
+            .fields
+            .iter()
+            .any(|(n, v)| matches!(*n, "weld" | "hinge") && *v > 0.0);
+        if (t.spins || oriented) && t.depth.is_some() && t.gravity.is_some() {
             e.insert(AngularVelocity(if t.spins { 1.8 } else { 0.0 }));
         }
         if t.edible {
@@ -611,25 +614,39 @@ fn born(
         // Tied to the thing spawned just before it. A number is the rope's
         // length, so `tie: 26` means "hold the previous box 26 px away", and
         // `rod: 26` means the same with something that pushes back.
-        // A rope only pulls, a rod pulls and pushes, and a spring does both but
-        // only takes a fraction of the error per pass: the three are one joint
-        // with two switches, and the words in the level are the switches.
-        let joint = ["tie", "rod", "spring", "weld"].iter().find_map(|name| {
-            t.fields
-                .iter()
-                .find(|(n, _)| n == name)
-                .filter(|(_, v)| *v > 0.0)
-                .map(|(n, v)| {
-                    let kind = match *n {
-                        "rod" => TieKind::Rod,
-                        "spring" => TieKind::Spring,
-                        "weld" => TieKind::Weld,
-                        _ => TieKind::Rope,
-                    };
-                    (kind, *v)
-                })
-        });
+        // A rope only pulls, a rod pulls and pushes, a spring is a force, a
+        // weld fixes the whole relative pose, and a hinge fixes the pivot but
+        // limits the turn: five words for one joint.
+        let joint = ["tie", "rod", "spring", "weld", "hinge"]
+            .iter()
+            .find_map(|name| {
+                t.fields
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .filter(|(_, v)| *v > 0.0)
+                    .map(|(n, v)| {
+                        let kind = match *n {
+                            "rod" => TieKind::Rod,
+                            "spring" => TieKind::Spring,
+                            "weld" => TieKind::Weld,
+                            "hinge" => TieKind::Hinge,
+                            _ => TieKind::Rope,
+                        };
+                        (kind, *v)
+                    })
+            });
         if let Some((kind, len)) = joint {
+            // A door turns no more than a quarter revolution from its built
+            // pose unless the level says otherwise. `limit:` is in degrees,
+            // like every angle a person writes in a scene.
+            let limit = t
+                .fields
+                .iter()
+                .find(|(n, _)| *n == "limit")
+                .map(|(_, v)| *v as f32)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(90.0)
+                .to_radians();
             match last {
                 Some(to) => {
                     e.insert(Tied {
@@ -638,6 +655,7 @@ fn born(
                         kind,
                         bearing: f32::NAN,
                         rel: 0.0,
+                        limit,
                     });
                 }
                 None => warn!(
@@ -648,6 +666,7 @@ fn born(
                         TieKind::Spring => "spring",
                         TieKind::Rope => "tie",
                         TieKind::Weld => "weld",
+                        TieKind::Hinge => "hinge",
                     }
                 ),
             }

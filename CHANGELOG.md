@@ -6,6 +6,19 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+- **A hinge that knows where to stop.** `weld` fixes a pair's whole relative
+  pose; `hinge: 100` fixes only the pivot's radius and bearing and lets the
+  leaf turn. `limit: 35` permits 35 degrees either way from the built pose
+  (90 by default, and zero locks the angle). The native solver clamps after
+  contacts too, shares the stop impulse by inverse inertia, and removes only
+  radial speed that would pull the leaf off its pivot — tangential speed is
+  the swing, and must survive. The browser implements the same constraints;
+  Godot and LÖVE, which have no angular velocity, enforce the range on their
+  yaw field. `box3d` gained a post and gate, `tools/test-hinge.mjs` forces the
+  gate past both stops and checks the 100 px radius, and both native probes
+  check the same boundary. The Rust test turns a hinge through both ±30°
+  stops and verifies that it arrives at the limit without crossing it.
+
 - **A weld, which fixes an angle as well as a distance.** `tie`, `rod` and
   `spring` all answer one question — how far apart are these two centres — and
   leave the pair free to fold about each other and end up facing different

@@ -215,6 +215,7 @@ end
 -- crates, and "the one above" is simply "the one spawned first".
 -- One field, three words: 0 is a rope, 1 a rod, 2 a spring.
 local function tie_kind(e)
+    if (e.hinge or 0) > 0 then return 4 end
     if (e.weld or 0) > 0 then return 3 end
     if (e.spring or 0) > 0 then return 2 end
     if (e.rod or 0) > 0 then return 1 end
@@ -225,7 +226,8 @@ local function tie_len(e)
     if (e.tie or 0) > 0 then return e.tie end
     if (e.rod or 0) > 0 then return e.rod end
     if (e.spring or 0) > 0 then return e.spring end
-    return e.weld or 0
+    if (e.weld or 0) > 0 then return e.weld end
+    return e.hinge or 0
 end
 
 local function tied_to(e)
@@ -332,6 +334,38 @@ local function weld_pair(a, b, length, brakes)
     b.vx, b.vy = b.vx + rx * wb, b.vy + ry * wb
 end
 
+-- A hinge keeps the pivot rigid and clamps the leaf's yaw. With no angular
+-- velocity in this target, the limit is enforced on the angle field itself.
+local function hinge_pair(a, b, length, brakes)
+    if not b._weld_frame then
+        local acx, acy = (a.x or 0) + (a.w or 0) / 2, (a.y or 0) + (a.h or 0) / 2
+        local bcx, bcy = (b.x or 0) + (b.w or 0) / 2, (b.y or 0) + (b.h or 0) / 2
+        local ox, oy = bcx - acx, bcy - acy
+        local d = math.sqrt(ox * ox + oy * oy)
+        if d > 0.0001 then ox, oy = ox / d * length, oy / d * length end
+        b._weld_frame = {{ ox, oy, (b.angle or 0) - (a.angle or 0) }}
+    end
+    local inv_a, inv_b = invmass(a), invmass(b)
+    local weight = inv_a + inv_b
+    if weight <= 0 then return end
+    local fr = b._weld_frame
+    local acx, acy = (a.x or 0) + (a.w or 0) / 2, (a.y or 0) + (a.h or 0) / 2
+    local bcx, bcy = (b.x or 0) + (b.w or 0) / 2, (b.y or 0) + (b.h or 0) / 2
+    local errx, erry = acx + fr[1] - bcx, acy + fr[2] - bcy
+    local wa, wb = inv_a / weight, inv_b / weight
+    a.x, a.y = a.x - errx * wa, a.y - erry * wa
+    b.x, b.y = b.x + errx * wb, b.y + erry * wb
+    local turn = (b.angle or 0) - (a.angle or 0) - fr[3]
+    turn = (turn + math.pi) % (2 * math.pi) - math.pi
+    local limit = math.rad(math.max(0, math.min(360, b.limit or 90)))
+    b.angle = (a.angle or 0) + fr[3] + math.max(-limit, math.min(limit, turn))
+    if brakes then
+        local rx, ry = (a.vx or 0) - (b.vx or 0), (a.vy or 0) - (b.vy or 0)
+        a.vx, a.vy = (a.vx or 0) - rx * wa, (a.vy or 0) - ry * wa
+        b.vx, b.vy = (b.vx or 0) + rx * wb, (b.vy or 0) + ry * wb
+    end
+end
+
 local function tie_all(brakes)
     for _, e in ipairs(ents) do
         if e.alive and tie_kind(e) ~= 2 then
@@ -339,6 +373,8 @@ local function tie_all(brakes)
             if other and other.alive then
                 if tie_kind(e) == 3 then
                     weld_pair(other, e, tie_len(e), brakes)
+                elseif tie_kind(e) == 4 then
+                    hinge_pair(other, e, tie_len(e), brakes)
                 else
                     tie_pair(other, e, tie_len(e), brakes)
                 end

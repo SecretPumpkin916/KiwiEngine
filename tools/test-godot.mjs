@@ -117,6 +117,16 @@ func _debug_frame(delta: float) -> void:
 			"vx": 0.0, "vy": 0.0, "angle": 0.0, "on_ground": false}
 		ents.append(beam_a)
 		ents.append(beam_b)
+		# A limited hinge: the leaf is forced past its stop after the built
+		# pose has been recorded, and must return to the 35 degree boundary.
+		var hinge_post = {"part": "Post", "alive": true, "x": 480.0, "y": 180.0, "z": -600.0,
+			"w": 40.0, "h": 200.0, "d": 40.0, "ground": true, "stone": true,
+			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
+		var gate = {"part": "Gate", "_i": 15, "alive": true, "x": 580.0, "y": 180.0, "z": -600.0,
+			"w": 18.0, "h": 100.0, "d": 80.0, "fall": 900.0, "mass": 6.0,
+			"hinge": 100.0, "limit": 35.0, "vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
+		ents.append(hinge_post)
+		ents.append(gate)
 		# One frame later the reference values are taken: the crate is at rest and
 		# the player is standing.
 	if __t < 0.5:
@@ -126,6 +136,7 @@ func _debug_frame(delta: float) -> void:
 	if not __ready:
 		__ready = true
 		__probe_ref = {"crate": find("Block")["x"], "hero": find("Player")["x"]}
+		ents[ents.size() - 1]["angle"] = 1.2
 		return
 	# Walk right for a second and a half, then report.
 	held["right"] = true
@@ -155,8 +166,12 @@ func _debug_frame(delta: float) -> void:
 				pane_alive = e.get("alive", true)
 			elif e.get("part", "") == "Weight":
 				weight_y = e["y"]
-		var ba = ents[ents.size() - 2]
-		var bb = ents[ents.size() - 1]
+		var ba = ents[12]
+		var bb = ents[13]
+		var hp = ents[14]
+		var gate = ents[15]
+		var hinge_gap := Vector2(hp["x"] + 20.0, hp["y"] + 100.0).distance_to(
+			Vector2(gate["x"] + 9.0, gate["y"] + 50.0))
 		var bac := Vector2(ba["x"] + ba.get("w", 0.0) / 2.0, ba["y"] + ba.get("h", 0.0) / 2.0)
 		var bbc := Vector2(bb["x"] + bb.get("w", 0.0) / 2.0, bb["y"] + bb.get("h", 0.0) / 2.0)
 		var out = {
@@ -180,6 +195,8 @@ func _debug_frame(delta: float) -> void:
 			"weld_gap": bbc.distance_to(bac),
 			"weld_rel": bb.get("angle", 0.0) - ba.get("angle", 0.0),
 			"weld_turn": ba.get("angle", 0.0),
+			"hinge_gap": hinge_gap,
+			"hinge_turn": gate.get("angle", 0.0) - hp.get("angle", 0.0),
 			"ref": __probe_ref
 		}
 		print("PROBE " + JSON.stringify(out))
@@ -258,6 +275,14 @@ if (Math.abs(got.weld_rel) > 0.05) {
 }
 if (Math.abs(got.weld_turn) < 1) {
   fails.push(`the leading board never turned: ${got.weld_turn.toFixed(2)} rad`);
+}
+
+// 3e. The hinge kept its radius and stopped the leaf at 35 degrees.
+if (Math.abs(got.hinge_gap - 100) > 2) {
+  fails.push(`the hinge stretched to ${got.hinge_gap.toFixed(1)} px`);
+}
+if (Math.abs(got.hinge_turn - 35 * Math.PI / 180) > 0.03) {
+  fails.push(`the hinge stopped at ${got.hinge_turn.toFixed(3)} rad, expected 35 degrees`);
 }
 
 // 4. The player is standing, not sunk: 44 px tall on a floor at 470.

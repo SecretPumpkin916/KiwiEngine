@@ -131,10 +131,13 @@ pub struct Tied {
     pub to: Entity,
     pub len: f32,
     /// What is between: a rope pulls, a rod also pushes, a spring is a force,
-    /// a weld fixes the whole relative pose.
+    /// a weld fixes the whole relative pose, a hinge fixes the pivot and
+    /// limits the turn around it.
     pub kind: crate::physics::TieKind,
-    /// A weld's frame, fixed the first time the solver sees the pair: where
-    /// `to` sat in this body's coordinates, and how far their yaw differed.
+    /// A hinge's maximum turn from its built pose, in radians.
+    pub limit: f32,
+    /// A weld or hinge frame, fixed the first time the solver sees the pair:
+    /// where `to` sat in this body's coordinates, and how far their yaw differed.
     /// `NaN` means "not yet measured" — the spawn point knows nothing about
     /// the solver's bodies, and recomputing it every frame would make the weld
     /// chase its own error.

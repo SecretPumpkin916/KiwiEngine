@@ -265,6 +265,28 @@ if math.abs(beam_a.angle or 0) < 1 then
   fails[#fails + 1] = string.format("the leading board never turned: %.2f rad", beam_a.angle or 0)
 end
 
+-- A hinge is a pivot with a stop. Record its built pose, force the leaf past
+-- 35 degrees, and ask the solver to put it back on the boundary.
+local hinge_post = { part = "Post", alive = true, x = 480, y = 180, z = -600, zspeed = 0,
+  w = 40, h = 200, d = 40, ground = true, stone = true, vx = 0, vy = 0,
+  on_ground = false, angle = 0 }
+local gate = { part = "Gate", _i = 16, alive = true, x = 580, y = 180, z = -600, zspeed = 0,
+  w = 18, h = 100, d = 80, fall = 900, mass = 6, hinge = 100, limit = 35,
+  vx = 0, vy = 0, on_ground = false, angle = 0 }
+ents[#ents + 1] = hinge_post
+ents[#ents + 1] = gate
+love.update(1 / 60)
+gate.angle = 1.2
+for _ = 1, 30 do love.update(1 / 60) end
+local hgap = math.sqrt((gate.x + 9 - hinge_post.x - 20) ^ 2 + (gate.y + 50 - hinge_post.y - 100) ^ 2)
+local hturn = (gate.angle or 0) - (hinge_post.angle or 0)
+if math.abs(hgap - 100) > 2 then
+  fails[#fails + 1] = string.format("the hinge stretched to %.1f px", hgap)
+end
+if math.abs(hturn - math.rad(35)) > 0.03 then
+  fails[#fails + 1] = string.format("the hinge stopped at %.3f rad, expected 35 degrees", hturn)
+end
+
 -- A surface that can break, breaks: the pane is gone and the weight is on the
 -- floor rather than standing on glass.
 if pane.alive then

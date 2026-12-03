@@ -460,9 +460,9 @@ boxes dropped on top of each other with 55 px of rope between them fall as two
 boxes until the rope goes taut. The tie is resolved once per frame by entity, so
 the order the solver happens to gather bodies in does not matter.
 
-#### A rod, a spring, and a weld
+#### A rod, a spring, a weld, and a hinge
 
-The same line takes three other words:
+The same line takes four other words:
 
 | | pulls | pushes | stretches under load | fixes the angle |
 |---|---|---|---|---|
@@ -470,6 +470,7 @@ The same line takes three other words:
 | `rod: 40` | yes | yes | no | no |
 | `spring: 40` | yes | yes | yes | no |
 | `weld: 40` | yes | yes | no | **yes** |
+| `hinge: 40` | yes | yes | no | **within a range** |
 
 A **rod** is the rope with the "only stretch" test removed, so a row of rods is
 a structure rather than a chain — two bodies 30 px apart with 40 px of rod are
@@ -504,12 +505,25 @@ turn must not be swung round by a lighter one that can. The frame is measured
 once. Recomputing it every frame makes the weld chase its own error and the two
 halves drift apart forever.
 
-Godot and LÖVE carry no angular velocity, so there a weld keeps the two
-centres' relative place and copies the yaw across: the same sentence with less
-physics. What is still missing is a hinge that *limits* an angle — a door that
-stops at 90° — and any angle constraint between more than two bodies.
+A **hinge** keeps the weld's distance and bearing, but not its yaw. The leaf
+may turn around the pivot until it reaches `limit:` degrees from the pose it
+was built in; the default is 90, and the range is symmetric, so `limit: 35`
+means −35° through +35°. `limit: 0` is a weld without the spin alignment. The
+stop removes only angular speed pushing through it, weighted by inverse
+inertia, and runs after contacts as well: a door resting against its frame
+cannot finish a frame a few degrees through the limit. Its radial speed still
+has to match the frame's sweep, but tangential speed is left alone — locking
+the whole velocity would turn the hinge back into a weld.
 
-#### Light
+```text
+spawn Post  at (480, 180) { body: Cube { w: 40, h: 200, d: 40 }, ground: true }
+spawn Gate at (580, 180) { body: Cube { w: 18, h: 100, d: 80 }, hinge: 100, limit: 35 }
+```
+
+Godot and LÖVE carry no angular velocity, so there a weld keeps the two
+centres' relative place and copies the yaw across, while a hinge clamps the
+yaw field to its range: the same sentence with less physics. What is still
+missing is any angle constraint between more than two bodies.
 
 #### Light
 

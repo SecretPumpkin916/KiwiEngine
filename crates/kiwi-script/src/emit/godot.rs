@@ -1209,8 +1209,47 @@ func _weld_pair(a, b, length: float, brakes: bool) -> void:
 	b["vx"] = b.get("vx", 0.0) + rel.x * wb
 	b["vy"] = b.get("vy", 0.0) + rel.y * wb
 
-# One field, four words: 0 a rope, 1 a rod, 2 a spring, 3 a weld.
+# A hinge holds the same pivot as a weld but permits a limited turn. This
+# target has no angular velocity, so it enforces the stop on the yaw field.
+func _hinge_pair(a, b, length: float, brakes: bool) -> void:
+	if not b.has("_weld_frame"):
+		var ac0 := Vector2(a["x"] + a.get("w", 0.0) / 2.0, a["y"] + a.get("h", 0.0) / 2.0)
+		var bc0 := Vector2(b["x"] + b.get("w", 0.0) / 2.0, b["y"] + b.get("h", 0.0) / 2.0)
+		var off0 := bc0 - ac0
+		if off0.length() > 0.0001:
+			off0 = off0.normalized() * length
+		b["_weld_frame"] = [off0.x, off0.y, b.get("angle", 0.0) - a.get("angle", 0.0)]
+	var inv_a: float = _invmass(a)
+	var inv_b: float = _invmass(b)
+	var weight: float = inv_a + inv_b
+	if weight <= 0.0:
+		return
+	var frame: Array = b["_weld_frame"]
+	var ac := Vector2(a["x"] + a.get("w", 0.0) / 2.0, a["y"] + a.get("h", 0.0) / 2.0)
+	var bc := Vector2(b["x"] + b.get("w", 0.0) / 2.0, b["y"] + b.get("h", 0.0) / 2.0)
+	var err := ac + Vector2(frame[0], frame[1]) - bc
+	var wa: float = inv_a / weight
+	var wb: float = inv_b / weight
+	a["x"] -= err.x * wa
+	a["y"] -= err.y * wa
+	b["x"] += err.x * wb
+	b["y"] += err.y * wb
+	var turn: float = wrapf(b.get("angle", 0.0) - a.get("angle", 0.0) - frame[2], -PI, PI)
+	var asked: float = b.get("limit", 90.0)
+	var limit: float = deg_to_rad(clampf(asked, 0.0, 360.0))
+	b["angle"] = a.get("angle", 0.0) + frame[2] + clampf(turn, -limit, limit)
+	if brakes:
+		var rx: float = a.get("vx", 0.0) - b.get("vx", 0.0)
+		var ry: float = a.get("vy", 0.0) - b.get("vy", 0.0)
+		a["vx"] = a.get("vx", 0.0) - rx * wa
+		a["vy"] = a.get("vy", 0.0) - ry * wa
+		b["vx"] = b.get("vx", 0.0) + rx * wb
+		b["vy"] = b.get("vy", 0.0) + ry * wb
+
+# One field, five words: 0 a rope, 1 a rod, 2 a spring, 3 a weld, 4 a hinge.
 func _tie_kind(e) -> int:
+	if e.get("hinge", 0.0) > 0.0:
+		return 4
 	if e.get("weld", 0.0) > 0.0:
 		return 3
 	if e.get("spring", 0.0) > 0.0:
@@ -1229,7 +1268,10 @@ func _tie_len(e) -> float:
 	var sp: float = e.get("spring", 0.0)
 	if sp > 0.0:
 		return sp
-	return e.get("weld", 0.0)
+	var w: float = e.get("weld", 0.0)
+	if w > 0.0:
+		return w
+	return e.get("hinge", 0.0)
 
 # How hard a spring pulls per px of stretch, and how fast its bounce dies. A
 # spring is integrated with the step, so the same numbers mean the same thing
@@ -1275,6 +1317,8 @@ func _tie_all(brakes: bool) -> void:
 		if other != null and other["alive"]:
 			if _tie_kind(e) == 3:
 				_weld_pair(other, e, _tie_len(e), brakes)
+			elif _tie_kind(e) == 4:
+				_hinge_pair(other, e, _tie_len(e), brakes)
 			else:
 				_tie_pair(other, e, _tie_len(e), brakes)
 

@@ -327,6 +327,32 @@ spawn Beam at (260.0, 200.0, -220.0) {
     weld: 100.0,
 };
 
+#[part]
+struct Gate {
+    pos: Vec2,
+    fall: f32,
+    mass: f32,
+    body: Cube,
+    hinge: f32,
+    limit: f32,
+}
+
+// A post and a gate on a limited hinge. The gate can swing 35 degrees either
+// way from this pose, but it cannot leave the post's radius or fold flat.
+spawn Post at (480.0, 180.0, -600.0) {
+    body: Cube { w: 40.0, h: 200.0, d: 40.0, color: "#6B7C93" },
+    ground: true,
+    stone: true,
+};
+
+spawn Gate at (580.0, 180.0, -600.0) {
+    fall: 900.0,
+    mass: 6.0,
+    body: Cube { w: 18.0, h: 100.0, d: 80.0, color: "#E76F52" },
+    hinge: 100.0,
+    limit: 35.0,
+};
+
 #[rule("Steer")]
 fn steer(keys: Res<Keys>, q: Query<&mut Player>) {
     for p in &mut q {

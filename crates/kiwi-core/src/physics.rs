@@ -233,6 +233,9 @@ pub struct Tie {
     /// Zero for the other joints.
     pub bearing: f32,
     pub rel: f32,
+    /// A hinge's maximum turn either way from its built pose, in radians.
+    /// Zero for the other joints.
+    pub limit: f32,
 }
 
 /// What is between two bodies.
@@ -248,6 +251,9 @@ pub enum TieKind {
     /// the difference between their yaw are all fixed, so a pair of boxes
     /// made with `weld:` turns as one piece instead of folding like a chain.
     Weld,
+    /// A door on a pivot: the radius and bearing are fixed, but the leaf may
+    /// turn within `limit` radians of the pose it was built in.
+    Hinge,
 }
 
 /// How hard a spring pulls, per px of stretch, in px/s² per unit of mass. A
@@ -483,15 +489,98 @@ fn wrap(a: f32) -> f32 {
     a
 }
 
-/// A weld: two boxes that move *and turn* as one piece.
-///
-/// A rod fixes the distance, which still leaves the pair free to fold about
-/// each other and to end up facing different ways. A weld fixes the whole
-/// relative pose: `b` has to sit at the same place in `a`'s frame, and `b`'s yaw
-/// has to stay the same amount ahead of `a`'s. Getting there is two
-/// corrections with the inverse-mass weighting the contacts already use, plus
-/// one on the spins — no parent, no compound body, just three numbers remembered
-/// from the frame the joint was made.
+/// Clamp a hinge's relative yaw to the range around its built pose. Contacts
+/// can spin a leaf after the joint pass, so this also runs at the end of each
+/// sub-step: a stop is a limit, not a suggestion.
+fn hinge_stop(a: &mut Body, b: &mut Body, t: Tie, brakes: bool) {
+    let ia = if a.inertia > 0.0 {
+        1.0 / a.inertia
+    } else {
+        0.0
+    };
+    let ib = if b.inertia > 0.0 {
+        1.0 / b.inertia
+    } else {
+        0.0
+    };
+    let twist = ia + ib;
+    if twist <= 0.0 {
+        return;
+    }
+    let turn = wrap(b.angle - a.angle - t.rel);
+    let clamped = turn.clamp(-t.limit, t.limit);
+    let err = clamped - turn;
+    if err.abs() > 1e-6 {
+        a.angle -= err * ia / twist;
+        b.angle += err * ib / twist;
+        a.cos = a.angle.cos();
+        a.sin = a.angle.sin();
+        b.cos = b.angle.cos();
+        b.sin = b.angle.sin();
+    }
+    if brakes {
+        let rel = b.omega - a.omega;
+        let upper =
+            (err < -1e-6 && rel > 0.0) || (turn >= t.limit - 1e-3 && turn >= 0.0 && rel > 0.0);
+        let lower =
+            (err > 1e-6 && rel < 0.0) || (turn <= -t.limit + 1e-3 && turn <= 0.0 && rel < 0.0);
+        if upper || lower {
+            a.omega += rel * ia / twist;
+            b.omega -= rel * ib / twist;
+        }
+    }
+}
+
+fn hinge(a: &mut Body, b: &mut Body, t: Tie, brakes: bool) {
+    // The pivot is rigid in two dimensions: the leaf stays `len` away and on
+    // the built bearing. Only the angle around that pivot is allowed to move.
+    let wsum = a.inv_mass + b.inv_mass;
+    let face = a.angle + t.bearing;
+    let want = [
+        a.p[0] + t.len * face.cos(),
+        a.p[1],
+        a.p[2] + t.len * face.sin(),
+    ];
+    if wsum > 0.0 {
+        for i in 0..3 {
+            let err = want[i] - b.p[i];
+            a.p[i] -= err * a.inv_mass / wsum;
+            b.p[i] += err * b.inv_mass / wsum;
+        }
+    }
+    hinge_stop(a, b, t, brakes);
+    if !brakes || wsum <= 0.0 {
+        return;
+    }
+    // The leaf may slide around the pivot, but not slide closer or farther
+    // away. Its tangential speed comes from both spins; its radial speed must
+    // match the frame's sweep. Holding the whole velocity would make a hinge
+    // behave like a weld and resist every attempted swing.
+    let rx = b.p[0] - a.p[0];
+    let rz = b.p[2] - a.p[2];
+    let radial = if rx * rx + rz * rz > 1e-8 {
+        let d = (rx * rx + rz * rz).sqrt();
+        [rx / d, 0.0, rz / d]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let sweep = [a.omega * rz, 0.0, -a.omega * rx];
+    let rel = [
+        b.v[0] - a.v[0] - sweep[0],
+        b.v[1] - a.v[1],
+        b.v[2] - a.v[2] - sweep[2],
+    ];
+    let out = rel[0] * radial[0] + rel[1] * radial[1] + rel[2] * radial[2];
+    for i in 0..3 {
+        let err = out * radial[i];
+        a.v[i] += err * a.inv_mass / wsum;
+        b.v[i] -= err * b.inv_mass / wsum;
+    }
+}
+
+/// A weld: two boxes that move and turn as one piece. It fixes the distance,
+/// the bearing in the first body's frame, and their relative yaw, with spins
+/// aligned by inverse inertia rather than inverse mass.
 fn weld(a: &mut Body, b: &mut Body, t: Tie, brakes: bool) {
     let wsum = a.inv_mass + b.inv_mass;
     let face = a.angle + t.bearing;
@@ -769,6 +858,8 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
                         let (mut a, mut b) = (bodies[t.to], bodies[i]);
                         if t.kind == TieKind::Weld {
                             weld(&mut a, &mut b, t, false);
+                        } else if t.kind == TieKind::Hinge {
+                            hinge(&mut a, &mut b, t, false);
                         } else {
                             tie(&mut a, &mut b, t.len, t.kind == TieKind::Rod, false);
                         }
@@ -784,6 +875,20 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
                     if let Some(thud) = resolve(a, b, i, i + 1 + j) {
                         thuds.push(thud);
                     }
+                }
+            }
+        }
+
+        // Contacts can spin a leaf after the joint's turn. The stop is the
+        // last word on the angle, or a door resting against its frame could
+        // finish every frame a few degrees through the limit.
+        for i in 0..bodies.len() {
+            if let Some(t) = bodies[i].tie {
+                if t.kind == TieKind::Hinge && t.to < bodies.len() && t.to != i {
+                    let (mut a, mut b) = (bodies[t.to], bodies[i]);
+                    hinge_stop(&mut a, &mut b, t, true);
+                    bodies[t.to] = a;
+                    bodies[i] = b;
                 }
             }
         }
@@ -804,6 +909,8 @@ pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
                     let (mut a, mut b) = (bodies[t.to], bodies[i]);
                     if t.kind == TieKind::Weld {
                         weld(&mut a, &mut b, t, true);
+                    } else if t.kind == TieKind::Hinge {
+                        hinge(&mut a, &mut b, t, true);
                     } else {
                         tie(&mut a, &mut b, t.len, t.kind == TieKind::Rod, true);
                     }
@@ -1001,6 +1108,7 @@ pub fn integrate(
             kind: joint.kind,
             bearing: joint.bearing,
             rel: joint.rel,
+            limit: joint.limit,
         });
     }
 
@@ -1173,6 +1281,7 @@ mod tests {
             kind: TieKind::Rope,
             bearing: 0.0,
             rel: 0.0,
+            limit: std::f32::consts::FRAC_PI_2,
         });
         let mut two = box_at(30.0, 120.0, 2.0);
         two.tie = Some(Tie {
@@ -1181,6 +1290,7 @@ mod tests {
             kind: TieKind::Rope,
             bearing: 0.0,
             rel: 0.0,
+            limit: std::f32::consts::FRAC_PI_2,
         });
 
         let mut w = vec![anchor, one, two];
@@ -1219,6 +1329,7 @@ mod tests {
             kind: TieKind::Rope,
             bearing: 0.0,
             rel: 0.0,
+            limit: std::f32::consts::FRAC_PI_2,
         });
         let mut w = vec![top, bottom];
         solve_world(&mut w, 1.0 / 60.0);
@@ -1244,6 +1355,7 @@ mod tests {
                 kind,
                 bearing: 0.0,
                 rel: 0.0,
+                limit: std::f32::consts::FRAC_PI_2,
             });
             vec![a, b]
         };
@@ -1281,6 +1393,7 @@ mod tests {
                 kind,
                 bearing: 0.0,
                 rel: 0.0,
+                limit: std::f32::consts::FRAC_PI_2,
             });
             vec![anchor, weight]
         };
@@ -1709,6 +1822,7 @@ mod tests {
             kind,
             bearing: 0.0,
             rel: 0.0,
+            limit: std::f32::consts::FRAC_PI_2,
         });
         vec![a, b]
     }
@@ -1745,6 +1859,52 @@ mod tests {
             a.omega,
             b.omega
         );
+    }
+
+    #[test]
+    fn a_hinge_turns_up_to_its_stop_and_no_further() {
+        let mut w = joined_pair(TieKind::Hinge);
+        w[0].inv_mass = 0.0;
+        w[0].inertia = 0.0;
+        w[1].omega = 4.0;
+        w[1].v = [0.0, 0.0, 0.0];
+        if let Some(t) = w[1].tie.as_mut() {
+            t.limit = 30.0_f32.to_radians();
+        }
+        for _ in 0..120 {
+            solve_world(&mut w, 1.0 / 60.0);
+            let turn = wrap(w[1].angle - w[0].angle);
+            assert!(
+                turn <= 30.0_f32.to_radians() + 0.002,
+                "passed the stop: {turn}, angles {} {}, spins {} {}",
+                w[0].angle,
+                w[1].angle,
+                w[0].omega,
+                w[1].omega
+            );
+        }
+        let turn = wrap(w[1].angle - w[0].angle);
+        let dist = (w[1].p[0] - w[0].p[0]).hypot(w[1].p[2] - w[0].p[2]);
+        assert!(
+            (turn - 30.0_f32.to_radians()).abs() < 0.002,
+            "never reached the stop: {turn}"
+        );
+        assert!(
+            (dist - 60.0).abs() < 0.5,
+            "the door left its radius: {dist}"
+        );
+        assert!(
+            w[1].omega.abs() < 0.01,
+            "kept pushing through the stop: {}",
+            w[1].omega
+        );
+        // The other way is a stop too, not a one-way latch.
+        w[1].omega = -4.0;
+        for _ in 0..120 {
+            solve_world(&mut w, 1.0 / 60.0);
+            assert!(wrap(w[1].angle - w[0].angle) >= -30.0_f32.to_radians() - 0.002);
+        }
+        assert!((wrap(w[1].angle - w[0].angle) + 30.0_f32.to_radians()).abs() < 0.002);
     }
 
     #[test]

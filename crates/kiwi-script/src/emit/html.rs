@@ -531,18 +531,20 @@ const RUNTIME: &str = r##"
     }
   }
 
-  // What joins this thing to the one before it. One field, three words: a rope
-  // pulls, a rod also pushes, a spring is a force.
+  // What joins this thing to the one before it. One field, five words: a rope
+  // pulls, a rod also pushes, a spring is a force, a weld locks the pose, and
+  // a hinge locks the pivot but limits the turn.
   function tieOf(e, before, a) {
     var t = numOf(e.fields.tie), r = numOf(e.fields.rod);
     var sp = numOf(e.fields.spring), w = numOf(e.fields.weld);
-    var len = t || r || sp || w;
+    var h = numOf(e.fields.hinge);
+    var len = t || r || sp || w || h;
     if (!(len > 0) || before === 0 || !a) return null;
-    var kind = w > 0 ? 3 : (sp > 0 ? 2 : (r > 0 ? 1 : 0));
+    var kind = h > 0 ? 4 : (w > 0 ? 3 : (sp > 0 ? 2 : (r > 0 ? 1 : 0)));
     var bearing = 0, rel = 0;
-    if (kind === 3) {
-      // A weld remembers the pose it was made in: where this centre sat in
-      // the body before it, and how far their yaw differed. The other three
+    if (kind === 3 || kind === 4) {
+      // A weld or hinge remembers the pose it was made in: where this centre
+      // sat in the body before it, and how far their yaw differed. The other
       // joints only need a number of pixels. The frame is made once — if it
       // were rebuilt every frame it would follow the very error it is meant
       // to correct, and the pair would drift apart forever.
@@ -555,7 +557,10 @@ const RUNTIME: &str = r##"
       bearing = e._weldFrame[0];
       rel = e._weldFrame[1];
     }
-    return { p: before - 1, len: len, kind: kind, bearing: bearing, rel: rel };
+    var asked = numOf(e.fields.limit);
+    var limit = asked >= 0 && e.fields.limit !== undefined ? asked : 90;
+    return { p: before - 1, len: len, kind: kind, bearing: bearing, rel: rel,
+             limit: limit * Math.PI / 180 };
   }
 
   // A rope between two bodies: the same rule as a rope to a hook, except that
@@ -656,11 +661,62 @@ const RUNTIME: &str = r##"
     }
   }
 
+  // A hinge fixes the pivot's radius and bearing, but lets the leaf turn.
+  // The stop is relative to the pose it was built in, in both directions.
+  function hingePair(a, b, t, brakes) {
+    var wsum = a.inv + b.inv;
+    var face = a.a + t.bearing;
+    var want = [a.p[0] + t.len * Math.cos(face), a.p[1], a.p[2] + t.len * Math.sin(face)];
+    if (wsum > 0) {
+      for (var i = 0; i < 3; i++) {
+        var err = want[i] - b.p[i];
+        a.p[i] -= err * a.inv / wsum;
+        b.p[i] += err * b.inv / wsum;
+      }
+    }
+    var ia = a.inertia > 0 ? 1 / a.inertia : 0;
+    var ib = b.inertia > 0 ? 1 / b.inertia : 0;
+    var twist = ia + ib;
+    if (twist > 0) {
+      var turn = wrapAngle(b.a - a.a - t.rel);
+      var clamped = Math.max(-t.limit, Math.min(t.limit, turn));
+      var da = clamped - turn;
+      a.a -= da * ia / twist;
+      b.a += da * ib / twist;
+      a.c = Math.cos(a.a); a.s = Math.sin(a.a);
+      b.c = Math.cos(b.a); b.s = Math.sin(b.a);
+      if (brakes) {
+        var spin = b.omega - a.omega;
+        var upper = (da < -1e-6 && spin > 0) || (turn >= t.limit - 1e-3 && turn >= 0 && spin > 0);
+        var lower = (da > 1e-6 && spin < 0) || (turn <= -t.limit + 1e-3 && turn <= 0 && spin < 0);
+        if (upper || lower) {
+          a.omega += spin * ia / twist;
+          b.omega -= spin * ib / twist;
+        }
+      }
+    }
+    if (!brakes || wsum <= 0) return;
+    var rx = b.p[0] - a.p[0], rz = b.p[2] - a.p[2];
+    var d = Math.sqrt(rx * rx + rz * rz);
+    var nx = d > 1e-4 ? rx / d : 1, nz = d > 1e-4 ? rz / d : 0;
+    var relx = b.v[0] - a.v[0] - a.omega * rz;
+    var relz = b.v[2] - a.v[2] + a.omega * rx;
+    var out = relx * nx + relz * nz;
+    a.v[0] += out * nx * a.inv / wsum;
+    a.v[2] += out * nz * a.inv / wsum;
+    b.v[0] -= out * nx * b.inv / wsum;
+    b.v[2] -= out * nz * b.inv / wsum;
+    var rely = b.v[1] - a.v[1];
+    a.v[1] += rely * a.inv / wsum;
+    b.v[1] -= rely * b.inv / wsum;
+  }
+
   function tieAll(bodies, brakes) {
     for (var i = 0; i < bodies.length; i++) {
       var t = bodies[i].tie;
       if (!t || t.p >= bodies.length) continue;
       if (t.kind === 3) weldPair(bodies[t.p], bodies[i], t, brakes);
+      else if (t.kind === 4) hingePair(bodies[t.p], bodies[i], t, brakes);
       else if (t.kind !== 2) tiePair(bodies[t.p], bodies[i], t.len, brakes);
     }
   }
@@ -708,6 +764,12 @@ const RUNTIME: &str = r##"
             resolvePair(bodies[i], bodies[j]);
           }
         }
+      }
+      // A contact may have spun the leaf after its joint pass. The stop gets
+      // the last word on the angle, just as it does in the native solver.
+      for (var i = 0; i < bodies.length; i++) {
+        var t = bodies[i].tie;
+        if (t && t.kind === 4 && t.p < bodies.length) hingePair(bodies[t.p], bodies[i], t, false);
       }
       // The rope's say on the speed, once per sub-step.
       for (var i = 0; i < bodies.length; i++) if (bodies[i].inv > 0) tieBody(bodies[i], true);
@@ -781,7 +843,7 @@ const RUNTIME: &str = r##"
         omega: 0,
         // Only a solid box that is meant to turn has inertia; everything else
         // stays axis-locked, exactly like the native solver.
-        inertia: ((e.spins || numOf(e.fields.weld) > 0) && (e.d || 0) > 0)
+        inertia: ((e.spins || numOf(e.fields.weld) > 0 || numOf(e.fields.hinge) > 0) && (e.d || 0) > 0)
           ? (1 / inv) * (e.w * e.w + e.d * e.d) / 12
           : 0,
         impact: 0,
