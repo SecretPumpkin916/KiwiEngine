@@ -287,6 +287,27 @@ if math.abs(hturn - math.rad(35)) > 0.03 then
   fails[#fails + 1] = string.format("the hinge stopped at %.3f rad, expected 35 degrees", hturn)
 end
 
+-- A surface that gives dents where it was struck, springs part of the way
+-- back, and answers with a dull voice rather than the hard material knock.
+-- x = 850 keeps it clear of the player and the post: the flat target has no
+-- third axis to separate them, so the stage has to do it.
+local cushion = { part = "Cushion", alive = true, x = 850, y = 420, z = -700, zspeed = 0,
+  w = 100, h = 40, d = 160, ground = true, soft = 1, vx = 0, vy = 0,
+  on_ground = false, angle = 0 }
+local dropper = { part = "Dropper", alive = true, x = 880, y = 100, z = -700, zspeed = 0,
+  w = 36, h = 36, d = 36, fall = 900, mass = 8, vx = 0, vy = 0,
+  on_ground = false, angle = 0 }
+ents[#ents + 1] = cushion
+ents[#ents + 1] = dropper
+for _ = 1, 100 do love.update(1 / 60) end
+local dent = cushion._dent
+if not dent or not (dent[2] > 0.02) then
+  fails[#fails + 1] = string.format("the cushion took no dent: %s", tostring(dent and dent[2]))
+end
+if not (kiwi.softs() >= 1) then
+  fails[#fails + 1] = string.format("the dent was silent: softs = %d", kiwi.softs())
+end
+
 -- A surface that can break, breaks: the pane is gone and the weight is on the
 -- floor rather than standing on glass.
 if pane.alive then
@@ -318,9 +339,9 @@ if panned.model ~= "none" then
 end
 -- Jump, bite, and four materials of landing, knock, crack and step: 18
 -- sounds, each with two dry buffers and four rooms of two wet ones.
-if sounds_built < 180 then
+if sounds_built < 190 then
   fails[#fails + 1] = string.format(
-    "%d buffers were baked, expected 180 (eighteen sounds, two dry and four rooms)", sounds_built)
+    "%d buffers were baked, expected 190 (nineteen sounds, two dry and four rooms)", sounds_built)
 end
 
 -- Three hand-built surfaces isolate a path that needs three bounces.
@@ -344,5 +365,6 @@ end
 print(string.format(
   "+ love %s\n  crate %.0f -> %.0f px, resting at y %.0f\n  wall unmoved at %.0f, %d voices played, %d buffers baked, %d placed in space" ..
   (reflect and string.format(", echo %.0f ms off the wall", reflect.delay * 1000) or ", no echo") ..
-  string.format(", %d third-order path(s)", #third),
+  string.format(", %d third-order path(s)", #third) ..
+  string.format(", cushion dent %.4f", dent and dent[2] or 0),
   path, start_x, crate.x, crate.y, wall.x, played, sounds_built, #panned.positions))

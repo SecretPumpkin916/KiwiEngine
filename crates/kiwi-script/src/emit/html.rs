@@ -207,6 +207,16 @@ const RUNTIME: &str = r##"
         text: typeof f.text === 'string' ? f.text : null,
         on_ground: false, alive: true, angle: 0, fields: f
       };
+      // A surface that gives remembers its spawn size, the elastic dent and
+      // the permanent set. `e.w/h/d` are rewritten from these every frame, so
+      // the same dented numbers drive collision and drawing.
+      var give = numOf(f.soft);
+      if (give > 0 && (sq || isCube)) {
+        e.give = give;
+        e.base = [e.w, e.h, e.d];
+        e.dent = [0, 0, 0];
+        e.set = [0, 0, 0];
+      }
       // A rope: the hook is `hangs` px above the box and does not move with it.
       // That is the whole difference between hanging and being dragged.
       if (numOf(f.hangs) > 0) {
@@ -220,7 +230,7 @@ const RUNTIME: &str = r##"
       }
       return e;
     });
-    score = 0; clock = 0; toasts = []; camX = 0; camZ = 0; stepsTaken = 0; knocksHeard = 0;
+    score = 0; clock = 0; toasts = []; camX = 0; camZ = 0; stepsTaken = 0; knocksHeard = 0; softsHeard = 0;
   }
 
   function alive() { return ents.filter(function (e) { return e.alive; }); }
@@ -417,6 +427,25 @@ const RUNTIME: &str = r##"
   // Separating axis test over the four edge normals in the horizontal plane,
   // plus the vertical axis. Four directions instead of two is the whole
   // difference between a rectangle and a box.
+  // Which local face of a body a world normal strikes, and how far that face
+  // caves in. Same three numbers and the same fractions as `dent`/`face_axis`
+  // in kiwi-core: the browser dent must be the dent the native solver makes.
+  function faceAxis(n, a) {
+    var lx = n[0] * Math.cos(a) - n[2] * Math.sin(a);
+    var lz = n[0] * Math.sin(a) + n[2] * Math.cos(a);
+    if (Math.abs(n[1]) >= Math.abs(lx) && Math.abs(n[1]) >= Math.abs(lz)) return 1;
+    return Math.abs(lx) >= Math.abs(lz) ? 0 : 2;
+  }
+
+  function dentBody(body, axis, force) {
+    var e = body.e;
+    if (!(e.give > 0)) return;
+    var add = Math.min(0.45, force * e.give / 2600);
+    e.dent[axis] = Math.min(0.45, e.dent[axis] + add);
+    e.set[axis] = Math.min(0.225, e.set[axis] + add * 0.5);
+    body.h[axis] = e.base[axis] * 0.5 * (1 - e.dent[axis]);
+  }
+
   function resolvePair(a, b) {
     if (a.inv <= 0 && b.inv <= 0) return;
 
@@ -468,18 +497,27 @@ const RUNTIME: &str = r##"
       if (Math.abs(n[1]) > 0.5) {
         if (-vn > a.impact) a.impact = -vn;
         if (-vn > b.impact) b.impact = -vn;
+        if (-vn > 120) {
+          // `n[1] > 0` means b is standing on a, so a is the surface.
+          var floor = n[1] > 0 ? a : b;
+          dentBody(floor, faceAxis(n, floor.a), -vn);
+        }
       } else if (-vn > 120) {
         // The surface is the body that did *not* do the hitting, and the body
         // that did is the one the listener will hear.
         var hitter = a.inv > 0 ? a : b;
         var target = a.inv > 0 ? b : a;
+        dentBody(target, faceAxis(n, target.a), -vn);
         if (-vn > hitter.knock) {
           hitter.knock = -vn;
           hitter.kn = [n[0], n[1], n[2]];
           hitter.ksurf = target.e;
         }
       }
-      var e = Math.max(a.bounce, b.bounce);
+      // A soft surface eats most of the return; otherwise a crate would bounce
+      // off a cushion exactly as it bounced off stone.
+      var give = Math.min(1, Math.max(a.e.give || 0, b.e.give || 0));
+      var e = Math.max(a.bounce, b.bounce) * (1 - 0.6 * give);
       var j = -(1 + e) * vn / ws;
       for (var i = 0; i < 3; i++) {
         a.v[i] += j * n[i] * wa;
@@ -801,6 +839,24 @@ const RUNTIME: &str = r##"
       }
     }
 
+    // A dent recovers toward its permanent set once per frame, the same
+    // exponential as `solve_world`. The box is shrunk about its centre so the
+    // dented dimensions that follow are the ones drawn and collided with.
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i];
+      if (!(e.give > 0) || !e.base) continue;
+      var keep = Math.exp(-DENT_HEAL * dt);
+      var cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+      for (var k = 0; k < 3; k++) {
+        e.dent[k] = e.set[k] + (e.dent[k] - e.set[k]) * keep;
+      }
+      e.w = e.base[0] * (1 - e.dent[0]);
+      e.h = e.base[1] * (1 - e.dent[1]);
+      e.d = e.base[2] * (1 - e.dent[2]);
+      e.x = cx - e.w / 2;
+      e.y = cy - e.h / 2;
+    }
+
     // What takes part is decided by whether a thing is solid, not by whether
     // it is edible: a coin has no body, a crate has one and can still be eaten.
     var bodies = [];
@@ -936,6 +992,7 @@ const RUNTIME: &str = r##"
         var loud = air.through / (1 + (dx * dx + dy * dy + dz * dz) / (REF_DISTANCE * REF_DISTANCE)) * force;
         if (loud > 0.01) {
           landings.push({ x: lx, y: ly, z: lz, force: force, surface: surface,
+                          soft: (b.surface && b.surface.give) || 0,
                           pitch: 1 + b.impact / GAME_SPEED_OF_SOUND, loud: loud });
         }
       }
@@ -946,7 +1003,8 @@ const RUNTIME: &str = r##"
       var cap = Math.min(landings.length, MAX_THUDS);
       for (var i = 0; i < cap; i++) {
         var l = landings[i];
-        hear('land', l.x, l.y, l.z, l.force, l.pitch, l.surface);
+        hear(l.soft > 0 ? 'soft' : 'land', l.x, l.y, l.z, l.force, l.pitch, l.surface);
+        if (l.soft > 0) softsHeard++;
       }
     }
 
@@ -980,6 +1038,7 @@ const RUNTIME: &str = r##"
         (1 + (kdx * kdx + kdy * kdy + kdz * kdz) / (REF_DISTANCE * REF_DISTANCE)) * kforce;
       if (kloud > 0.01) {
         knocks.push({ x: kx, y: ky, z: kz, force: kforce, surface: surface,
+                      soft: (b.ksurf && b.ksurf.give) || 0,
                       pitch: 1 + b.knock / GAME_SPEED_OF_SOUND, loud: kloud });
       }
     }
@@ -988,8 +1047,8 @@ const RUNTIME: &str = r##"
       var kcap = Math.min(knocks.length, MAX_THUDS);
       for (var i = 0; i < kcap; i++) {
         var k = knocks[i];
-        hear('knock', k.x, k.y, k.z, k.force, k.pitch, k.surface);
-        knocksHeard++;
+        hear(k.soft > 0 ? 'soft' : 'knock', k.x, k.y, k.z, k.force, k.pitch, k.surface);
+        if (k.soft > 0) softsHeard++; else knocksHeard++;
       }
     }
 
@@ -1178,6 +1237,13 @@ const RUNTIME: &str = r##"
   // per body the wall would answer sixty times a second.
   var KNOCK_COOLDOWN = 0.12;
   var knocksHeard = 0;
+
+  // A surface that gives has one dull whump, not four material knocks. A
+  // cushion swallows the click whatever it is made of; `Material::soft` in
+  // kiwi-core is the single source of these numbers.
+  var SOFT = { from: 96, to: 46, ms: 170, level: 0.30, type: "triangle" };
+  var softsHeard = 0;
+  var DENT_HEAL = 2.6;
 
   function materialOf(e) {
     var f = e.fields || {};
@@ -1563,7 +1629,9 @@ const RUNTIME: &str = r##"
     gain *= air.through;
     // 20 kHz in the open, 500 Hz in the middle of a shadow: two and a half
     // decades of "muffled", which is as far as one biquad can honestly go.
-    var cutoff = 20000 * Math.pow(0.025, air.dull);
+    // A soft surface is dull even in the open: it swallows the treble the
+    // same way a wall does, without needing a wall.
+    var cutoff = 20000 * Math.pow(0.025, air.dull + (kind === 'soft' ? 0.45 : 0));
 
     // A sound to the right is louder in the right ear. 400 px is roughly where
     // the pan reaches full, which is the width of the screen.
@@ -1623,6 +1691,8 @@ const RUNTIME: &str = r##"
     } else if (kind === 'land') {
       var im = IMPACTS[material] || IMPACTS.wood;
       voice(im.from, im.to, im.ms, im.type, gain * im.level, 0);
+    } else if (kind === 'soft') {
+      voice(SOFT.from, SOFT.to, SOFT.ms, SOFT.type, gain * SOFT.level, 0);
     } else if (kind === 'knock') {
       var kn = KNOCKS[material] || KNOCKS.wood;
       voice(kn.from, kn.to, kn.ms, kn.type, gain * kn.level, 0);
@@ -1650,6 +1720,8 @@ const RUNTIME: &str = r##"
       if (kind === 'land') {
         var em = IMPACTS[material] || IMPACTS.wood;
         voice(em.from, em.to, em.ms, em.type, egain * em.level, echo.delay, epan, ecut);
+      } else if (kind === 'soft') {
+        voice(SOFT.from, SOFT.to, SOFT.ms, SOFT.type, egain * SOFT.level, echo.delay, epan, ecut);
       } else if (kind === 'knock') {
         var ek = KNOCKS[material] || KNOCKS.wood;
         voice(ek.from, ek.to, ek.ms, ek.type, egain * ek.level, echo.delay, epan, ecut);
@@ -1875,6 +1947,11 @@ const RUNTIME: &str = r##"
       return e ? (e.steps || 0) : 0;
     },
     knocks: function () { return knocksHeard; },
+    softs: function () { return softsHeard; },
+    dent: function (name) {
+      var e = named(name);
+      return e && e.dent ? e.dent.slice() : null;
+    },
     hear: function (kind, x, y, z, force, pitch, material) {
       hear(kind, x, y, z, force, pitch, material);
     }

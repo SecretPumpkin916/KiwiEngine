@@ -484,7 +484,14 @@ fn the_browser_has_light_and_sound() {
         html.code.contains("createStereoPanner"),
         "no panning: a sound on the left arrives in the middle"
     );
-    assert!(html.code.contains("hear('land'"), "landing is silent");
+    assert!(
+        html.code.contains("'soft' : 'land'"),
+        "landing is silent: the soft/land dispatch is gone"
+    );
+    assert!(
+        html.code.contains("var SOFT ="),
+        "a giving surface has no voice"
+    );
     assert!(html.code.contains("hear('bite'"), "a coin is silent");
     assert!(html.code.contains("hear('jump'"), "jumping is silent");
 

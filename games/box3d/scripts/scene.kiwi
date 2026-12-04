@@ -353,6 +353,36 @@ spawn Gate at (580.0, 180.0, -600.0) {
     limit: 35.0,
 };
 
+// A surface that gives. `soft: 1.0` is a compliance, not a material: the
+// cushion is still made of whatever it is made of, it just dents when hit.
+#[part]
+struct Cushion {
+    pos: Vec2,
+    body: Cube,
+    ground: bool,
+    soft: f32,
+}
+
+#[part]
+struct Dropper {
+    pos: Vec2,
+    fall: f32,
+    mass: f32,
+    body: Cube,
+}
+
+spawn Cushion at (120.0, 420.0, -680.0) {
+    body: Cube { w: 160.0, h: 40.0, d: 160.0, color: "#8AC4A0" },
+    ground: true,
+    soft: 1.0,
+};
+
+spawn Dropper at (170.0, 100.0, -680.0) {
+    fall: 900.0,
+    mass: 8.0,
+    body: Cube { w: 36.0, h: 36.0, d: 36.0, color: "#E9C46A" },
+};
+
 #[rule("Steer")]
 fn steer(keys: Res<Keys>, q: Query<&mut Player>) {
     for p in &mut q {

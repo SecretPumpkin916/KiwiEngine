@@ -568,6 +568,21 @@ fn born(
         if t.spins {
             e.insert(Spins);
         }
+        // A surface that gives. `soft: 0.8` on a floor means a crate landing on
+        // it leaves a dent; `soft: 0` (the default) is the rigid box every
+        // level had before this field existed.
+        let give = t
+            .fields
+            .iter()
+            .find(|(n, _)| *n == "soft")
+            .map(|(_, v)| *v)
+            .unwrap_or(0.0);
+        if give > 0.0 && t.size.is_some() {
+            e.insert(Soft::new(
+                give as f32,
+                [size.x, size.y, t.depth.unwrap_or(0.0)],
+            ));
+        }
         // A solid box that turns is the solver's business: a collision can
         // change its spin, and two systems writing one rotation is a bug
         // waiting for a slow frame. A welded box needs the same component even

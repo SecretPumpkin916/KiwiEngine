@@ -223,6 +223,7 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         main,
         "\t# taller than this level's floor. Nothing outside the solver may skip this."
     );
+    let _ = writeln!(main, "\t_heal_dents(delta)");
     let _ = writeln!(main, "\tacc += min(delta, 0.1)");
     let _ = writeln!(main, "\tvar guard := 0");
     let _ = writeln!(main, "\twhile acc >= STEP and guard < 96:");
@@ -306,6 +307,13 @@ pub fn generate(game: &Game) -> Vec<Artifact> {
         let _ = writeln!(main, "\t\t)");
         let _ = writeln!(main, "\t\tif e.get(\"spins\", false):");
         let _ = writeln!(main, "\t\t\tnode.rotation.y = e.get(\"angle\", 0.0)");
+        // The mesh was built at spawn size. Scaling it is how a dent becomes
+        // visible; the same numbers drive the axis-aligned contact test.
+        let _ = writeln!(main, "\t\tif e.has(\"_dent\"):");
+        let _ = writeln!(main, "\t\t\tnode.scale = Vector3(");
+        let _ = writeln!(main, "\t\t\t\t1.0 - e[\"_dent\"][0],");
+        let _ = writeln!(main, "\t\t\t\t1.0 - e[\"_dent\"][1],");
+        let _ = writeln!(main, "\t\t\t\t1.0 - e[\"_dent\"][2])");
         let _ = writeln!(main, "\tif player != null and not player.is_empty():");
         let _ = writeln!(
             main,
@@ -662,6 +670,8 @@ func build_sounds() -> void:
 		var p: Array = KNOCKS[name]
 		knocks[name] = _bake(_synth(p[0], p[1], p[2], p[3], p[4]))
 	sounds["knock"] = knocks
+	# A surface that gives has one dull whump, whatever it is made of.
+	sounds["soft"] = _bake(_synth(96.0, 46.0, 170, 3.2, 0.30))
 
 # Reflections waiting to be played, and the one that produced them.
 var echoes: Array = []
@@ -670,6 +680,8 @@ var steps_played := 0
 # How many sideways hits have been heard. The probe asks this instead of
 # listening: "did the wall answer" is a fact about the level, not the mixer.
 var knocks_played := 0
+# How many dull landings on a giving surface have been heard.
+var softs_played := 0
 # How long a body must be quiet before its next knock counts (s): a rule that
 # holds a body against a wall rewrites its speed every frame.
 const KNOCK_COOLDOWN := 0.12
@@ -1054,10 +1066,45 @@ func _penetration(e, w, axis: String) -> float:
 # A move that something immovable refused: remember how hard it was, so the
 # wall can answer once the frame is over. The distance is per sub-step and only
 # becomes a speed in `_hear_knocks`, because velocity is already zeroed here.
-func _bump(e, dx: float, w) -> void:
+func _bump(e, dx: float, w, axis: String = "") -> void:
 	if abs(dx) > e.get("_bump_v", 0.0):
 		e["_bump_v"] = abs(dx)
 		e["_bump_w"] = w
+		e["_bump_axis"] = axis
+
+# A surface that gives remembers its spawn size, the elastic dent and the
+# permanent set. The state is made on first use so a hand-built probe entity
+# works exactly like one that came out of `build_things`.
+func _soft(e) -> bool:
+	if e.get("soft", 0.0) <= 0.0:
+		return false
+	if not e.has("_dent"):
+		e["_dent"] = [0.0, 0.0, 0.0]
+		e["_set"] = [0.0, 0.0, 0.0]
+		e["_base"] = [e.get("w", 0.0), e.get("h", 0.0), e.get("d", 0.0)]
+	return true
+
+func _dent(e, axis: int, impact: float) -> void:
+	if not _soft(e) or impact <= 120.0:
+		return
+	var add: float = min(0.45, impact * e["soft"] / 2600.0)
+	e["_dent"][axis] = min(0.45, e["_dent"][axis] + add)
+	e["_set"][axis] = min(0.225, e["_set"][axis] + add * 0.5)
+
+func _heal_dents(dt: float) -> void:
+	var keep: float = exp(-2.6 * dt)
+	for e in ents:
+		if not _soft(e):
+			continue
+		var cx: float = e["x"] + e.get("w", 0.0) / 2.0
+		var cy: float = e["y"] + e.get("h", 0.0) / 2.0
+		for k in range(3):
+			e["_dent"][k] = e["_set"][k] + (e["_dent"][k] - e["_set"][k]) * keep
+		e["w"] = e["_base"][0] * (1.0 - e["_dent"][0])
+		e["h"] = e["_base"][1] * (1.0 - e["_dent"][1])
+		e["d"] = e["_base"][2] * (1.0 - e["_dent"][2])
+		e["x"] = cx - e["w"] / 2.0
+		e["y"] = cy - e["h"] / 2.0
 
 # Move one box along one axis, pushing whatever light thing is in the way and
 # giving up the part the pushed thing could not take. Returns false when
@@ -1088,13 +1135,13 @@ func _shift(e, axis: String, dx: float, depth := 0, skip = null) -> bool:
 		if _invmass(w) <= 0.0 or depth >= 3:
 			e[axis] -= dx
 			e[key] = 0.0
-			_bump(e, dx, w)
+			_bump(e, dx, w, axis)
 			return false
 		var share: float = _invmass(w) / (_invmass(w) + _invmass(e))
 		if not _shift(w, axis, sign(dx) * push * share, depth + 1, skip):
 			e[axis] -= dx
 			e[key] = 0.0
-			_bump(e, dx, w)
+			_bump(e, dx, w, axis)
 			return false
 		e[axis] -= sign(dx) * push * (1.0 - share)
 		# Momentum: the crate leaves with as much of the pusher's speed as its
@@ -1408,8 +1455,10 @@ __Z_REACH__
 					# What it landed on decides how much comes back: a steel plate
 					# throws a crate, a stone floor does not. Small impacts never
 					# bounce, or a settled pile would shiver forever.
-					var back: float = max(_restitution(m), _restitution(s))
+					var give: float = min(1.0, max(m.get("soft", 0.0), s.get("soft", 0.0)))
+					var back: float = max(_restitution(m), _restitution(s)) * (1.0 - 0.6 * give)
 					var hit: float = m.get("_impact", 0.0)
+					_dent(s, 1, hit)
 					m["vy"] = -hit * back if hit > 200.0 else 0.0
 					m["on_ground"] = true
 					# What it landed on, so the thud is made by that material.
@@ -1478,6 +1527,9 @@ func _hear_knocks(dt: float) -> void:
 		var impact: float = raw / dt
 		if impact <= 120.0:
 			continue
+		# A sideways dent goes into the face that was struck: x or z, never the
+		# top. The top is reserved for landings.
+		_dent(w, 0 if e.get("_bump_axis", "x") == "x" else 2, impact)
 		if clock - e.get("_knock_at", -100.0) < KNOCK_COOLDOWN:
 			continue
 		e["_knock_at"] = clock
@@ -1492,19 +1544,24 @@ func _hear_knocks(dt: float) -> void:
 		var heard := _hear(e)
 		var gain: float = heard.x * (0.25 + 0.75 * clamp(impact / 900.0, 0.0, 1.0))
 		if gain > AUDIBLE:
-			hits.append({"e": e, "gain": gain, "dull": heard.y,
+			var soft: float = w.get("soft", 0.0)
+			hits.append({"e": e, "gain": gain, "dull": min(1.0, heard.y + 0.5 * soft),
 				"pitch": 1.0 + impact / GAME_SPEED_OF_SOUND,
-				"room": int(heard.z), "mat": _mat_name(w)})
+				"room": int(heard.z), "mat": _mat_name(w), "soft": soft})
 	hits.sort_custom(func(a, b): return a["gain"] > b["gain"])
 	for i in range(mini(hits.size(), MAX_THUDS)):
 		var h = hits[i]
 		var e = h["e"]
-		_play("knock",
+		var kind: String = "soft" if h["soft"] > 0.0 else "knock"
+		_play(kind,
 			e["x"] + e.get("w", 0.0) / 2.0,
 			e["y"] + e.get("h", 0.0) / 2.0,
 			e.get("z", 0.0),
 			h["gain"], h["dull"], h["pitch"], h["room"], h["mat"])
-		knocks_played += 1
+		if kind == "soft":
+			softs_played += 1
+		else:
+			knocks_played += 1
 
 func _hear_landings() -> void:
 	var hits: Array = []
@@ -1520,8 +1577,11 @@ func _hear_landings() -> void:
 		var heard := _hear(e)
 		var gain: float = heard.x * impact
 		if gain > AUDIBLE:
-			hits.append({"e": e, "gain": gain, "dull": heard.y, "pitch": pitch,
-				"room": int(heard.z), "mat": _mat_name(e.get("_surface", null))})
+			var under = e.get("_surface", null)
+			var soft: float = under.get("soft", 0.0) if under != null else 0.0
+			hits.append({"e": e, "gain": gain, "dull": min(1.0, heard.y + 0.5 * soft),
+				"pitch": pitch, "room": int(heard.z),
+				"mat": _mat_name(under), "soft": soft})
 	hits.sort_custom(func(a, b): return a["gain"] > b["gain"])
 	for i in range(mini(hits.size(), MAX_THUDS)):
 		var h = hits[i]
@@ -1539,11 +1599,14 @@ func _hear_landings() -> void:
 					under["y"] + under.get("h", 0.0) / 2.0,
 					under.get("z", 0.0), min(1.0, h["gain"] * 1.3), h["dull"],
 					1.0, h["room"], h["mat"])
-		_play("land",
+		var kind: String = "soft" if h["soft"] > 0.0 else "land"
+		_play(kind,
 			e["x"] + e.get("w", 0.0) / 2.0,
 			e["y"] + e.get("h", 0.0),
 			e.get("z", 0.0),
 			h["gain"], h["dull"], h["pitch"], h["room"], h["mat"])
+		if kind == "soft":
+			softs_played += 1
 
 # ---- acoustics ----
 #

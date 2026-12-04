@@ -27,6 +27,30 @@ pub struct BoxShape {
     pub color: Color,
 }
 
+/// Part "gives": a surface that dents when struck and keeps some of it.
+///
+/// The solver only sees `give` and the two dent arrays; `base` lives here so
+/// the drawn box and the collided box can be shrunk from the same numbers
+/// without either of them forgetting how big the thing started.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Soft {
+    pub give: f32,
+    pub dent: [f32; 3],
+    pub set: [f32; 3],
+    pub base: [f32; 3],
+}
+
+impl Soft {
+    pub fn new(give: f32, size: [f32; 3]) -> Self {
+        Self {
+            give,
+            dent: [0.0; 3],
+            set: [0.0; 3],
+            base: size,
+        }
+    }
+}
+
 /// Part "moves": how fast it is willing to walk left and right.
 #[derive(Component, Deref, DerefMut)]
 pub struct Speed(pub f32);

@@ -386,10 +386,48 @@ end
 -- A move something immovable refused: remember how hard it was, so the wall can
 -- answer once the frame is over. The distance is per sub-step and only becomes
 -- a speed in `hear_knocks`, because the velocity is already zeroed here.
-local function bump(e, dx, w)
+local function bump(e, dx, w, axis)
     if math.abs(dx) > (e._bump_v or 0) then
         e._bump_v = math.abs(dx)
         e._bump_w = w
+        e._bump_axis = axis
+    end
+end
+
+-- A surface that gives keeps its spawn size, an elastic dent and the part of
+-- that dent which never comes back. Made on first use so a probe-built entity
+-- behaves exactly like one that came out of `build_things`.
+local function soft(e)
+    if not e or (e.soft or 0) <= 0 then return false end
+    if not e._dent then
+        e._dent = {{ 0, 0, 0 }}
+        e._set = {{ 0, 0, 0 }}
+        e._base = {{ e.w or 0, e.h or 0, e.d or 0 }}
+    end
+    return true
+end
+
+local function dent(e, axis, impact)
+    if not soft(e) or impact <= 120 then return end
+    local add = math.min(0.45, impact * e.soft / 2600)
+    e._dent[axis] = math.min(0.45, e._dent[axis] + add)
+    e._set[axis] = math.min(0.225, e._set[axis] + add * 0.5)
+end
+
+local function heal_dents(dt)
+    local keep = math.exp(-2.6 * dt)
+    for _, e in ipairs(ents) do
+        if soft(e) then
+            local cx, cy = (e.x or 0) + (e.w or 0) / 2, (e.y or 0) + (e.h or 0) / 2
+            for k = 1, 3 do
+                e._dent[k] = e._set[k] + (e._dent[k] - e._set[k]) * keep
+            end
+            e.w = e._base[1] * (1 - e._dent[1])
+            e.h = e._base[2] * (1 - e._dent[2])
+            e.d = e._base[3] * (1 - e._dent[3])
+            e.x = cx - e.w / 2
+            e.y = cy - e.h / 2
+        end
     end
 end
 
@@ -412,7 +450,7 @@ local function shift(e, axis, dx, depth, skip)
                 if invmass(w) <= 0 or depth >= 3 then
                     e[axis] = e[axis] - dx
                     e[key] = 0
-                    bump(e, dx, w)
+                    bump(e, dx, w, axis)
                     return false
                 end
                 local share = invmass(w) / (invmass(w) + invmass(e))
@@ -420,7 +458,7 @@ local function shift(e, axis, dx, depth, skip)
                 if not shift(w, axis, dir * push * share, depth + 1, skip) then
                     e[axis] = e[axis] - dx
                     e[key] = 0
-                    bump(e, dx, w)
+                    bump(e, dx, w, axis)
                     return false
                 end
                 e[axis] = e[axis] - dir * push * (1 - share)
@@ -591,8 +629,10 @@ end"##
                             -- What it landed on decides how much comes back.
                             -- Small impacts never bounce, or a settled pile
                             -- would shiver forever.
-                            local back = math.max(restitution_of(m), restitution_of(s))
+                            local give = math.min(1, math.max(m.soft or 0, s.soft or 0))
+                            local back = math.max(restitution_of(m), restitution_of(s)) * (1 - 0.6 * give)
                             local hit = m._impact or 0
+                            dent(s, 2, hit)
                             m.vy = (hit > 200) and -hit * back or 0
                             m.on_ground = true
                             -- What it landed on: the thud is made by that material.
@@ -751,6 +791,10 @@ local KNOCKS = {{
     metal = {{ 1100, 980, 120, 1.4, 0.24 }},
 }}
 
+-- A surface that gives has one dull whump, whatever it is made of. Same
+-- waveform as `Material::soft` in kiwi-core.
+local SOFT = {{ 96, 46, 170, 3.2, 0.30 }}
+
 function build_sounds()
     SOUND.jump = bake(synth(420, 660, 120, 1.6, 0.32))
     SOUND.bite = bake(synth(880, 880, 60, 2.0, 0.22))
@@ -774,6 +818,7 @@ function build_sounds()
         knocks[name] = bake(synth(p[1], p[2], p[3], p[4], p[5]))
     end
     SOUND.knock = knocks
+    SOUND.soft = bake(synth(SOFT[1], SOFT[2], SOFT[3], SOFT[4], SOFT[5]))
 end
 
 -- `dullness` is how much of the sound arrives through a wall: the two dry
@@ -1293,6 +1338,7 @@ local AUDIBLE = 0.01
 -- and the solver would honestly report sixty arrivals a second.
 local KNOCK_COOLDOWN = 0.12
 knocks_played = 0
+softs_played = 0
 
 hear_knocks = function(dt)
     if dt <= 0 then return end
@@ -1306,6 +1352,7 @@ hear_knocks = function(dt)
             local impact = raw / dt
             if impact > 120 and (clock - (e._knock_at or -100)) >= KNOCK_COOLDOWN then
                 e._knock_at = clock
+                dent(w, (e._bump_axis == "x") and 1 or 3, impact)
                 -- A surface that can break, breaks from the side too: the same
                 -- fact, the same `breaks:` field, another direction of arrival.
                 if w.breaks and impact >= material_of(w)[5] then
@@ -1316,6 +1363,7 @@ hear_knocks = function(dt)
                          mat_name(w), true, wy, w.z or 0)
                 end
                 local gain, dullness, room = hear_at(e)
+                local soft = w.soft or 0
                 local loud = gain * (0.25 + 0.75 * math.min(1, impact / 900))
                 if loud > AUDIBLE then
                     hits[#hits + 1] = {{
@@ -1323,7 +1371,8 @@ hear_knocks = function(dt)
                         y = (e.y or 0) + (e.h or 0) / 2,
                         z = e.z or 0,
                         gain = loud,
-                        dull = dullness,
+                        dull = math.min(1, dullness + 0.5 * soft),
+                        soft = soft,
                         pitch = 1 + impact / 2400,
                         room = room,
                         mat = mat_name(w),
@@ -1335,8 +1384,10 @@ hear_knocks = function(dt)
     table.sort(hits, function(a, b) return a.gain > b.gain end)
     for i = 1, math.min(#hits, MAX_THUDS) do
         local h = hits[i]
-        play("knock", h.gain, h.dull, h.pitch, h.x, h.room, h.mat, true, h.y, h.z)
-        knocks_played = knocks_played + 1
+        local kind = (h.soft or 0) > 0 and "soft" or "knock"
+        play(kind, h.gain, h.dull, h.pitch, h.x, h.room, h.mat, true, h.y, h.z)
+        if kind == "soft" then softs_played = softs_played + 1
+        else knocks_played = knocks_played + 1 end
     end
 end
 
@@ -1348,6 +1399,7 @@ hear_landings = function()
             -- as kiwi_core::audio::landing and the browser.
             local impact = 0.25 + 0.75 * math.min(1, math.max(0, (e._impact or 0) / 900))
             local gain, dullness, room = hear_at(e)
+            local soft = (e._surface and e._surface.soft) or 0
             local loud = gain * impact
             if loud > AUDIBLE then
                 hits[#hits + 1] = {{
@@ -1355,7 +1407,8 @@ hear_landings = function()
                     y = e.y + (e.h or 0) / 2,
                     z = e.z or 0,
                     gain = loud,
-                    dull = dullness,
+                    dull = math.min(1, dullness + 0.5 * soft),
+                    soft = soft,
                     pitch = 1 + (e._impact or 0) / 2400,
                     room = room,
                     mat = mat_name(e._surface),
@@ -1378,7 +1431,9 @@ hear_landings = function()
                  (under.x or 0) + (under.w or 0) / 2, h.room, h.mat, true,
                  (under.y or 0) + (under.h or 0) / 2, under.z or 0)
         end
-        play("land", h.gain, h.dull, h.pitch, h.x, h.room, h.mat, true, h.y, h.z)
+        local kind = (h.soft or 0) > 0 and "soft" or "land"
+        play(kind, h.gain, h.dull, h.pitch, h.x, h.room, h.mat, true, h.y, h.z)
+        if kind == "soft" then softs_played = softs_played + 1 end
     end
 end
 
@@ -1470,6 +1525,7 @@ local FIXED = 1 / 240
 local acc = 0
 
 function love.update(dt)
+    heal_dents(dt)
     acc = acc + dt
     local guard = 0
     while acc >= FIXED and guard < 16 do
@@ -1577,6 +1633,13 @@ _G.kiwi = {{
     end,
     steps = function() return steps_played end,
     knocks = function() return knocks_played end,
+    softs = function() return softs_played end,
+    dent = function(name)
+        for _, e in ipairs(ents) do
+            if e.alive and e.part == name and e._dent then return e._dent end
+        end
+        return nil
+    end,
 }}
 
 -- `#17A34A` -> three numbers

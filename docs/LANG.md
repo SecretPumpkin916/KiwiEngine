@@ -703,11 +703,10 @@ landing sweeps 150→90 Hz downward, a coin is two bright tones a fifth apart.
   ~89 000 px/s at this scale, where a 900 px/s fall shifts the pitch by one
   percent — inaudible. The engine uses 2 400, and says so.
 
-Still absent, and not claimed: more than three bounces, any **deformation** — a
-surface can break and be gone, but it cannot dent, bend or crack part-way — and
-any **shape but a box**: every body in every target is an oriented cuboid. Diffraction is
-approximated by the corner detour, which is the right *shape* and not the right
-physics.
+Still absent, and not claimed: more than three bounces, a surface that **bends
+or crumples** rather than denting as a whole face, and any **shape but a box**:
+every body in every target is an oriented cuboid. Diffraction is approximated by
+the corner detour, which is the right *shape* and not the right physics.
 
 #### Materials
 
@@ -801,6 +800,47 @@ It is deliberately one hit, not a health bar: a number would need per-box state
 in four targets and would buy a mechanic (`hit it three times`) that no level
 here uses. `breaks:` is a plain field like `stone:`, so a level can say it
 without the language growing a word for it.
+
+#### A surface that gives way, but stays
+
+`soft:` is a compliance, not a material. A box made of wood stays a wooden box;
+a surface with `soft: 1.0` also caves in when something hits it:
+
+```text
+spawn Cushion at (120, 420, -680) {
+    body: Cube { w: 160, h: 40, d: 160, color: "#8AC4A0" },
+    ground: true,
+    soft: 1.0,
+};
+spawn Dropper at (170, 100, -680) {
+    fall: 900.0, mass: 8.0,
+    body: Cube { w: 36, h: 36, d: 36, color: "#E9C46A" },
+};
+```
+
+A 900 px/s landing pushes the struck face in by `min(0.45, impact·soft/2600)`
+of its half extent. The face that took the hit is the one that dents — the
+world normal is turned back into the box's own frame first, so a crate that
+lands cannot dent its sides and a crate shoved side-on cannot dent its top.
+The dented extent is what the solver collides with **and** what is drawn; there
+is no invisible rigid box behind a visibly squashed one.
+
+Part of the dent springs back with a `exp(-2.6·dt)` decay, and part is a
+permanent set: half the compression stays. The box settles into a shallow bowl
+it remembers. A soft surface also gives back less speed — restitution is
+scaled by `1 − 0.6·soft` — because a crate that bounced off a cushion exactly
+as it bounced off stone would make the dent a lie.
+
+The sound changes with the shape. A giving surface has one dull whump
+(96→46 Hz over 170 ms) rather than four material knocks: a cushion swallows the
+click whatever it is made of. The room, the echoes and the distance still
+apply, and the extra dullness is applied before they do.
+
+Godot and LÖVE are axis-aligned: their dent comes from the landing contact or
+from a blocked lateral shift, and their boxes shrink uniformly on that axis.
+The permanent set, the recovery curve and the dull voice are the same numbers
+in all five targets. This is deformation of a *face*, not bending: the box
+stays a box, and a corner cannot be dented without its whole face.
 
 **Where the five targets stand:**
 

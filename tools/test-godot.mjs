@@ -127,6 +127,16 @@ func _debug_frame(delta: float) -> void:
 			"hinge": 100.0, "limit": 35.0, "vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
 		ents.append(hinge_post)
 		ents.append(gate)
+		# A giving surface and a box falling onto it, at z = -700 so nothing
+		# else in the stage can reach either one.
+		var cushion = {"part": "Cushion", "alive": true, "x": 120.0, "y": 420.0, "z": -700.0,
+			"w": 160.0, "h": 40.0, "d": 160.0, "ground": true, "soft": 1.0,
+			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
+		var dropper = {"part": "Dropper", "alive": true, "x": 170.0, "y": 100.0, "z": -700.0,
+			"w": 36.0, "h": 36.0, "d": 36.0, "fall": 900.0, "mass": 8.0,
+			"vx": 0.0, "vy": 0.0, "on_ground": false, "angle": 0.0}
+		ents.append(cushion)
+		ents.append(dropper)
 		# One frame later the reference values are taken: the crate is at rest and
 		# the player is standing.
 	if __t < 0.5:
@@ -136,7 +146,7 @@ func _debug_frame(delta: float) -> void:
 	if not __ready:
 		__ready = true
 		__probe_ref = {"crate": find("Block")["x"], "hero": find("Player")["x"]}
-		ents[ents.size() - 1]["angle"] = 1.2
+		ents[15]["angle"] = 1.2
 		return
 	# Walk right for a second and a half, then report.
 	held["right"] = true
@@ -205,6 +215,8 @@ func _debug_frame(delta: float) -> void:
 			"weld_turn": ba.get("angle", 0.0),
 			"hinge_gap": hinge_gap,
 			"hinge_turn": gate.get("angle", 0.0) - hp.get("angle", 0.0),
+			"soft_dent": ents[16].get("_dent", [0.0, 0.0, 0.0])[1],
+			"soft_played": softs_played,
 			"ref": __probe_ref
 		}
 		print("PROBE " + JSON.stringify(out))
@@ -326,6 +338,14 @@ if (!(got.weight_y > 400)) {
 if (!(got.third_paths >= 1)) {
   fails.push("a three-surface pocket produced no third-order reflection");
 }
+// A giving surface dents, and the hit is played as a dull give.
+if (!(got.soft_dent > 0.02)) {
+  fails.push(`the cushion took no dent: ${got.soft_dent}`);
+}
+if (!(got.soft_played >= 1)) {
+  fails.push(`the dent was silent: softs_played = ${got.soft_played}`);
+}
+
 // 6. The crate did not go through the wall at 520.
 if (got.crate_x + 40 > 522) {
   fails.push(`the crate passed through the wall: right edge ${(got.crate_x + 40).toFixed(1)}`);
@@ -346,4 +366,5 @@ console.log(
     `${got.echoes} reflection(s) played\n` +
     `  ram reached ${got.ram_face.toFixed(0)} against a post at 300, ${got.knocks} knock(s)\n` +
     `  weld held ${got.weld_gap.toFixed(1)} px and ${got.weld_rel.toFixed(3)} rad while turning ${got.weld_turn.toFixed(2)} rad`,
+    `  cushion dented ${got.soft_dent.toFixed(4)}, ${got.soft_played} dull landing(s)`,
 );

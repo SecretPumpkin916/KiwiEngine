@@ -38,8 +38,8 @@ use bevy::prelude::*;
 
 use crate::material::Material;
 use crate::parts::{
-    AngularVelocity, BoxDepth, BoxShape, DepthVelocity, Edible, Extra, Falling, Ground, Player,
-    Rope, Standing, Tied, Velocity,
+    AngularVelocity, BoxDepth, BoxShape, DepthVelocity, Extra, Falling, Ground, Player, Rope, Soft,
+    Standing, Tied, Velocity,
 };
 use crate::{WorldDepth, WorldSize};
 
@@ -191,6 +191,10 @@ pub struct Thud {
     /// body against a wall rewrites its speed every frame, and without one
     /// clock per body the wall would answer sixty times a second.
     pub who: usize,
+    /// How much the surface that got hit gives. Zero for a rigid wall; the
+    /// audio system uses it to answer with a dull give instead of the hard
+    /// material knock, the same way `material` chooses between wood and glass.
+    pub soft: f32,
 }
 
 impl Thud {
@@ -308,11 +312,31 @@ pub struct Body {
     /// rope, and whether that rope is a rod. A chain is a row of these, each
     /// tied to the one above.
     pub tie: Option<Tie>,
+    /// How much this surface gives under a hit. Zero is the rigid box every
+    /// target used to have; above zero the face dents inward by `give`
+    /// pixels per px/s of impact, springs most of the way back, and keeps a
+    /// permanent set. It is a property of a *surface*, so the floor can be
+    /// soft while the crate falling onto it is not.
+    pub give: f32,
+    /// Current compression of each local face, as a fraction of its half
+    /// extent. What the solver actually collides with is `half[i] * (1-dent[i])`.
+    pub dent: [f32; 3],
+    /// The part of `dent` that never comes back. A soft surface remembers
+    /// being hit; a landing on it leaves a shallow, permanent bowl.
+    pub set: [f32; 3],
 }
 
 impl Body {
     pub fn moving(&self) -> bool {
         self.inv_mass > 0.0
+    }
+
+    /// The face the solver must actually use: the box's own half extent with
+    /// the current dent taken out. Keeping this in one place matters — a
+    /// collision that used the undented box while the drawing used the dented
+    /// one would let things fall into a surface that looked solid.
+    pub fn h(&self, axis: usize) -> f32 {
+        self.half[axis] * (1.0 - self.dent[axis])
     }
 
     /// Set the yaw and refresh the cached trig in one step, so the two cannot
@@ -344,6 +368,9 @@ impl Default for Body {
             hook: None,
             rope: 0.0,
             tie: None,
+            give: 0.0,
+            dent: [0.0; 3],
+            set: [0.0; 3],
         }
     }
 }
@@ -657,16 +684,50 @@ fn support(b: &Body, n: [f32; 3]) -> [f32; 3] {
     let sz = if dv >= 0.0 { 1.0 } else { -1.0 };
     let sy = if n[1] >= 0.0 { 1.0 } else { -1.0 };
     [
-        b.p[0] + sx * b.half[0] * u[0] + sz * b.half[2] * v[0],
-        b.p[1] + sy * b.half[1],
-        b.p[2] + sx * b.half[0] * u[2] + sz * b.half[2] * v[2],
+        b.p[0] + sx * b.h(0) * u[0] + sz * b.h(2) * v[0],
+        b.p[1] + sy * b.h(1),
+        b.p[2] + sx * b.h(0) * u[2] + sz * b.h(2) * v[2],
     ]
 }
 
 /// How far a box reaches along a direction in the horizontal plane.
 fn extent(b: &Body, ax: [f32; 2]) -> f32 {
-    b.half[0] * (ax[0] * b.cos - ax[1] * b.sin).abs()
-        + b.half[2] * (ax[0] * b.sin + ax[1] * b.cos).abs()
+    b.h(0) * (ax[0] * b.cos - ax[1] * b.sin).abs() + b.h(2) * (ax[0] * b.sin + ax[1] * b.cos).abs()
+}
+
+/// Which local face of a body a world-space normal strikes. The dent is per
+/// face, so a box hit from above keeps its sides and a box hit side-on keeps
+/// its top. Yaw is undone before choosing; a rotated crate must dent the face
+/// that was actually struck, not the one that happened to face world x.
+fn face_axis(n: [f32; 3], angle: f32) -> usize {
+    let lx = n[0] * angle.cos() - n[2] * angle.sin();
+    let lz = n[0] * angle.sin() + n[2] * angle.cos();
+    if n[1].abs() >= lx.abs() && n[1].abs() >= lz.abs() {
+        1
+    } else if lx.abs() >= lz.abs() {
+        0
+    } else {
+        2
+    }
+}
+
+/// The deepest a face may dent, as a fraction of its half extent. Letting a
+/// face turn inside out would be a hole, not a dent.
+const DENT_MAX: f32 = 0.45;
+/// How quickly the elastic part of a dent recovers, per second.
+const DENT_HEAL: f32 = 2.6;
+
+/// Dent the face that took the hit. `give` is in px of squash per px/s of
+/// approach, so a 900 px/s fall onto a 1.0 surface loses 0.35 of the face —
+/// visible without turning the box inside out. Part of it springs back and
+/// part stays: `set` is the shallow bowl that is left behind.
+fn dent(body: &mut Body, axis: usize, impact: f32) {
+    if body.give <= 0.0 {
+        return;
+    }
+    let add = (impact * body.give / 2600.0).min(DENT_MAX);
+    body.dent[axis] = (body.dent[axis] + add).min(DENT_MAX);
+    body.set[axis] = (body.set[axis] + add * 0.5).min(DENT_MAX * 0.5);
 }
 
 /// One contact between two bodies.
@@ -708,7 +769,7 @@ fn resolve(a: &mut Body, b: &mut Body, ia: usize, ib: usize) -> Option<Thud> {
         }
     }
 
-    let span_y = a.half[1] + b.half[1];
+    let span_y = a.h(1) + b.h(1);
     if span_y > 0.0 {
         let d = b.p[1] - a.p[1];
         let ov = span_y - d.abs();
@@ -748,10 +809,14 @@ fn resolve(a: &mut Body, b: &mut Body, ia: usize, ib: usize) -> Option<Thud> {
     // but for a sideways normal there is no "above" to read that from.
     let mut thud = None;
     if vn < 0.0 && -vn > THUD_MIN {
-        let (at, who, material, on) = if a.moving() {
-            (a.p, ia, b.material, b.p)
+        let (at, who, material, on, soft) = if a.moving() {
+            let axis = face_axis(n, b.angle);
+            dent(b, axis, -vn);
+            (a.p, ia, b.material, b.p, b.give)
         } else {
-            (b.p, ib, a.material, a.p)
+            let axis = face_axis(n, a.angle);
+            dent(a, axis, -vn);
+            (b.p, ib, a.material, a.p, a.give)
         };
         thud = Some(Thud {
             at,
@@ -760,10 +825,15 @@ fn resolve(a: &mut Body, b: &mut Body, ia: usize, ib: usize) -> Option<Thud> {
             on,
             normal: n,
             who,
+            soft,
         });
     }
     if vn < 0.0 {
-        let e = a.bounce.max(b.bounce);
+        // A soft surface eats most of the return. Without this a crate would
+        // bounce off a cushion exactly as it bounced off stone, and the dent
+        // would be a lie drawn on top of rigid physics.
+        let give = a.give.max(b.give).min(1.0);
+        let e = a.bounce.max(b.bounce) * (1.0 - 0.6 * give);
         let j = -(1.0 + e) * vn / wsum;
         for i in 0..3 {
             a.v[i] += j * n[i] * wa;
@@ -799,6 +869,16 @@ fn resolve(a: &mut Body, b: &mut Body, ia: usize, ib: usize) -> Option<Thud> {
 pub fn solve_world(bodies: &mut [Body], dt: f32) -> Vec<Thud> {
     if bodies.is_empty() {
         return Vec::new();
+    }
+    // A dent recovers once per *frame*, not once per sub-step: four copies of
+    // the same exponential would heal a cushion four times as fast as a
+    // collision solver running at a different rate.
+    for body in bodies.iter_mut() {
+        for i in 0..3 {
+            if body.dent[i] > body.set[i] {
+                body.dent[i] = body.set[i] + (body.dent[i] - body.set[i]) * (-DENT_HEAL * dt).exp();
+            }
+        }
     }
     let mut thuds = Vec::new();
     let steps = ((dt / MAX_STEP).ceil() as usize).clamp(1, 256);
@@ -946,19 +1026,19 @@ pub fn integrate(
     mut q: Query<(
         Entity,
         &mut Transform,
-        &BoxShape,
-        Option<&BoxDepth>,
+        &mut BoxShape,
+        Option<&mut BoxDepth>,
         Option<&mut Velocity>,
         Option<&mut DepthVelocity>,
         Option<&mut Standing>,
         Option<&Falling>,
         Option<&Extra>,
         Option<&Ground>,
-        Option<&Edible>,
         Option<&Player>,
         Option<&mut AngularVelocity>,
         Option<&Rope>,
         Option<&mut Tied>,
+        Option<&mut Soft>,
     )>,
 ) {
     let frame = time.delta_secs().min(MAX_FRAME);
@@ -980,10 +1060,11 @@ pub fn integrate(
         falling,
         extra,
         ground,
-        edible,
         player,
         omega,
         rope,
+        _,
+        soft,
         ..,
     ) in q.iter_mut()
     {
@@ -993,7 +1074,6 @@ pub fn integrate(
         if ground.is_none() && falling.is_none() && player.is_none() {
             continue;
         }
-        let _ = edible;
         let inv_mass = if ground.is_some() {
             0.0
         } else if falling.is_some() || player.is_some() {
@@ -1014,12 +1094,22 @@ pub fn integrate(
         // script that says `bounce:` or `drag:` still wins.
         let material = material_of(extra);
 
+        // A soft box collides with the box it is *drawn* as, not with the box
+        // it was spawned as. Base dimensions live on `Soft`; the shape is
+        // rewritten from them after the solve, so one dented number is shared
+        // by physics and drawing.
+        let size = soft.as_deref().map(|s| s.base).unwrap_or([
+            shape.size.x,
+            shape.size.y,
+            d.as_deref().map(|x| x.0).unwrap_or(0.0),
+        ]);
+        let dent = soft.as_deref().map(|s| s.dent).unwrap_or([0.0; 3]);
         bodies.push(Body {
             p: [t.translation.x, t.translation.y, t.translation.z],
             half: [
-                shape.size.x * 0.5,
-                shape.size.y * 0.5,
-                d.map(|x| x.0 * 0.5).unwrap_or(0.0),
+                size[0] * 0.5 * (1.0 - dent[0]),
+                size[1] * 0.5 * (1.0 - dent[1]),
+                size[2] * 0.5 * (1.0 - dent[2]),
             ],
             v: [0.0, 0.0, zvel.as_ref().map(|z| z.0).unwrap_or(0.0)],
             inv_mass,
@@ -1053,7 +1143,7 @@ pub fn integrate(
             // everything else keeps inertia 0 and stays axis-locked.
             inertia: if omega.is_some() && inv_mass > 0.0 {
                 let m = 1.0 / inv_mass;
-                let (w, dd) = (shape.size.x, d.map(|x| x.0).unwrap_or(0.0));
+                let (w, dd) = (shape.size.x, d.as_deref().map(|x| x.0).unwrap_or(0.0));
                 m * (w * w + dd * dd) / 12.0
             } else {
                 0.0
@@ -1066,6 +1156,9 @@ pub fn integrate(
             // A tie to another *body* needs an index, and the snapshot has not
             // got one yet: it is filled in after the whole world is gathered.
             tie: None,
+            give: soft.as_deref().map(|s| s.give).unwrap_or(0.0),
+            dent,
+            set: soft.as_deref().map(|s| s.set).unwrap_or([0.0; 3]),
         });
         order.push(entity);
         speeds.push((
@@ -1083,7 +1176,7 @@ pub fn integrate(
     // a component holds an `Entity`, and an index is what the solver wants.
     // A weld also fixes its frame the first time it is seen: measuring it
     // again every frame would make the joint chase the error it is correcting.
-    for (entity, _, _, _, _, _, _, _, _, _, _, _, _, _, mut tied) in q.iter_mut() {
+    for (entity, _, _, _, _, _, _, _, _, _, _, _, _, mut tied, _) in q.iter_mut() {
         let Some(joint) = tied.as_mut() else {
             continue;
         };
@@ -1117,14 +1210,47 @@ pub fn integrate(
     thuds.0.extend(solve_world(&mut bodies, frame));
 
     let mut i = 0;
-    for (entity, mut t, shape, d, mut vel, mut zvel, standing, _, _, _, _, _, mut omega, _, _) in
-        q.iter_mut()
+    for (
+        entity,
+        mut t,
+        mut shape,
+        mut d,
+        mut vel,
+        mut zvel,
+        standing,
+        _,
+        _,
+        _,
+        _,
+        mut omega,
+        _,
+        _,
+        mut soft,
+    ) in q.iter_mut()
     {
         if i >= bodies.len() || order[i] != entity {
             continue;
         }
         let b = &bodies[i];
         i += 1;
+
+        // A dent changes what the box collides with, so it has to change what
+        // is drawn too. Both come from the same base dimensions; writing only
+        // the component and leaving the shape would be a visible hole.
+        if let Some(s) = soft.as_mut() {
+            s.give = b.give;
+            s.dent = b.dent;
+            s.set = b.set;
+            shape.size.x = s.base[0] * (1.0 - s.dent[0]);
+            shape.size.y = s.base[1] * (1.0 - s.dent[1]);
+            if let Some(d) = d.as_mut() {
+                d.0 = s.base[2] * (1.0 - s.dent[2]);
+            }
+            // The mesh/sprite was built at spawn size and is not rebuilt from
+            // `BoxShape` every frame; scaling the transform is how the dent
+            // becomes visible without touching the renderer.
+            t.scale = Vec3::new(1.0 - s.dent[0], 1.0 - s.dent[1], 1.0 - s.dent[2]);
+        }
 
         let mut p = b.p;
         let mut v = b.v;
@@ -1754,6 +1880,63 @@ mod tests {
             heard.extend(solve_world(&mut w, 1.0 / 60.0));
         }
         assert_eq!(heard[0].material, Material::Metal);
+    }
+
+    #[test]
+    fn a_soft_floor_dents_then_keeps_a_shallow_set() {
+        let mut soft = floor();
+        soft.give = 1.0;
+        let mut w = vec![soft, cube_at(0.0, 100.0, 20.0)];
+        let mut peak: f32 = 0.0;
+        let mut heard = Vec::new();
+        for _ in 0..150 {
+            heard.extend(solve_world(&mut w, 1.0 / 60.0));
+            peak = peak.max(w[0].dent[1]);
+        }
+        assert!(peak > 0.05, "the floor took no dent: {peak}");
+        assert!(w[0].set[1] > 0.0, "a soft floor forgot being hit");
+        assert!(
+            w[0].dent[1] < peak - 0.01 && w[0].dent[1] >= w[0].set[1] - 1e-4,
+            "the elastic part did not recover: peak {peak}, now {}, set {}",
+            w[0].dent[1],
+            w[0].set[1]
+        );
+        assert!(heard.iter().any(|t| t.soft > 0.0), "the dent was silent");
+        assert_eq!(w[0].dent[0], 0.0, "a landing dented a side face");
+    }
+
+    #[test]
+    fn a_rigid_floor_does_not_dent() {
+        let mut w = vec![floor(), cube_at(0.0, 100.0, 20.0)];
+        let heard: Vec<_> = (0..120)
+            .flat_map(|_| solve_world(&mut w, 1.0 / 60.0))
+            .collect();
+        assert!(!heard.is_empty(), "the crate landed in silence");
+        assert_eq!(w[0].dent, [0.0; 3]);
+        assert!(heard.iter().all(|t| t.soft == 0.0));
+    }
+
+    #[test]
+    fn a_sideways_hit_dents_the_side_not_the_top() {
+        let wall = Body {
+            p: [40.0, 0.0, 0.0],
+            half: [10.0, 40.0, 40.0],
+            give: 1.0,
+            ..Default::default()
+        };
+        let mut w = vec![wall, cube_at(0.0, 0.0, 20.0)];
+        w[1].gravity = 0.0;
+        w[1].v = [900.0, 0.0, 0.0];
+        let heard: Vec<_> = (0..30)
+            .flat_map(|_| solve_world(&mut w, 1.0 / 60.0))
+            .collect();
+        assert!(
+            w[0].dent[0] > 0.02,
+            "the wall's side did not give: {:?}",
+            w[0].dent
+        );
+        assert_eq!(w[0].dent[1], 0.0, "a sideways hit dented the top");
+        assert!(heard.iter().any(|t| t.is_knock() && t.soft > 0.0));
     }
 
     #[test]

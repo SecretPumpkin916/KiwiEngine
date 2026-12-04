@@ -305,6 +305,12 @@ pub struct Sound {
     /// And one per material for a *sideways* hit: shorter and higher than a
     /// landing, because a knock touches an edge and is over at once.
     pub knocks: [Voice; 4],
+    /// A surface that gives answers with a dull whump, not with the material's
+    /// hard knock. The material still decides the *pitch* through `thud.soft`,
+    /// but a cushion does not have four different knocks — it has one give.
+    pub soft: Voice,
+    /// How many soft landings have been played, for the probes.
+    pub soft_played: u32,
     /// How many knocks have been played. Read by the probes, so a test can ask
     /// "did the wall answer" instead of listening to a mixer.
     pub knocks_played: u32,
@@ -334,6 +340,8 @@ impl Default for Sound {
             breaks: std::array::from_fn(|_| Voice::default()),
             steps: std::array::from_fn(|_| Voice::default()),
             knocks: std::array::from_fn(|_| Voice::default()),
+            soft: Voice::default(),
+            soft_played: 0,
             walked: HashMap::new(),
             foot: false,
             steps_taken: 0,
@@ -383,8 +391,11 @@ pub fn setup_sounds(mut sound: ResMut<Sound>, mut assets: ResMut<Assets<AudioSou
         sound.knocks[material as usize] =
             Voice::bake(&mut assets, &sweep(k.from, k.to, k.ms, k.decay, k.level));
     }
+    // A soft surface gives: low, short and dull. It is not a quiet wood knock,
+    // because the whole point of a cushion is that it swallows the click.
+    sound.soft = Voice::bake(&mut assets, &sweep(96.0, 46.0, 170, 3.2, 0.30));
     info!(
-        "sounds: jump, 4 landings, 4 knocks, 4 breaks, 4 steps (wood/stone/glass/metal), bite — in a room, no assets"
+        "sounds: jump, 4 landings, 4 knocks, 4 breaks, 4 steps (wood/stone/glass/metal), soft give, bite — in a room, no assets"
     );
 }
 
@@ -762,7 +773,13 @@ pub fn hear_events(
         // A sideways hit is a knock, not a landing: same surface, same place,
         // different waveform.
         let knock = thud.is_knock();
-        let voice = if knock {
+        let giving = thud.soft > 0.0;
+        // Dullness is a property of the surface as much as of the walls. A
+        // cushion in the open still takes the treble out of a landing.
+        let dull = (dull + thud.soft.min(1.0) * 0.5).min(1.0);
+        let voice = if giving {
+            &sound.soft
+        } else if knock {
             &sound.knocks[thud.material as usize]
         } else {
             &sound.lands[thud.material as usize]
@@ -778,7 +795,9 @@ pub fn hear_events(
             &bounces,
             tail,
         );
-        if knock {
+        if giving {
+            sound.soft_played += 1;
+        } else if knock {
             sound.knocks_played += 1;
         }
     }
@@ -955,6 +974,7 @@ mod tests {
             on: [40.0, 200.0, 0.0],
             normal: [0.0, 1.0, 0.0],
             who: 0,
+            soft: 0.0,
         };
         let quiet = Thud {
             at: [3_000.0, 0.0, 0.0],
@@ -963,6 +983,7 @@ mod tests {
             on: [3_000.0, 200.0, 0.0],
             normal: [0.0, 1.0, 0.0],
             who: 1,
+            soft: 0.0,
         };
         // Twelve thuds at once: only the loudest few are played, and the quiet
         // far-away ones are dropped rather than queued.
