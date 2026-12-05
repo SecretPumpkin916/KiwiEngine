@@ -595,7 +595,8 @@ exec "$MACOS/kiwi-bin" editor --window "$@"
         fail("cannot record the project path");
     }
 
-    let mut plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+    let mut plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -604,15 +605,16 @@ exec "$MACOS/kiwi-bin" editor --window "$@"
   <key>CFBundleExecutable</key><string>kiwi</string>
   <key>CFBundleIdentifier</key><string>dev.kiwi.editor</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>CFBundleIconFile</key><string>Kiwi</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
-"#
-    .to_string();
+"#,
+        version = env!("CARGO_PKG_VERSION")
+    );
 
     // The icon is drawn from code, so it can be regenerated rather than
     // trusted as a binary blob. If the tools are absent the app still works —

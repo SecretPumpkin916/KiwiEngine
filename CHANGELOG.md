@@ -6,12 +6,14 @@ All notable changes to this project. Format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
 - **A surface that gives.** `soft:` makes a face dent under a hit, spring most
   of the way back and keep a permanent set. The dented extent drives both the
   collision and the drawing; a soft surface also absorbs restitution and
   answers with one dull whump instead of the material's hard knock. Added
   `tools/test-soft.mjs` and the same assertion in the Godot and LÖVE probes.
-- - **A reflection off three surfaces.** Early echoes now enumerate a third order
+- **A reflection off three surfaces.** Early echoes now enumerate a third order
   after first and second order have taken their share of the three-voice budget.
   One recursive image-source implementation replaces the hand-written pair loop:
   mirror across the travel path in reverse, then validate every crossing against
